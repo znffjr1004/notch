@@ -423,10 +423,17 @@ struct ClangNotchContentView: View {
             .onReceive(cursorHoverPublisher) { hovering in
                 handleHover(hovering)
             }
+            .onReceive(NotificationCenter.default.publisher(for: .notchClickedOutside)) { _ in
+                guard notchOutsideClickCloses(pointerContext, isMenuTracking: isMenuTracking) else { return }
+                hoverTask?.cancel()
+                dismissQuestionNotice()
+                notchVM.close()
+                updateInteractiveRegion()
+            }
             .onTapGesture {
                 // Only open on tap. Don't close when tapping empty space while open —
-                // a near-miss on a button shouldn't dismiss the notch (closing is
-                // handled by the cursor leaving the notch region).
+                // a near-miss on a button shouldn't dismiss the notch (a click outside
+                // the notch closes it).
                 switch notchTapAction(pointerContext) {
                 case .focusDoneSession:
                     if let doneFlash, let turn = doneFlash.turn {
@@ -2404,13 +2411,16 @@ struct ClangNotchContentView: View {
             }
         } else {
             withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { isHoverGrown = false }
-            // Question and permission reading stays compact until answered or explicitly dismissed.
-            if notchVM.notchState == .peeking && (showQuestionNotice || showPermissionNotice) {
+            // Question and permission reading stays compact until answered or explicitly dismissed,
+            // and the open panel waits for a click outside it.
+            switch notchExitAction(pointerContext) {
+            case .stay:
                 return
-            }
-            if notchVM.notchState == .peeking && doneNotice != nil {
+            case .dismissDoneNoticeSoon:
                 scheduleDoneNoticeDismiss(after: 1.5)
                 return
+            case .closeAfterDelay:
+                break
             }
             guard !isMenuTracking else { return }
             let delay = max(0.15, hoverExitNotBefore.timeIntervalSinceNow)

@@ -1,5 +1,6 @@
 /// What the cursor and a click do to the notch. Hovering never opens it — `NotchHoverAction`
-/// has no open case — and only a click does. Pure, so `tests/NotchPointerChecks.swift` pins it.
+/// has no open case — and only a click does. The open panel folds only on a click outside it.
+/// Pure, so `tests/NotchPointerChecks.swift` pins it.
 struct NotchPointerContext {
     var isClosed: Bool
     var isPeeking: Bool
@@ -34,4 +35,24 @@ func notchTapAction(_ c: NotchPointerContext) -> NotchTapAction {
     // A question or permission dropdown is answered in place; a click must not replace it.
     guard c.isPeeking, !c.showsQuestionOrPermission else { return .ignore }
     return c.showsDoneNotice || c.showsTetherNotice ? .open : .ignore
+}
+
+enum NotchExitAction: Equatable {
+    case stay
+    /// The 완료 드롭다운 folds a moment after the cursor leaves it.
+    case dismissDoneNoticeSoon
+    case closeAfterDelay
+}
+
+/// The cursor leaving the notch. The open panel stays: a click outside closes it
+/// (`notchOutsideClickCloses`).
+func notchExitAction(_ c: NotchPointerContext) -> NotchExitAction {
+    guard c.isPeeking else { return .stay }
+    if c.showsQuestionOrPermission { return .stay }
+    return c.showsDoneNotice ? .dismissDoneNoticeSoon : .closeAfterDelay
+}
+
+/// A click anywhere outside ClangNotch closes the open panel; a menu being tracked gets it instead.
+func notchOutsideClickCloses(_ c: NotchPointerContext, isMenuTracking: Bool) -> Bool {
+    !isMenuTracking && !c.isClosed && !c.isPeeking
 }
