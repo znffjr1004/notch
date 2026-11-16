@@ -74,14 +74,19 @@ enum SessionAppResolver {
     /// background server, and a CLI's own path is inside ChatGPT.app.
     static func terminal(pid: pid_t) -> TerminalLocation? {
         guard let environment = processArguments(pid: pid)?.environment else { return nil }
-        let traces = Traces(environment: environment, tty: tty(pid: pid))
+        return terminal(environment: environment, tty: tty(pid: pid))
+    }
+
+    /// `terminal(pid:)` once the process's environment and tty are read.
+    static func terminal(environment: [String], tty: String?) -> TerminalLocation? {
+        let traces = Traces(environment: environment, tty: tty)
         return tmuxLocation(traces) ?? location(traces)
     }
 
     /// Every terminal that can show one tab or pane, by what it sets in its shells; any other
     /// only comes forward as an app. A terminal has to name the tab itself (an id or the
     /// tty): Ghostty and Alacritty don't, so they stay app-only.
-    /// Run on this Mac: Rex, Warp (2026-09-30), tmux. Written from their documentation and
+    /// Run on this Mac: Rex, Warp (2026-09-30), tmux, Orca (2026-11-16). Written from their documentation and
     /// never run, as none is installed here: iTerm2, kitty, WezTerm; Terminal's script is
     /// compiled against its dictionary but not run either (2026-11-10).
     private static func location(_ traces: Traces) -> TerminalLocation? {
@@ -100,6 +105,13 @@ enum SessionAppResolver {
                     rex + ["do", "session.select", "session_id=" + session],
                     rex + ["focus", "-s", session, block]
                 ])
+            }
+        case "Orca":
+            // Each Orca terminal carries its handle, and Orca's CLI brings that tab forward
+            // (Claude Board does the same). Orca's chats carry no handle: the app comes forward.
+            location.bundleIdentifier = "com.stablyai.orca"
+            if let directory = traces["ORCA_CLI_BIN_DIR"], let handle = traces["ORCA_TERMINAL_HANDLE"] {
+                location.tab = .commands([[directory + "/orca", "terminal", "switch", "--terminal", handle]])
             }
         case "Apple_Terminal":
             // Scriptable only; a tab is known by its tty. macOS asks once to let ClangNotch

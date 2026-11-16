@@ -30,6 +30,22 @@ struct SessionAppChecks {
             precondition(actual == .terminal, "Resumed terminal session must override old Desktop metadata")
             print("Live transcript owner: Terminal")
         }
+        let orcaBin = "/Applications/Orca.app/Contents/Resources/bin"
+        let orcaTerminal = SessionAppResolver.terminal(environment: [
+            "TERM_PROGRAM=Orca", "ORCA_TERMINAL_HANDLE=term_54f0", "ORCA_CLI_BIN_DIR=" + orcaBin,
+            "__CFBundleIdentifier=com.stablyai.orca"], tty: nil)
+        precondition(orcaTerminal?.tab == .commands([[orcaBin + "/orca", "terminal", "switch", "--terminal", "term_54f0"]])
+                     && orcaTerminal?.bundleIdentifier == "com.stablyai.orca",
+                     "terminal_orcaWithHandle_switchesTab")
+        let orcaNoHandle = SessionAppResolver.terminal(environment: ["TERM_PROGRAM=Orca", "__CFBundleIdentifier=com.stablyai.orca"], tty: nil)
+        precondition(orcaNoHandle?.tab == nil && orcaNoHandle?.bundleIdentifier == "com.stablyai.orca",
+                     "terminal_orcaWithoutHandle_appOnly")
+        let orcaNoCLI = SessionAppResolver.terminal(environment: ["TERM_PROGRAM=Orca", "ORCA_TERMINAL_HANDLE=term_54f0"], tty: nil)
+        precondition(orcaNoCLI?.tab == nil && orcaNoCLI?.bundleIdentifier == "com.stablyai.orca",
+                     "terminal_orcaWithoutCLIDir_appOnly")
+        let orcaChat = SessionAppResolver.terminal(environment: ["__CFBundleIdentifier=com.stablyai.orca"], tty: nil)
+        precondition(orcaChat?.tab == nil && orcaChat?.bundleIdentifier == "com.stablyai.orca",
+                     "terminal_orcaChat_appOnly")
         print("PASS: input-host precedence, Desktop vs vscode transport, CLI, editors, unknown-host fallback")
     }
 }
