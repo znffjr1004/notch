@@ -52,6 +52,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 4F49B1B42F0C2FBA00FAB5C7 /* Build configuration list for PBXNativeTarget "ClangNotch" */;
 			buildPhases = (
+				4F9C0E012F2A000000RC0001 /* Rust core */,
 				4F49B1A52F0C2FB900FAB5C7 /* Sources */,
 				4F49B1A62F0C2FB900FAB5C7 /* Frameworks */,
 				4F49B1A72F0C2FB900FAB5C7 /* Resources */,
@@ -133,6 +134,26 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "set -e\nout=\"$SCRIPT_OUTPUT_FILE_0\"\nmkdir -p \"$(dirname \"$out\")\"\narchs=\"\"\nfor a in $ARCHS; do archs=\"$archs -arch $a\"; done\nxcrun clang -fobjc-arc -O2 -dynamiclib $archs -mmacosx-version-min=\"$MACOSX_DEPLOYMENT_TARGET\" -framework Foundation -framework ImageIO -framework CoreGraphics -install_name @rpath/libClangNotchNowPlaying.dylib \"$SCRIPT_INPUT_FILE_0\" -o \"$out\"\n# Signed here: the app's own signature covers it but does not sign it.\nif [ \"$CODE_SIGNING_ALLOWED\" = YES ] && [ -n \"$EXPANDED_CODE_SIGN_IDENTITY\" ]; then\n  stamp=--timestamp=none\n  [ \"$CONFIGURATION\" = Release ] && stamp=--timestamp\n  codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --options runtime $stamp \"$out\"\nfi\n";
+		};
+		4F9C0E012F2A000000RC0001 /* Rust core */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Rust core";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/rust/libnotch_core.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/core/build-xcode.sh\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -290,6 +311,16 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = "1.4.1-beta.4";
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(DERIVED_FILE_DIR)/rust/libnotch_core.a",
+					"-liconv",
+				);
+				OTHER_SWIFT_FLAGS = (
+					"$(inherited)",
+					"-Xcc",
+					"-fmodule-map-file=$(SRCROOT)/core/bindings/notch_coreFFI.modulemap",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.clangerror.ClangNotch;
 				PRODUCT_NAME = ClangNotch;
 				REGISTER_APP_GROUPS = YES;
@@ -321,6 +352,16 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = "1.4.1-beta.4";
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(DERIVED_FILE_DIR)/rust/libnotch_core.a",
+					"-liconv",
+				);
+				OTHER_SWIFT_FLAGS = (
+					"$(inherited)",
+					"-Xcc",
+					"-fmodule-map-file=$(SRCROOT)/core/bindings/notch_coreFFI.modulemap",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.clangerror.ClangNotch;
 				PRODUCT_NAME = ClangNotch;
 				REGISTER_APP_GROUPS = YES;

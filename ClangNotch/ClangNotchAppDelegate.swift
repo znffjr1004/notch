@@ -11,6 +11,7 @@ final class ClangNotchAppDelegate: NSObject, NSApplicationDelegate {
 
         // ssh started this copy to ask the user something (`SSHHost`): it answers and exits.
         if SSHAskpass.runIfRequested() { return }
+        NSLog("%@", coreGreeting(name: "ClangNotch"))
 
         // Recording mode: only the notch and the scripted sessions. No hook receiver
         // (the real instance owns port 4318), no update checks.
