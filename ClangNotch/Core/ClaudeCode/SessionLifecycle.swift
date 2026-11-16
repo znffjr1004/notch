@@ -38,3 +38,14 @@ enum SessionRowRetention {
         return acknowledged ? .hide : .keep
     }
 }
+
+/// "다음 명령까지 숨기기": a hidden session comes back on the first prompt typed after it was hidden.
+enum SessionHiding {
+    /// `contentIsText`: a typed prompt's `content` is a string; tool results come as an array.
+    /// `isPrompt`: `displayableUserPrompt` kept it (slash commands and other internal lines don't count).
+    static func revealsHidden(role: String?, contentIsText: Bool, isPrompt: Bool,
+                              hiddenAt: Date?, lineDate: Date) -> Bool {
+        guard let hiddenAt, role == "user", contentIsText, isPrompt else { return false }
+        return lineDate > hiddenAt
+    }
+}

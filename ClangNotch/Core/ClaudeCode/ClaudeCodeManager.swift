@@ -58,8 +58,9 @@ final class ClaudeCodeManager: ObservableObject {
 
     /// True if any session has activity (thinking, active tools, or needs permission)
     var hasAnySessionActivity: Bool {
-        for sessionState in sessionStates.values {
-            if sessionState.isActive || sessionState.needsPermission || sessionState.isAwaitingInput {
+        for (id, sessionState) in sessionStates {
+            // A hidden session's work doesn't light the wing; its questions still do.
+            if (sessionState.isActive && !isHidden(id)) || sessionState.needsPermission || sessionState.isAwaitingInput {
                 lastActivityTime = Date()
                 return true
             }
@@ -173,6 +174,9 @@ final class ClaudeCodeManager: ObservableObject {
     private var acknowledgedSessions: Set<String> = []
     /// The registry as last read, for a scan that catches a record mid-rewrite.
     private var lastLiveRecords: [String: LiveSessionRecord]?
+    /// Sessions hidden with "다음 명령까지 숨기기", and when: off the list, the wing and the done
+    /// dropdown until a prompt is typed in them again. Their questions still show.
+    @Published private(set) var hiddenSessions: [String: Date] = [:]
     /// Real `cwd` read from each transcript's head (it never changes for a file).
     private var cwdByFile: [String: String] = [:]
     /// Newest line timestamp per transcript, valid while the file's mtime is unchanged.
@@ -450,13 +454,13 @@ final class ClaudeCodeManager: ObservableObject {
     /// user's pick while it is working; otherwise follow the newest working session, so the
     /// details are neither blank nor stuck on a session that went quiet long ago.
     private func followActiveSession() {
-        let isWorking = { (session: ClaudeSession) in
-            self.sessionStates[session.id].map { $0.isActive || $0.needsPermission || $0.isAwaitingInput } ?? false
+        let isWorking = { (id: String) in
+            self.sessionStates[id].map { $0.isActive || $0.needsPermission || $0.isAwaitingInput } ?? false
         }
-        if let selected = selectedSession, isWorking(selected) { return }
-        if let working = availableSessions.first(where: isWorking) {
+        if let selected = selectedSession, isWorking(selected.id), !isHidden(selected.id) { return }
+        if let working = availableSessions.first(where: { isWorking($0.id) && !isHidden($0.id) }) {
             selectSession(working)
-        } else if selectedSession == nil, let newest = availableSessions.first {
+        } else if selectedSession == nil, let newest = availableSessions.first(where: { !isHidden($0.id) }) {
             selectSession(newest)
         }
     }
@@ -720,6 +724,22 @@ final class ClaudeCodeManager: ObservableObject {
         session.terminalSessionId ?? sessionJSONLPaths[session.id].map {
             URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent
         }
+    }
+
+    func isHidden(_ sessionId: String) -> Bool { hiddenSessions[sessionId] != nil }
+
+    /// "다음 명령까지 숨기기": off the notch until a prompt is typed in the session again. Also
+    /// counts as having seen it, so an exit while hidden keeps it gone.
+    func hideUntilNextPrompt(_ sessionId: String) {
+        guard !DemoMode.isActive else { return }
+        hiddenSessions[sessionId] = Date()   // ponytail: memory only; persist if hiding across restarts matters
+        // The notch mirrors the selected session in `state` (wing, tool name, Current Tasks):
+        // a hidden one must not stay selected.
+        if selectedSession?.id == sessionId {
+            selectedSession = nil
+            state = ClaudeCodeState()
+        }
+        acknowledge(sessionId)   // scans, and the scan's followActiveSession picks a visible session
     }
 
     /// The user has seen how this session ended (or will end): once its process is gone, its
@@ -1032,6 +1052,13 @@ final class ClaudeCodeManager: ObservableObject {
                 objectWillChange.send()
             }
             return
+        }
+
+        if let message = json["message"] as? [String: Any],
+           SessionHiding.revealsHidden(role: message["role"] as? String, contentIsText: message["content"] is String,
+                                       isPrompt: (message["content"] as? String).flatMap(displayableUserPrompt) != nil,
+                                       hiddenAt: hiddenSessions[sessionId], lineDate: lineDate) {
+            hiddenSessions[sessionId] = nil
         }
 
         // Compacted (auto or /compact): the context is what is left, until the next message's
@@ -1757,6 +1784,7 @@ final class ClaudeCodeManager: ObservableObject {
 
         switch event {
         case "UserPromptSubmit":
+            hiddenSessions[session.id] = nil
             sessionState.activeTools.removeAll()
             sessionState.pendingInputRequests.removeAll()
             sessionState.isThinking = true

@@ -106,6 +106,27 @@ struct NotchLayoutChecks {
         chrome.doneFlash = 1
         check(chrome.baseNotchActive, "A Done flash must draw the closed notch background after work ends")
         chrome.doneFlash = nil
+        // "다음 명령까지 숨기기": a hidden session's work neither widens the Claude wing nor names its tool.
+        func claudeWing(_ sessions: [String: ClaudeCodeState], hidden: Set<String> = []) -> (CGFloat, CGFloat) {
+            let fixture = ClosedWingFixture()
+            fixture.settings.showSourceCodex = false
+            fixture.claudeCodeManager.state.isThinking = true
+            fixture.claudeCodeManager.availableSessions = sessions.keys.sorted().map { FixtureSession(id: $0) }
+            fixture.claudeCodeManager.sessionStates = sessions
+            fixture.claudeCodeManager.hiddenIDs = hidden
+            let layout = fixture.layout()
+            return (layout.leftWidth, layout.rightWidth)
+        }
+        var busy = ClaudeCodeState()
+        busy.isThinking = true
+        var fetching = busy
+        fetching.activeTools = [ClaudeToolExecution(id: "fetch", toolName: "WebFetch", argument: nil, startTime: Date())]
+        let oneWorking = claudeWing(["a": busy])
+        check(claudeWing(["a": busy, "b": busy]) != oneWorking, "Two working sessions widen the Claude wing")
+        check(claudeWing(["a": busy, "b": busy], hidden: ["b"]) == oneWorking, "layout_hiddenWorkingSession_notCounted")
+        check(claudeWing(["b": fetching]) != oneWorking, "A running tool's name changes the Claude wing")
+        check(claudeWing(["a": busy, "b": fetching], hidden: ["b"]) == oneWorking, "layout_hiddenSessionTool_notShown")
+
         let wings = ClosedWingFixture()
         wings.codexManager.pendingInputRequests = [request("Codex 답변 대기")]
         check(wings.layout().leftVisible && wings.layout().leftWidth < 80 && wings.layout().rightWidth == 58, "A lone question keeps the compact Answer wing and a short Waiting on the left")

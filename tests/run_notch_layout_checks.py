@@ -107,6 +107,8 @@ struct FixtureSession { let id: String }
         var sessionsNeedingPermission: [Int] = []
         var availableSessions: [FixtureSession] = []
         var hasAnySessionActivity: Bool { state.isActive }
+        var hiddenIDs: Set<String> = []
+        func isHidden(_ id: String) -> Bool { hiddenIDs.contains(id) }
     }
     struct Codex {
         var state = CodexState()
@@ -146,6 +148,8 @@ struct FixtureSession { let id: String }
 questions = questions.replace("    func layout() -> (leftVisible", "".join(
     line.replace("private static", "static") + "\n" for line in view.splitlines()
     if "static let wingLabelCap" in line or "static let wingDetailCap" in line) + "    func layout() -> (leftVisible", 1)
+# The header's view of the sessions, less those hidden until their next prompt, as the view has it.
+questions = questions.replace("    var codexHasRealActivity", block("private var visibleClaudeStates:") + "\n    var codexHasRealActivity", 1)
 # Run the exact closed-header decisions and width calculations, without its view rendering.
 questions += block("private var closedHeader:").split("{", 1)[1].split("        if !hasAnyContent {")[0]
 questions += '''

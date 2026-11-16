@@ -41,6 +41,7 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String = "Check fail
     }
 }
 func L(_ korean: String, _ english: String) -> String { korean }
+enum DemoMode { static let isActive = false }
 struct Selection { let id: String }
 final class ClaudeFixture {
 ''' + common + '''
@@ -55,6 +56,14 @@ final class ClaudeFixture {
     var heldCompletions: [String: CompletedTurn] = [:]
     var continuedTranscripts: [String: Date] = [:]
     var dismissedInputRequestIDs: Set<String> = []
+    var hiddenSessions: [String: Date] = [:]
+    func isHidden(_ id: String) -> Bool { hiddenSessions[id] != nil }
+    var acknowledged: [String] = []
+    func acknowledge(_ id: String) { acknowledged.append(id) }
+    func selectSession(_ session: ClaudeSession) { selectedSession = Selection(id: session.id) }
+    var sessionsNeedingPermission: [ClaudeSession] = []
+    var lastActivityTime = Date.distantPast
+    let activityGracePeriod: TimeInterval = 1.0
     var lastCompletedTurn: CompletedTurn?
     // What the session's subagents folder would say is still running.
     var runningSubagents: [ClaudeSubagent] = []
@@ -77,8 +86,10 @@ end = claude.index('\n    ]', start) + len('\n    ]')
 swift += claude[start:end].replace('private static let', 'static let', 1) + '\n'
 start = claude.index('    private static func sessionTitle(')
 swift += claude[start:claude.index('\n    }', start) + len('\n    }')].replace('private static', 'static', 1) + '\n'
-for name in ['parseMessageForSession','parseJSONLLineForSession','syncStateIfSelected','clearPermissionCheckForSession','handleLocalQuestionHook','handleNotificationHook','handleRemoteHook','loadRecentHistoryForSession','readNewSessionDataForSession','markAllSessionsIdle','dismissInputRequest','dismissPermission','applyTodoTool','endContinuedSession']:
+for name in ['parseMessageForSession','parseJSONLLineForSession','syncStateIfSelected','clearPermissionCheckForSession','handleLocalQuestionHook','handleNotificationHook','handleRemoteHook','loadRecentHistoryForSession','readNewSessionDataForSession','markAllSessionsIdle','dismissInputRequest','dismissPermission','applyTodoTool','endContinuedSession','hideUntilNextPrompt','followActiveSession']:
     swift += method(claude, name) + '\n'
+start = claude.index('    var hasAnySessionActivity: Bool {')
+swift += claude[start:claude.index('\n    }', start) + len('\n    }')] + '\n'
 swift += '}\nfinal class CodexFixture {\n' + common + '''
     var state = CodexState()
     var sessionStates = ["s": CodexState()]
@@ -302,6 +313,62 @@ swift += '''}
         local.sessionScanTimer = nil
         local.handleLocalQuestionHook(json: ["transcript_path":"/test.jsonl", "hook_event_name":"PreToolUse", "tool_name":"AskUserQuestion", "tool_use_id":"tracking-off", "tool_input":questionInput])
         precondition(!local.state.isAwaitingInput, "Hooks must respect disabled tracking")
+
+        // "다음 명령까지 숨기기": a prompt typed after hiding brings the session back; a tool result doesn't.
+        let hiding = ClaudeFixture()
+        hiding.hiddenSessions["s"] = Date(timeIntervalSinceNow: -60)
+        hiding.parseJSONLLineForSession(#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1"}]}}"#, sessionId:"s")
+        precondition(hiding.hiddenSessions["s"] != nil, "parseJSONLLineForSession_toolResultAfterHide_staysHidden")
+        hiding.parseJSONLLineForSession(#"{"type":"user","message":{"role":"user","content":"다음 할 일"}}"#, sessionId:"s")
+        precondition(hiding.hiddenSessions["s"] == nil, "parseJSONLLineForSession_promptAfterHide_reveals")
+        let hiddenRemote = ClaudeFixture()
+        hiddenRemote.handleRemoteHook(host: "fixture", json: ["session_id":"r2", "cwd":"/example", "hook_event_name":"UserPromptSubmit", "prompt":"첫 질문"])
+        let hiddenRemoteId = hiddenRemote.remoteSessions["r2"]!.id
+        hiddenRemote.hiddenSessions[hiddenRemoteId] = Date()
+        hiddenRemote.handleRemoteHook(host: "fixture", json: ["session_id":"r2", "cwd":"/example", "hook_event_name":"UserPromptSubmit", "prompt":"다음 질문"])
+        precondition(hiddenRemote.hiddenSessions[hiddenRemoteId] == nil, "handleRemoteHook_userPromptSubmit_reveals")
+        // A hidden session's work doesn't light the wing; its permission prompt still does.
+        let activity = ClaudeFixture()
+        activity.sessionStates["s"]?.turnStartTime = Date()
+        activity.hiddenSessions["s"] = Date()
+        precondition(!activity.hasAnySessionActivity, "hasAnySessionActivity_hiddenWorking_notActivity")
+        activity.sessionStates["s"]?.needsPermission = true
+        precondition(activity.hasAnySessionActivity, "hasAnySessionActivity_hiddenNeedsPermission_activity")
+        // Hiding the selected session clears the selection and its mirror; hiding another keeps both.
+        let hider = ClaudeFixture()
+        hider.state.isThinking = true
+        hider.hideUntilNextPrompt("s")
+        precondition(hider.hiddenSessions["s"] != nil && hider.selectedSession == nil && !hider.state.isActive
+                     && hider.acknowledged == ["s"], "hideUntilNextPrompt_selected_clearsSelectionAndState")
+        let other = ClaudeFixture()
+        other.hideUntilNextPrompt("other")
+        precondition(other.hiddenSessions["other"] != nil && other.selectedSession?.id == "s", "hideUntilNextPrompt_other_keepsSelection")
+        // The automatic selection never lands on a hidden session.
+        var working = ClaudeCodeState()
+        working.isThinking = true
+        let first = ClaudeSession(pid: 0, workspaceFolders: ["/a#1"], ideName: "Terminal")
+        let second = ClaudeSession(pid: 0, workspaceFolders: ["/b#2"], ideName: "Terminal")
+        let follow = ClaudeFixture()
+        follow.availableSessions = [first, second]
+        follow.sessionStates = [first.id: working, second.id: working]
+        follow.selectedSession = Selection(id: first.id)
+        follow.hiddenSessions[first.id] = Date()
+        follow.followActiveSession()
+        precondition(follow.selectedSession?.id == second.id, "followActiveSession_selectedHiddenWorking_movesToVisibleWorking")
+        let newest = ClaudeFixture()
+        newest.availableSessions = [first, second]
+        newest.sessionStates = [first.id: ClaudeCodeState(), second.id: ClaudeCodeState()]
+        newest.selectedSession = nil
+        newest.hiddenSessions[first.id] = Date()
+        newest.followActiveSession()
+        precondition(newest.selectedSession?.id == second.id, "followActiveSession_noneWorking_picksNewestVisible")
+        let lone = ClaudeFixture()
+        lone.availableSessions = [first]
+        lone.sessionStates = [first.id: working]
+        lone.selectedSession = nil
+        lone.hiddenSessions[first.id] = Date()
+        lone.followActiveSession()
+        precondition(lone.selectedSession == nil, "followActiveSession_onlyHidden_selectsNothing")
 
         let remote = ClaudeFixture()
         remote.handleRemoteHook(host: "fixture", json: ["session_id":"remote", "cwd":"/example", "hook_event_name":"PreToolUse", "tool_use_id":"remote-q", "tool_name":"AskUserQuestion", "tool_input":questionInput])
@@ -566,6 +633,7 @@ with tempfile.TemporaryDirectory(prefix='clangnotch-activity-checks-') as folder
                     str(root/'ClangNotch/Models/ClaudeCodeModels.swift'),
                     str(root/'ClangNotch/Models/CodexModels.swift'),
                     str(root/'ClangNotch/Models/JSONLLineBuffer.swift'),
+                    str(root/'ClangNotch/Core/ClaudeCode/SessionLifecycle.swift'),
                     str(root/'ClangNotch/Core/Codex/CodexAppIPC.swift'),
                     str(temp/'Checks.swift'), '-o', str(temp/'checks')], check=True)
     subprocess.run([str(temp/'checks'), *sys.argv[1:]], check=True)

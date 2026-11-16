@@ -72,6 +72,24 @@ struct SessionLifecycleChecks {
         // decide_registryUnknownAcknowledged_usual
         precondition(decide(nil, false, true) == .usual, "No registry yet: seeing a session doesn't hide it")
 
+        let hiddenAt = Date(timeIntervalSince1970: 1000)
+        func reveals(role: String? = "user", text: Bool = true, prompt: Bool = true,
+                     hidden: Date? = hiddenAt, at line: Date = hiddenAt.addingTimeInterval(300)) -> Bool {
+            SessionHiding.revealsHidden(role: role, contentIsText: text, isPrompt: prompt, hiddenAt: hidden, lineDate: line)
+        }
+        // reveals_promptAfterHide_true
+        precondition(reveals(), "A prompt typed after hiding brings the session back")
+        // reveals_toolResult_false
+        precondition(!reveals(text: false), "A tool result mid-turn isn't a new prompt")
+        // reveals_assistant_false
+        precondition(!reveals(role: "assistant"), "The assistant's own lines don't bring it back")
+        // reveals_replayedOldPrompt_false
+        precondition(!reveals(at: hiddenAt.addingTimeInterval(-60)), "A prompt from before hiding doesn't count")
+        // reveals_internalLine_false
+        precondition(!reveals(prompt: false), "Slash commands and internal lines don't count")
+        // reveals_notHidden_false
+        precondition(!reveals(hidden: nil), "Nothing to reveal when the session isn't hidden")
+
         print("SessionLifecycleChecks: all passed")
     }
 }

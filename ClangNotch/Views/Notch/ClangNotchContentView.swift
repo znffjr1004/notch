@@ -159,7 +159,12 @@ struct ClangNotchContentView: View {
     /// Determines if Claude Code has real activity (not just grace period)
     private var claudeHasRealActivity: Bool {
         claudeCodeManager.state.isActive
-            || claudeCodeManager.sessionStates.values.contains { $0.isActive }
+            || visibleClaudeStates.contains { $0.isActive }
+    }
+
+    /// Claude sessions' states, less those hidden until their next prompt.
+    private var visibleClaudeStates: [ClaudeCodeState] {
+        claudeCodeManager.sessionStates.filter { !claudeCodeManager.isHidden($0.key) }.map(\.value)
     }
 
     /// Determines if Codex has real activity (not just grace period)
@@ -602,7 +607,7 @@ struct ClangNotchContentView: View {
                     triggerClosedJellyReveal()
                 }
                 .onChange(of: claudeCodeManager.lastCompletedTurn) { _, turn in
-                    guard let turn, settings.showSourceClaudeCode else { return }
+                    guard let turn, settings.showSourceClaudeCode, !claudeCodeManager.isHidden(turn.sessionId) else { return }
                     handleCompletedTurn(turn, .claude)
                 }
                 .onChange(of: codexManager.lastCompletedTurn) { _, turn in
@@ -841,6 +846,7 @@ struct ClangNotchContentView: View {
         let now = Date()
         let selected = claudeCodeManager.selectedSession?.id
         return claudeCodeManager.availableSessions
+            .filter { !claudeCodeManager.isHidden($0.id) }
             .compactMap { session in claudeCodeManager.sessionStates[session.id].map { (id: session.id, state: $0) } }
             .filter { $0.state.isActive }
             .sorted { a, b in
@@ -865,9 +871,9 @@ struct ClangNotchContentView: View {
     private var closedHeader: some View {
         // Claude Code active tool (from JSONL parsing) - check all sessions
         let claudeActiveTool = claudeCodeManager.state.activeTools.first
-            ?? claudeCodeManager.sessionStates.values.compactMap { $0.activeTools.first }.first
+            ?? visibleClaudeStates.compactMap { $0.activeTools.first }.first
             // A session that only waits on its subagents shows what one of them is running.
-            ?? claudeCodeManager.sessionStates.values.compactMap { $0.subagents.compactMap(\.tool).first }.first
+            ?? visibleClaudeStates.compactMap { $0.subagents.compactMap(\.tool).first }.first
         // Recent completed Claude tool (within last 5 seconds).
         // Only while the session is still active — once activity ends, notchActive goes
         // false (clear background), so drawing wings here would ghost over the desktop.
@@ -969,10 +975,10 @@ struct ClangNotchContentView: View {
         let labelCapsuleWidth = min(Self.wingLabelCap, measuredTextWidth(closedLabel, 10, .medium) + 12)
         let showsClaudeIcon = (hasCurrentTool || isThinking) && isClaudeActive && !isCodexActive
         let showsCodexIcon = (hasCurrentTool || isThinking) && isCodexActive
-        // Working sessions per agent, counted like the 요약 줄's "작업 중 N"; the wing icon
-        // gets one zigzag copy behind it per extra session.
+        // Working sessions per agent, less those hidden until their next prompt (the 요약 줄's
+        // "작업 중 N" still counts them); the wing icon gets one zigzag copy behind it per extra session.
         let claudeWorkingCount = claudeCodeManager.availableSessions
-            .filter { claudeCodeManager.sessionStates[$0.id]?.isActive == true }.count
+            .filter { claudeCodeManager.sessionStates[$0.id]?.isActive == true && !claudeCodeManager.isHidden($0.id) }.count
         let codexWorkingCount = codexManager.availableSessions
             .filter { codexManager.sessionStates[$0.id]?.isActive == true }.count
         let leftIconWidth: CGFloat = showsCodexIcon ? ClosedAgentIconStack.width(for: codexWorkingCount)
