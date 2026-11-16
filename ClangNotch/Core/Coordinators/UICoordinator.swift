@@ -40,7 +40,10 @@ public final class UICoordinator: ObservableObject {
             self?.updateCursorState()
             return event
         }
-        mouseMonitors = [global, local].compactMap { $0 }
+        let clicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
+            NotificationCenter.default.post(name: .notchClickedOutside, object: nil)
+        }
+        mouseMonitors = [global, local, clicks].compactMap { $0 }
         // Fallback for when the cursor rests without generating move events.
         mouseTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.updateCursorState() }
@@ -248,4 +251,6 @@ enum NotchWing { case left, right }
 extension Notification.Name {
     static let notchCursorEntered = Notification.Name("notchCursorEntered")
     static let notchCursorExited = Notification.Name("notchCursorExited")
+    /// A mouse-down that went to another app (ClangNotch's own windows never report one).
+    static let notchClickedOutside = Notification.Name("notchClickedOutside")
 }

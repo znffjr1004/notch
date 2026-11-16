@@ -35,6 +35,26 @@ struct NotchPointerChecks {
         // notchTap_open_doesNothing
         precondition(notchTapAction(ctx()) == .ignore, "A click inside the open panel doesn't reopen it")
 
+        // notchExit_openPanel_stays
+        precondition(notchExitAction(ctx()) == .stay, "Leaving the open panel keeps it open")
+        // notchExit_closed_stays
+        precondition(notchExitAction(ctx(closed: true)) == .stay, "Leaving the closed notch has nothing to close")
+        // notchExit_questionPeek_stays
+        precondition(notchExitAction(ctx(peeking: true, question: true)) == .stay, "A question dropdown waits for its answer")
+        // notchExit_donePeek_dismissesSoon
+        precondition(notchExitAction(ctx(peeking: true, done: true)) == .dismissDoneNoticeSoon, "The done dropdown folds soon after")
+        // notchExit_tetherPeek_closesAfterDelay
+        precondition(notchExitAction(ctx(peeking: true, tether: true)) == .closeAfterDelay, "Other dropdowns fold after the delay")
+
+        // outsideClick_openPanel_closes
+        precondition(notchOutsideClickCloses(ctx(), isMenuTracking: false), "A click outside folds the open panel")
+        // outsideClick_menuTracking_ignored
+        precondition(!notchOutsideClickCloses(ctx(), isMenuTracking: true), "A click that closes a menu leaves the panel open")
+        // outsideClick_closed_ignored
+        precondition(!notchOutsideClickCloses(ctx(closed: true), isMenuTracking: false), "A click outside the closed notch does nothing")
+        // outsideClick_peeking_ignored
+        precondition(!notchOutsideClickCloses(ctx(peeking: true, done: true), isMenuTracking: false), "Dropdowns keep their own timing")
+
         print("NotchPointerChecks: all passed")
     }
 }
