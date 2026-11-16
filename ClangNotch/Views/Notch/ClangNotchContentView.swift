@@ -1766,15 +1766,6 @@ struct ClangNotchContentView: View {
                 }
 
 
-                usageOverview
-
-                // Show todo list if enabled and has items
-                if settings.showSourceClaudeCode && settings.showTodoList && !claudeCodeManager.state.todos.isEmpty {
-                    NotchSection(title: claudeCodeManager.selectedSession.map { "Current Tasks · \($0.displayName)" } ?? "Current Tasks") {
-                        TodoListView(todos: claudeCodeManager.state.todos, maxItems: 4)
-                    }
-                }
-
                 // The outer AI scroll view owns scrolling, so the session list renders all rows.
                 NotchSection(title: "Sessions") {
                     ClaudeSessionListView(
@@ -1783,6 +1774,15 @@ struct ClangNotchContentView: View {
                         onSelect: { showSessionDetail($0) }
                     )
                 }
+
+                // Show todo list if enabled and has items
+                if settings.showSourceClaudeCode && settings.showTodoList && !claudeCodeManager.state.todos.isEmpty {
+                    NotchSection(title: claudeCodeManager.selectedSession.map { "Current Tasks · \($0.displayName)" } ?? "Current Tasks") {
+                        TodoListView(todos: claudeCodeManager.state.todos, maxItems: 4)
+                    }
+                }
+
+                usageOverview
 
             }
             .padding(.horizontal, 1)
