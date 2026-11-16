@@ -1,8 +1,8 @@
 import AppKit
 
 /// `open ClangNotch.app --args --demo [--demo-scene claude|codex|both|ssh|tools|many|airpods|airpodslid|airpodslow|media|osd|lowbattery|tether|macbattery]`:
-/// the notch runs on made-up Claude Code and Codex sessions (or, for `tools`, made-up clipboard,
-/// volume, battery, Sidecar and display data) for screen recordings. Nothing real is read, so no
+/// the notch runs on made-up Claude Code and Codex sessions (or, for `tools`, made-up volume
+/// and battery data) for screen recordings. Nothing real is read, so no
 /// project name, path, device, copied text or account balance from this Mac can end up in a video.
 enum DemoMode {
     static let isActive = CommandLine.arguments.contains("--demo")
@@ -64,12 +64,6 @@ final class DemoDriver {
     private func play() async {
         if DemoMode.scene == .tools {
             applyTools()
-            // A copy in another app at 0.6 s, before the recording's cursor opens the notch: the
-            // 복사 방울 drops, and the Clipboard tab then has the copy at the top (under the pin).
-            // ClipboardManager doesn't run in a demo, so the item and the drop are sent here.
-            try? await Task.sleep(for: .milliseconds(600))
-            ClipboardManager.shared.demoAdd(ClipboardItem(text: "git push origin feat/billing-tax", copiedAt: Date()))
-            ClipboardManager.shared.copied.send()
             return
         }
         // lowbattery: an idle notch; the iPhone, ranked for the closed notch, is down to 12%, so
@@ -561,19 +555,6 @@ final class DemoDriver {
             fiveHour: .init(percentage: 46, resetsAt: now.addingTimeInterval(2 * 3600 + 10 * 60)),
             sevenDay: .init(percentage: 31, resetsAt: now.addingTimeInterval(3 * 86_400 + 9 * 3600)),
             opus: nil, sonnet: nil, fable: nil))
-        ClipboardManager.shared.demoApply([
-            ClipboardItem(text: "npm run build && npm run preview", copiedAt: now.addingTimeInterval(-3 * 3600), isPinned: true),
-            ClipboardItem(text: "git checkout -b feat/billing-tax", copiedAt: now.addingTimeInterval(-40)),
-            // An image and a file, under the two rows the recordings click (their place is fixed).
-            ClipboardItem(text: L("이미지 1200×800", "Image 1200×800"), copiedAt: now.addingTimeInterval(-3 * 60),
-                          kind: .image(file: URL(fileURLWithPath: "/dev/null"), type: .png, thumbnail: Self.demoArtwork(hue: 0.57))),
-            ClipboardItem(text: "invoice-2026-11.pdf", copiedAt: now.addingTimeInterval(-5 * 60),
-                          kind: .files([URL(fileURLWithPath: "/Users/demo/Documents/invoice-2026-11.pdf")])),
-            ClipboardItem(text: "Invoice totals now include regional tax.", copiedAt: now.addingTimeInterval(-6 * 60)),
-            ClipboardItem(text: "https://github.com/Clang-error/clangnotch", copiedAt: now.addingTimeInterval(-18 * 60)),
-            ClipboardItem(text: "#FF9F0A", copiedAt: now.addingTimeInterval(-52 * 60)),
-            ClipboardItem(text: "pnpm test billing --watch", copiedAt: now.addingTimeInterval(-2 * 3600)),
-        ])
 
         func app(_ pid: pid_t, _ bundleID: String, _ name: String, _ path: String, _ gain: Float) -> AudioApp {
             AudioApp(pid: pid, processObjectID: 0, bundleID: bundleID, name: name,

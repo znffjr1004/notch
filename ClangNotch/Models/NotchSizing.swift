@@ -79,7 +79,7 @@ func getClosedNotchSize(screen: NSScreen? = nil) -> CGSize {
         // Calculate notch width from auxiliary areas
         if let topLeftPadding = screen.auxiliaryTopLeftArea?.width,
            let topRightPadding = screen.auxiliaryTopRightArea?.width {
-            notchWidth = screen.frame.width - topLeftPadding - topRightPadding + 4
+            notchWidth = screen.frame.width - topLeftPadding - topRightPadding
         }
 
         // Get height from safe area or menu bar
@@ -93,7 +93,5 @@ func getClosedNotchSize(screen: NSScreen? = nil) -> CGSize {
         }
     }
 
-    // +1: at exactly the safe-area height the notch read as tucked inside the camera housing and
-    // half of the glow stroke went under it; +2 (upstream) hung visibly below it.
-    return CGSize(width: notchWidth, height: notchHeight + 1)
+    return CGSize(width: notchWidth, height: notchHeight)
 }

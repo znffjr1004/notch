@@ -2,8 +2,8 @@
 """Compiles each stand-alone Swift check with the app sources it exercises and runs it.
 
 The checks need one or two names the rest of the app normally provides (`L`, `DemoMode`,
-`debugLog`); those are stood in for here. No network, Keychain or iPad is touched: the T world
-check answers its own requests and the Sidecar check runs without `--live`.
+`debugLog`); those are stood in for here. No network or Keychain is touched: the T world
+check answers its own requests.
 """
 import subprocess
 import tempfile
@@ -16,8 +16,6 @@ LOG = "func debugLog(_ message: @autoclosure () -> String) {}\n"
 
 checks = [
     ("TWorldChecks", ["ClangNotch/Core/Network/TWorldClient.swift"], L),
-    ("SidecarChecks", ["ClangNotch/Core/Sidecar/SidecarClient.swift",
-                       "ClangNotch/Core/Sidecar/SidecarManager.swift"], L + DEMO),
     # Defines `debugLog` itself.
     ("SessionAppChecks", ["ClangNotch/Core/Coordinators/SessionAppLauncher.swift",
                           "ClangNotch/Core/Coordinators/SessionAppResolver.swift",
@@ -27,6 +25,7 @@ checks = [
     ("ClaudeNotificationHookChecks", ["ClangNotch/Core/ClaudeCode/ClaudeNotificationHooks.swift"], ""),
     ("NextStepHookChecks", ["ClangNotch/Core/Permission/NextStepHooks.swift"], ""),
     ("WingFadeChecks", ["ClangNotch/Views/Notch/WingFade.swift"], ""),
+    ("NotchPointerChecks", ["ClangNotch/Views/Notch/NotchPointer.swift"], ""),
     ("IdleLandingFadeChecks", ["ClangNotch/Views/Notch/IdleLandingFade.swift"], ""),
     ("AppVersionChecks", ["ClangNotch/Core/Update/AppVersion.swift"], ""),
 ]

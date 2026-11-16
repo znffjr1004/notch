@@ -40,36 +40,27 @@ extension NotchMode {
     var icon: String {
         switch self {
         case .ai: return "sparkles"
-        case .clipboard: return "doc.on.clipboard"
         case .volume: return "slider.horizontal.3"
-        case .sidecar: return "ipad.landscape"
         case .keyboardLock: return "keyboard"
         case .battery: return "battery.75percent"
-        case .speed: return "network"
         }
     }
 
     var title: String {
         switch self {
         case .ai: return "Agent overview"
-        case .clipboard: return "Clipboard"
         case .volume: return "Audio mixer"
-        case .sidecar: return "Extend your screen"
         case .keyboardLock: return "Keyboard lock"
         case .battery: return "Device batteries"
-        case .speed: return "Network speed"
         }
     }
 
     var subtitle: String {
         switch self {
         case .ai: return L("실시간 활동, 열린 세션, 응답을 기다리는 결정.", "Live activity, open sessions, and decisions waiting for you.")
-        case .clipboard: return L("최근 복사한 글. 누르면 다시 복사합니다.", "Your recent text. Click an item to copy it again.")
         case .volume: return L("앱마다 볼륨을 맞춥니다.", "Find the right balance for each app.")
-        case .sidecar: return L("iPad를 보조 화면으로 연결합니다.", "Connect your iPad as a second display.")
         case .keyboardLock: return L("키보드를 닦는 동안 입력을 막습니다.", "A moment to clean your keyboard.")
         case .battery: return L("주변 기기의 배터리를 확인합니다.", "A quick check on the devices around you.")
-        case .speed: return L("다운로드부터 지연 시간까지 연결 속도를 잽니다.", "Measure your connection, from download to latency.")
         }
     }
 }
