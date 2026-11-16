@@ -43,12 +43,9 @@ struct NotchTabOrderView: View {
     private func isOn(_ mode: NotchMode) -> Bool {
         switch mode {
         case .ai:           return true
-        case .clipboard:    return settings.enableClipboardHistory
         case .volume:       return settings.enableAudioMixer
-        case .sidecar:      return settings.enableSidecar
         case .keyboardLock: return settings.enableKeyboardLock
         case .battery:      return settings.enableBattery
-        case .speed:        return settings.enableSpeedTest
         }
     }
 }

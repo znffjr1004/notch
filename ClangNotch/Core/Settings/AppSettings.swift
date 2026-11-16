@@ -11,26 +11,14 @@ public final class AppSettings: ObservableObject {
     @AppStorage("showSourceCodex") public var showSourceCodex: Bool = true
     @AppStorage("showSourceClaudeCode") public var showSourceClaudeCode: Bool = true
 
-    // Clipboard history (NSPasteboard polling): text, copied files and images. The list lives in
-    // memory; images are kept in the app's cache folder.
-    @AppStorage("enableClipboardHistory") public var enableClipboardHistory: Bool = true
-    /// 복사 방울: a copy drops a small orb with a check out of the closed notch.
-    @AppStorage("clipboardOrb") public var clipboardOrb: Bool = true
-    /// 날개 비켜 주기: a closed wing under the cursor steps aside (`WingFade`). Off, the wings
-    /// open the notch like its middle does.
+    /// 날개 비켜 주기: a closed wing under the cursor steps aside (`WingFade`). Off, a click on
+    /// the wings opens the notch like one on its middle does.
     @AppStorage("wingStepAside") public var wingStepAside: Bool = true
-    /// Its 툴팁: while a wing is aside, a tab under the notch says where to go (`WingOpenHint`).
+    /// Its 툴팁: while a wing is aside, a tab under the notch says where to click (`WingOpenHint`).
     @AppStorage("wingOpenHint") public var wingOpenHint: Bool = true
-    /// Where it comes out: "down", "left" or "right".
-    @AppStorage("clipboardOrbDirection") public var clipboardOrbDirection: String = "down"
-    /// "orb" (the check alone) or "pill" (check + 복사됨).
-    @AppStorage("clipboardOrbStyle") public var clipboardOrbStyle: String = "orb"
 
     // Per-app volume mixer (Core Audio process taps, macOS 14.2+, needs audio-capture permission)
     @AppStorage("enableAudioMixer") public var enableAudioMixer: Bool = false
-
-    // Sidecar quick-connect (private SidecarCore API — one-tap iPad connect/disconnect)
-    @AppStorage("enableSidecar") public var enableSidecar: Bool = true
 
     // Keyboard lock (CGEventTap-based system-wide keyboard block, needs Accessibility permission)
     @AppStorage("enableKeyboardLock") public var enableKeyboardLock: Bool = false
@@ -52,10 +40,6 @@ public final class AppSettings: ObservableObject {
     // (com.hnc.Discord → com.hnc.Discord.helper.Renderer). Discord because its Go Live would
     // otherwise stream friends' voices replayed by ClangNotch (2026-11-09).
     @AppStorage("softwareVolumeExcludedApps") public var softwareVolumeExcludedApps: String = "com.hnc.Discord"
-
-    // Internet speed test (ping/download/upload against Cloudflare's public endpoints).
-    // Only ever runs when the user presses Test in the tab.
-    @AppStorage("enableSpeedTest") public var enableSpeedTest: Bool = true
 
     // Show the Wi-Fi SSID as the network name in the speed test. macOS hides the
     // SSID behind Location Services, so turning this on is what asks for it.
@@ -104,13 +88,10 @@ public final class AppSettings: ObservableObject {
     // headphones and buds worn with the lid shut, which always fold.
     @AppStorage("foldSecondsDone") public var foldSecondsDone: Int = 5
     @AppStorage("foldSecondsTether") public var foldSecondsTether: Int = 8
-    @AppStorage("foldSecondsSpeed") public var foldSecondsSpeed: Int = 5
     @AppStorage("foldSecondsAirPods") public var foldSecondsAirPods: Int = 6
     @AppStorage("foldSecondsHeadphones") public var foldSecondsHeadphones: Int = 10
     @AppStorage("foldSecondsMac") public var foldSecondsMac: Int = 10
     @AppStorage("foldSecondsMedia") public var foldSecondsMedia: Int = 5
-    /// The 복사 방울, from when it has come off (1–60: its check takes about 0.9 s to draw).
-    @AppStorage("foldSecondsCopy") public var foldSecondsCopy: Int = 1
 
     // Battery device ids shown in the open notch header, newline-separated.
     @AppStorage("headerBatteryDeviceIDs") public var headerBatteryDeviceIDs: String = ""
@@ -125,7 +106,7 @@ public final class AppSettings: ObservableObject {
     // Order of the tab chips in the expanded notch, as comma-joined NotchMode rawValues.
     // Reorderable from Settings; unknown/new modes are appended by NotchMode.order(from:).
     @AppStorage("notchModeOrder") public var notchModeOrder: String =
-        "ai,volume,sidecar,clipboard,speed,battery,keyboardLock"
+        "ai,volume,battery,keyboardLock"
 
 
     // Battery saver: on battery the glow is capped at 30 fps; no cap while charging.
@@ -154,8 +135,6 @@ public final class AppSettings: ObservableObject {
     @AppStorage("experimentalClaudeIconHats") public var experimentalClaudeIconHats: Bool = false
     /// Done and attention sounds for the notch dropdowns; also the bell in the open header.
     @AppStorage("notchSoundsEnabled") public var notchSoundsEnabled: Bool = true
-    /// Seconds the cursor rests on the notch before it opens; passing over it to the menu bar doesn't.
-    @AppStorage("notchOpenDelay") public var notchOpenDelay: Double = 0.09
     /// Keep the notch over full-screen apps instead of hiding it there (Mission Control still hides it).
     @AppStorage("keepNotchInFullScreen") public var keepNotchInFullScreen: Bool = false
     /// 노치 색: "wallpaper", "auto", "light" or "dark" (`NotchAppearanceMode`).

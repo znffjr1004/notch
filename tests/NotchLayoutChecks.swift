@@ -14,9 +14,9 @@ struct NotchLayoutChecks {
     static func main() async throws {
         _ = NSApplication.shared
         let expected: [NotchMode: CGFloat] = [
-            .ai: 600, .clipboard: 600,
-            .volume: 600, .battery: 600, .speed: 600,
-            .sidecar: 600, .keyboardLock: 600
+            .ai: 600,
+            .volume: 600, .battery: 600,
+            .keyboardLock: 600
         ]
         for (mode, width) in expected {
             check(mode.expandedSize == CGSize(width: width, height: 540))
@@ -25,6 +25,13 @@ struct NotchLayoutChecks {
         check(Set(NotchMode.order(from: "battery,ai")) == Set(NotchMode.allCases))
         check(NotchMode.order(from: "folder,battery,ai").prefix(2) == [.battery, .ai])
         check(Set(NotchMode.order(from: "folder,battery,ai")) == Set(NotchMode.allCases))
+
+        // closedNotch_onNotchedScreen_matchesHardware: only checkable on a Mac with a notch.
+        if let s = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }),
+           let left = s.auxiliaryTopLeftArea?.width, let right = s.auxiliaryTopRightArea?.width {
+            check(getClosedNotchSize(screen: s) == CGSize(width: s.frame.width - left - right, height: s.safeAreaInsets.top),
+                  "closed notch must equal the hardware notch")
+        }
 
         // 아이콘 모자: subagents outrank a long turn, and the hard hat comes at two minutes.
         let hatNow = Date()
@@ -75,7 +82,7 @@ struct NotchLayoutChecks {
         check(model.notchSize == closed)
 
         model.peek(duration: 0.04)
-        model.open(size: NotchMode.sidecar.expandedSize)
+        model.open(size: NotchMode.battery.expandedSize)
         try await Task.sleep(for: .milliseconds(100))
         check(model.notchState == .open && model.notchSize.width == 600)
         model.close()

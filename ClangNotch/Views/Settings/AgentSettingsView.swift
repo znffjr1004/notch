@@ -62,9 +62,9 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .general:  return ["언어", "로그인", "메뉴 막대", "배터리 절약", "language", "login", "menu bar", "battery saver"]
         case .notch:    return ["노치 색", "라이트", "다크", "배경", "탭", "순서", "열기", "햅틱", "전체 화면", "표시", "메뉴바",
                                 "notch color", "light", "dark", "wallpaper", "tabs", "order", "opening", "haptic", "full screen", "visibility"]
-        case .features: return ["클립보드", "볼륨", "믹서", "sidecar", "배터리", "속도", "키보드", "밝기",
+        case .features: return ["볼륨", "믹서", "배터리", "키보드", "밝기",
                                 "노치 탭", "조절창", "에어팟", "드롭다운", "헤드셋", "맥 배터리",
-                                "clipboard", "volume", "mixer", "battery", "speed", "keyboard", "brightness",
+                                "volume", "mixer", "battery", "keyboard", "brightness",
                                 "notch tabs", "hud", "airpods", "headset",
                                 "미디어", "음악", "재생", "영상", "media", "music", "now playing"]
         case .network:  return ["wi-fi", "위치", "skt", "t world", "테더링", "핫스팟", "location", "tethering", "hotspot"]
@@ -873,23 +873,9 @@ struct NotchSettingsTab: View {
             }
 
             Section {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(L("열리기까지 기다리는 시간", "Delay before opening"))
-                        Spacer()
-                        Text(String(format: L("%.1f초", "%.1fs"), settings.notchOpenDelay))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-                    Slider(value: $settings.notchOpenDelay, in: 0...1, step: 0.05)
-                    Text(L("커서를 노치에 위 시간만큼 올려 둬야 열림",
-                           "Opens after the cursor rests on the notch this long"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
                 SettingToggle(L("노치앱으로 인해 가려진 메뉴바 아이콘 보이기", "Show menu bar icons the notch app covers"),
-                              L("노치가 펼쳐져 가려지는 부분에 커서를 올리면, 배경이 옅어져 뒤의 메뉴바가 보이고 클릭할 수 있게 됩니다. 노치는 가운데에 올려야 펼쳐짐.",
-                                "With the cursor on a part the widened notch covers, its background fades so the menu bar behind it shows and can be clicked. The notch opens from its middle."),
+                              L("노치가 펼쳐져 가려지는 부분에 커서를 올리면, 배경이 옅어져 뒤의 메뉴바가 보이고 클릭할 수 있게 됩니다. 노치는 가운데를 클릭해야 펼쳐짐.",
+                                "With the cursor on a part the widened notch covers, its background fades so the menu bar behind it shows and can be clicked. The notch opens with a click on its middle."),
                               isOn: $settings.wingStepAside)
                 if settings.wingStepAside {
                     SettingToggle(L("툴팁 표시", "Show the tooltip"),
@@ -933,8 +919,6 @@ struct NotchSettingsTab: View {
                         $settings.foldSecondsHeadphones)
                 foldRow(L("맥 배터리 부족", "Mac low battery"), $settings.foldSecondsMac)
                 foldRow(L("테더링", "Tethering"), $settings.foldSecondsTether)
-                foldRow(L("속도", "Speed test"), $settings.foldSecondsSpeed)
-                foldRow(L("복사", "Copy"), $settings.foldSecondsCopy, range: 1...60)
                 Text(L("다 내려온 뒤부터 카운트 시작. 커서를 올려 두면 멈춤. 에어팟, 맥 드롭다운은 '자동으로 접기'를 켰을 때만(맥스, 헤드셋, 뚜껑 닫힌 채 낀 에어팟은 늘 접힘)",
                        "Counted from when it is all the way down. Paused while the cursor is on it. AirPods and Mac dropdowns only with their auto-fold on (Max, headsets and buds worn with the lid shut always fold)"))
                     .font(.caption).foregroundColor(.secondary)
@@ -983,47 +967,11 @@ struct FeaturesSettingsTab: View {
     var body: some View {
         Form {
             Section {
-                SettingToggle(L("클립보드 기록", "Clipboard history"),
-                              L("최근 복사한 글, 이미지, 파일. 파일은 위치만 기억하고 이미지는 앱을 끄면 지움",
-                                "Recently copied text, images and files. Files by their location, images deleted when the app quits"),
-                              isOn: $settings.enableClipboardHistory)
-                    .onChange(of: settings.enableClipboardHistory) { _, _ in
-                        ClipboardManager.shared.syncWithSettings()
-                    }
-                if settings.enableClipboardHistory {
-                    SettingToggle(L("복사하면 드롭다운으로 알리기", "Show a dropdown when you copy"),
-                                  L("다른 앱에서 복사하면 닫힌 노치에서 작은 원이 떨어져 나와 체크를 보여 주고 \(settings.foldSecondsCopy)초 뒤 다시 들어감(시간은 설정 › 노치).",
-                                    "When you copy in another app, a small orb comes off the closed notch, shows a check and goes back in after \(settings.foldSecondsCopy) s (time in Settings › Notch)."),
-                                  isOn: $settings.clipboardOrb)
-                        .padding(.leading, 20)
-                    if settings.clipboardOrb {
-                        Picker(L("드롭다운 방향", "Dropdown direction"), selection: $settings.clipboardOrbDirection) {
-                            Text(L("아래", "Down")).tag("down")
-                            Text(L("왼쪽", "Left")).tag("left")
-                            Text(L("오른쪽", "Right")).tag("right")
-                        }
-                        .pickerStyle(.segmented)
-                        .padding(.leading, 20)
-                        Picker(L("드롭다운 모양", "Dropdown shape"), selection: $settings.clipboardOrbStyle) {
-                            Text(L("원 (체크만)", "Orb (check only)")).tag("orb")
-                            Text(L("알약 (체크 + 복사됨)", "Pill (check + Copied)")).tag("pill")
-                        }
-                        .pickerStyle(.segmented)
-                        .padding(.leading, 20)
-                    }
-                }
                 SettingToggle(L("앱별 볼륨 믹서", "Per-app volume mixer"),
                               L("앱마다 소리 크기 조절", "Volume per app") + needsAudioCapture,
                               isOn: $settings.enableAudioMixer)
                     .onChange(of: settings.enableAudioMixer) { _, on in
                         if on { AudioMixerManager.shared.start() } else { AudioMixerManager.shared.stop() }
-                    }
-                SettingToggle(L("Sidecar 빠른 연결", "Sidecar quick-connect"),
-                              L("iPad를 보조 화면으로 바로 연결", "Connect an iPad as a second display"),
-                              isOn: $settings.enableSidecar)
-                    .onChange(of: settings.enableSidecar) { _, on in
-                        // The Sidecar tab starts it when shown.
-                        if !on { SidecarManager.shared.stop() }
                     }
                 SettingToggle(L("배터리 잔량", "Battery levels"),
                               L("Mac·블루투스 기기·iPhone의 배터리", "The Mac, Bluetooth accessories and iPhone"),
@@ -1031,9 +979,6 @@ struct FeaturesSettingsTab: View {
                     .onChange(of: settings.enableBattery) { _, on in
                         if on { BatteryManager.shared.startMonitoring() } else { BatteryManager.shared.stopMonitoring() }
                     }
-                SettingToggle(L("인터넷 속도 측정", "Internet speed test"),
-                              L("측정할 때만 네트워크 사용", "Uses the network only while testing"),
-                              isOn: $settings.enableSpeedTest)
                 if !keyboardLock.hasAccessibilityPermission
                     && (settings.enableKeyboardLock || settings.centerSystemBanners || settings.enableSoftwareVolume) {
                     AccessibilityMissingRow(permission: keyboardLock)
@@ -1274,8 +1219,8 @@ struct NetworkSettingsTab: View {
         Form {
             Section {
                 SettingToggle(L("Wi-Fi 이름 표시", "Show Wi-Fi name"),
-                              L("Speed 탭과 아래 기능에 사용. MacOS가 위치 권한 요구(위치는 다른 곳에 사용하지 않음)",
-                                "Used by the Speed tab and the features below. MacOS requires Location access (used for nothing else)"),
+                              L("아래 기능에 사용. MacOS가 위치 권한 요구(위치는 다른 곳에 사용하지 않음)",
+                                "Used by the features below. MacOS requires Location access (used for nothing else)"),
                               isOn: $settings.enableNetworkName)
                     .onChange(of: settings.enableNetworkName) { _, on in
                         if on { network.requestAccess() } else { network.refresh() }

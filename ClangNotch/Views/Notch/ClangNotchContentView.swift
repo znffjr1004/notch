@@ -3,7 +3,7 @@ import Combine
 import AppKit
 
 enum NotchMode: String, CaseIterable, Identifiable {
-    case ai, clipboard, volume, sidecar, keyboardLock, battery, speed
+    case ai, volume, keyboardLock, battery
 
     var id: String { rawValue }
 
@@ -13,12 +13,9 @@ enum NotchMode: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .ai:           return "Agents"
-        case .clipboard:    return "Clipboard"
         case .volume:       return "Volume"
-        case .sidecar:      return "Sidecar"
         case .keyboardLock: return "Keyboard"
         case .battery:      return "Battery"
-        case .speed:        return "Speed"
         }
     }
 
@@ -39,18 +36,16 @@ struct ClangNotchContentView: View {
     @StateObject private var codexManager = CodexManager.shared
     // Not observed: only the tabs they are handed to read what these publish, and a copy
     // or a change in the sounding apps would otherwise redraw the whole notch.
-    private let clipboardManager = ClipboardManager.shared
     private let audioMixer = AudioMixerManager.shared
-    private let sidecarManager = SidecarManager.shared
     @StateObject private var keyboardLockManager = KeyboardLockManager.shared
     @StateObject private var batteryManager = BatteryManager.shared
     @StateObject private var tetherMonitor = TetherPlaceMonitor.shared
     @StateObject private var nowPlayingMonitor = NowPlayingMonitor.shared
-    @StateObject private var speedTest = SpeedTestManager.shared
     /// Which closed wing the cursor rests on (`wingFade`).
     @ObservedObject private var ui = UICoordinator.shared
     @State private var expandedMode: NotchMode = .ai
     @State private var hoverTask: Task<Void, Never>?
+    @State private var isHoverGrown = false
     @State private var hoverExitNotBefore = Date.distantPast
     @State private var isMenuTracking = false
     @State private var showStartupGlow = false
@@ -78,9 +73,6 @@ struct ClangNotchContentView: View {
     @State private var doneNoticeTask: Task<Void, Never>?
     /// A finish that came while another dropdown held the notch; shown once that one goes.
     @State private var pendingDoneNotice: DoneNotice?
-    @State private var showSpeedNotice = false
-    @State private var speedPeekTask: Task<Void, Never>?
-    @State private var speedDismissTask: Task<Void, Never>?
     @State private var tetherPlaceName: String?
     @State private var tetherNoticeTask: Task<Void, Never>?
     @State private var closedJellyScaleX: CGFloat = 1
@@ -100,6 +92,7 @@ struct ClangNotchContentView: View {
     @State private var glowExpandsFromClosed = false
 
     private let animationSpring = Animation.interactiveSpring(response: 0.38, dampingFraction: 0.8, blendDuration: 0)
+    private let hoverGrowScale = CGSize(width: 1.06, height: 1.12)
     private var sizeAnimation: Animation {
         guard notchVM.notchState == .closed else { return reduceMotion ? animationSpring : notchOpenSpring }
         // A collapse keeps its own curve until it lands; after that the size only changes
@@ -191,17 +184,9 @@ struct ClangNotchContentView: View {
         claudeHasRealActivity || codexHasRealActivity
     }
 
-    private var hasClipboard: Bool {
-        settings.enableClipboardHistory
-    }
-
     private var hasVolume: Bool { settings.enableAudioMixer }
 
-    private var hasSidecar: Bool { settings.enableSidecar }
-
     private var hasBattery: Bool { settings.enableBattery }
-
-    private var hasSpeedTest: Bool { settings.enableSpeedTest }
 
     /// 열린 헤더는 요약 줄과 헤더 버튼이 물리 노치 아래에 한 줄 더 들어가야 한다.
     private var headerHeight: CGFloat {
@@ -222,12 +207,9 @@ struct ClangNotchContentView: View {
     private func isAvailable(_ mode: NotchMode) -> Bool {
         switch mode {
         case .ai:           return true
-        case .clipboard:    return hasClipboard
         case .volume:       return hasVolume
-        case .sidecar:      return hasSidecar
         case .keyboardLock: return hasKeyboardLock
         case .battery:      return hasBattery
-        case .speed:        return hasSpeedTest
         }
     }
 
@@ -257,7 +239,18 @@ struct ClangNotchContentView: View {
     }
 
     private var notchActive: Bool {
-        baseNotchActive || showClosedJellyDismiss
+        baseNotchActive || showClosedJellyDismiss || isHoverGrown
+    }
+
+    private var pointerContext: NotchPointerContext {
+        NotchPointerContext(
+            isClosed: notchVM.notchState == .closed,
+            isPeeking: notchVM.notchState == .peeking,
+            hasDoneFlashTurn: doneFlash?.turn != nil,
+            showsDoneNotice: doneNotice != nil,
+            showsTetherNotice: tetherPlaceName != nil,
+            showsQuestionOrPermission: showQuestionNotice || showPermissionNotice
+        )
     }
 
     /// Activity-glow border condition (extracted to keep the body type-checkable).
@@ -434,19 +427,22 @@ struct ClangNotchContentView: View {
                 // Only open on tap. Don't close when tapping empty space while open —
                 // a near-miss on a button shouldn't dismiss the notch (closing is
                 // handled by the cursor leaving the notch region).
-                if notchVM.notchState == .closed {
+                switch notchTapAction(pointerContext) {
+                case .focusDoneSession:
                     if let doneFlash, let turn = doneFlash.turn {
                         focusSession(doneFlash.source, turn.sessionId)
-                        return
                     }
-                    openSelectedMode()
-                } else if notchVM.notchState == .peeking, doneNotice != nil,
-                          !showPermissionNotice, !showQuestionNotice {
+                case .open:
                     // Hovering holds the 완료 드롭다운 to read it; a click opens the notch,
                     // which used to wait until the dropdown had folded away by itself.
-                    doneNoticeTask?.cancel()
-                    doneNotice = nil
+                    if doneNotice != nil {
+                        doneNoticeTask?.cancel()
+                        doneNotice = nil
+                    }
+                    if settings.notchHapticsEnabled { TrackpadHaptics.tap(strength: settings.notchHapticStrength) }
                     openSelectedMode()
+                case .ignore:
+                    break
                 }
             }
             // The mask, glow and jelly scale sit on a fixed-width container, and only the
@@ -518,8 +514,8 @@ struct ClangNotchContentView: View {
             // Presentation-only deformation: layout and the panel's click-through
             // region stay fixed while the closed surface grows out from the camera.
             .scaleEffect(
-                x: closedJellyScaleX,
-                y: closedJellyScaleY,
+                x: closedJellyScaleX * (isHoverGrown ? hoverGrowScale.width : 1),
+                y: closedJellyScaleY * (isHoverGrown ? hoverGrowScale.height : 1),
                 anchor: .top
             )
     }
@@ -529,6 +525,7 @@ struct ClangNotchContentView: View {
                 .onChange(of: notchVM.notchState) { _, newState in
                     if newState != .closed {
                         resetClosedJellyReveal()
+                        isHoverGrown = false
                     }
                     // Opening goes back to the tabs' size (a 세션 화면 left it wider).
                     if newState == .open {
@@ -663,11 +660,7 @@ struct ClangNotchContentView: View {
                     }
                 }
                 .onChange(of: notchVM.notchState) { _, newState in
-                    handleSpeedNotchState(newState)
                     if newState != .peeking { dismissTetherNotice() }
-                }
-                .onChange(of: speedTest.phase) { _, newPhase in
-                    handleSpeedPhase(newPhase)
                 }
                 .onChange(of: tetherMonitor.alert) { _, alert in
                     if let alert { triggerTetherNotice(alert.placeName) }
@@ -685,15 +678,6 @@ struct ClangNotchContentView: View {
         decoratedNotch
         .padding(.bottom, isExpanded ? 8 : closedNotchGlowPadding)
         .frame(maxWidth: windowSize.width, maxHeight: windowSize.height, alignment: .top)
-        .overlay(alignment: .top) {
-            ClipboardOrbView(surfaceWidth: notchVM.notchSize.width, surfaceHeight: notchVM.closedNotchSize.height,
-                             fromSurface: (NotchDetector.notchScreen?.safeAreaInsets.top ?? 0) > 0 || baseNotchActive,
-                             enabled: settings.clipboardOrb && settings.enableClipboardHistory
-                                && notchVM.notchState == .closed && ui.isVisible,
-                             direction: settings.clipboardOrbDirection,
-                             style: settings.clipboardOrbStyle,
-                             holdSeconds: settings.foldSecondsCopy)
-        }
         .compositingGroup()
         .environment(\.colorScheme, notchScheme)
         .preferredColorScheme(notchScheme)
@@ -780,8 +764,6 @@ struct ClangNotchContentView: View {
         .onDisappear {
             NotchTabShortcuts.shared.setActive(false)
             startupGlowTask?.cancel()
-            speedPeekTask?.cancel()
-            speedDismissTask?.cancel()
             tetherNoticeTask?.cancel()
             closedJellyTask?.cancel()
             closedJellyDismissTask?.cancel()
@@ -1502,18 +1484,12 @@ struct ClangNotchContentView: View {
 
     @ViewBuilder
     private var selectedModeContent: some View {
-        if activeMode == .clipboard, settings.enableClipboardHistory {
-            ClipboardHistoryView(manager: clipboardManager)
-        } else if activeMode == .volume, hasVolume {
+        if activeMode == .volume, hasVolume {
             AudioMixerView(manager: audioMixer)
-        } else if activeMode == .sidecar, hasSidecar {
-            SidecarView(manager: sidecarManager)
         } else if activeMode == .keyboardLock, hasKeyboardLock {
             ScrollView(.vertical) { KeyboardLockView(manager: keyboardLockManager) }
         } else if activeMode == .battery, hasBattery {
             BatteryView(manager: batteryManager)
-        } else if activeMode == .speed, hasSpeedTest {
-            ScrollView(.vertical) { SpeedTestView(manager: speedTest) }
         } else if let sessionDetail {
             SessionDetailView(
                 target: sessionDetail, manager: claudeCodeManager, codexManager: codexManager,
@@ -1821,8 +1797,6 @@ struct ClangNotchContentView: View {
         Group {
             if showPermissionNotice || showQuestionNotice {
                 Color.clear
-            } else if showSpeedNotice {
-                SpeedPeekHeader(manager: speedTest)
             } else if let tetherPlaceName {
                 TetherPeekHeader(placeName: tetherPlaceName)
             } else {
@@ -1838,8 +1812,6 @@ struct ClangNotchContentView: View {
                 permissionDropdown(item)
             } else if showQuestionNotice {
                 questionContent
-            } else if showSpeedNotice {
-                SpeedPeekContent(manager: speedTest)
             } else if let tetherPlaceName {
                 TetherPeekContent(placeName: tetherPlaceName)
             } else if let doneNotice {
@@ -2422,30 +2394,16 @@ struct ClangNotchContentView: View {
         hoverTask?.cancel()
 
         if hovering {
-            if notchVM.notchState == .peeking && (showQuestionNotice || showPermissionNotice) {
-                return
-            }
-            // Reading the 완료 드롭다운 holds it; it doesn't turn into the full panel.
-            if notchVM.notchState == .peeking && doneNotice != nil {
+            switch notchHoverAction(pointerContext) {
+            case .grow:
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { isHoverGrown = true }
+            case .holdDoneNotice:
                 doneNoticeTask?.cancel()
-                return
-            }
-            guard notchVM.notchState != .open else { return }
-
-            hoverTask = Task {
-                try? await Task.sleep(for: .seconds(settings.notchOpenDelay))
-                guard !Task.isCancelled else { return }
-
-                await MainActor.run {
-                    guard notchVM.notchState != .open,
-                          !(notchVM.notchState == .peeking && (showQuestionNotice || showPermissionNotice || doneNotice != nil)) else { return }
-                    if settings.notchHapticsEnabled {
-                        TrackpadHaptics.tap(strength: settings.notchHapticStrength)
-                    }
-                    openSelectedMode()
-                }
+            case .ignore:
+                break
             }
         } else {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { isHoverGrown = false }
             // Question and permission reading stays compact until answered or explicitly dismissed.
             if notchVM.notchState == .peeking && (showQuestionNotice || showPermissionNotice) {
                 return
@@ -2727,74 +2685,10 @@ struct ClangNotchContentView: View {
         dismissQuestionNotice()
     }
 
-    /// 측정 중에 노치를 빠져나오면, 진행 상황을 닫힌 노치 아래 드롭다운으로 이어 보여준다.
-    /// 펼친 상태에선 Speed 탭이 같은 내용을 이미 보여주므로 띄우지 않는다.
-    private func handleSpeedNotchState(_ state: NotchState) {
-        switch state {
-        case .open:
-            speedPeekTask?.cancel()
-            speedDismissTask?.cancel()
-            showSpeedNotice = false
-        case .closed:
-            guard speedTest.isRunning else {
-                showSpeedNotice = false
-                return
-            }
-            guard !showSpeedNotice else { return }
-            showSpeedNotice = true
-            // 닫히는 애니메이션이 끝난 뒤에 내려와야 크기가 튀지 않는다.
-            speedPeekTask?.cancel()
-            speedPeekTask = Task {
-                try? await Task.sleep(for: .milliseconds(400))
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    guard showSpeedNotice, notchVM.notchState == .closed else { return }
-                    // 측정이 끝나면 직접 접으므로, 여기 시간제한은 멈춘 측정용 안전장치다.
-                    resetClosedJellyReveal()
-                    notchVM.peek(duration: 90)
-                }
-            }
-        case .peeking:
-            break
-        }
-    }
-
-    private func handleSpeedPhase(_ phase: SpeedTestPhase) {
-        guard showSpeedNotice else { return }
-        switch phase {
-        case .finished, .failed:
-            scheduleSpeedNoticeDismiss()
-        case .idle:
-            // 사용자가 취소했다 — 결과가 없으니 곧장 접는다.
-            dismissSpeedNotice()
-        case .ping, .download, .upload:
-            break
-        }
-    }
-
-    /// 결과를 읽을 시간(설정 › 노치 › 드롭다운 머무는 시간)을 주고 드롭다운을 접는다.
-    private func scheduleSpeedNoticeDismiss() {
-        speedDismissTask?.cancel()
-        speedDismissTask = Task {
-            try? await Task.sleep(for: .seconds(Double(settings.foldSecondsSpeed)))
-            guard !Task.isCancelled else { return }
-            await MainActor.run { dismissSpeedNotice() }
-        }
-    }
-
-    private func dismissSpeedNotice() {
-        speedPeekTask?.cancel()
-        speedDismissTask?.cancel()
-        showSpeedNotice = false
-        if notchVM.notchState == .peeking {
-            restorePeek()
-        }
-    }
-
     /// Only drops from a closed notch: an open panel or another notice already owns the
     /// space, and the monitor repeats the alert while tethering continues.
     private func triggerTetherNotice(_ placeName: String) {
-        guard notchVM.notchState == .closed, !showQuestionNotice, !showSpeedNotice,
+        guard notchVM.notchState == .closed, !showQuestionNotice,
               !showPermissionNotice, doneNotice == nil else { return }
         tetherPlaceName = placeName
         resetClosedJellyReveal()
@@ -2815,7 +2709,7 @@ struct ClangNotchContentView: View {
         tetherPlaceName = nil
         // A notice that dropped in on top owns the peek now; leave closing it to that notice.
         if wasShowing, notchVM.notchState == .peeking,
-           !showQuestionNotice, !showSpeedNotice, !showPermissionNotice, doneNotice == nil {
+           !showQuestionNotice, !showPermissionNotice, doneNotice == nil {
             restorePeek()
         }
     }
@@ -2893,7 +2787,7 @@ struct ClangNotchContentView: View {
 
     /// Whether anything still wants the dropdown once the given notice is gone.
     private func hasNoticeAfter(permission: Bool = false, done: Bool = false) -> Bool {
-        (!permission && showPermissionNotice) || showQuestionNotice || showSpeedNotice
+        (!permission && showPermissionNotice) || showQuestionNotice
             || tetherPlaceName != nil || (!done && doneNotice != nil) || pendingDoneNotice != nil
     }
 
@@ -2917,8 +2811,6 @@ struct ClangNotchContentView: View {
             triggerClaudeInputNotice(request)
         } else if showQuestionNotice, let request = codexInputRequest {
             triggerCodexInputNotice(request)
-        } else if showSpeedNotice {
-            notchVM.peek(duration: 90)
         } else if tetherPlaceName != nil {
             notchVM.peek(duration: nil, additionalHeight: 64)
         } else if let doneNotice {
@@ -2949,7 +2841,7 @@ struct ClangNotchContentView: View {
             return
         }
         let notice = DoneNotice(source: source, turn: turn, projectName: sessionLabel(source, turn.sessionId))
-        if showPermissionNotice || showQuestionNotice || showSpeedNotice || tetherPlaceName != nil {
+        if showPermissionNotice || showQuestionNotice || tetherPlaceName != nil {
             pendingDoneNotice = notice
         } else {
             showDoneNotice(notice)
