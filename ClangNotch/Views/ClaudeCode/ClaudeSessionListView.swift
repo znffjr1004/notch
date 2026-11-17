@@ -78,7 +78,7 @@ struct ClaudeSessionListView: View {
     private var unifiedGroups: [UnifiedWorkspaceGroup] {
         var grouped: [String: UnifiedWorkspaceGroup] = [:]
 
-        for session in manager.availableSessions where AppSettings.shared.showSourceClaudeCode {
+        for session in manager.availableSessions where AppSettings.shared.showSourceClaudeCode && !manager.isHidden(session.id) {
             let path = normalizedPath(session.workspacePath ?? "")
             grouped[path, default: UnifiedWorkspaceGroup(path: path)].claude.append(session)
         }
@@ -425,6 +425,7 @@ private struct UnifiedWorkspaceSessionRow: View {
                     Button(L("Claude 세션 ID 복사 (\(id.prefix(8)))", "Copy Claude Session ID (\(id.prefix(8)))")) { copyToPasteboard(id) }
                 }
                 muteButton(session.id)
+                Button(L("다음 명령까지 숨기기", "Hide Until Next Prompt")) { manager.hideUntilNextPrompt(session.id) }
                 Divider()
                 Button(L("세션 종료", "End Session"), role: .destructive) { onTerminate(session) }
                     .disabled(!SessionTermination.offersEnd(entrypoint: manager.sessionStates[session.id]?.entrypoint,
