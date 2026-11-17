@@ -60,8 +60,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .about:    return ["버전", "업데이트", "version", "updates"]
         case .general:  return ["언어", "로그인", "메뉴 막대", "배터리 절약", "language", "login", "menu bar", "battery saver"]
-        case .notch:    return ["노치 색", "라이트", "다크", "배경", "탭", "순서", "열기", "햅틱", "전체 화면", "표시", "메뉴바",
-                                "notch color", "light", "dark", "wallpaper", "tabs", "order", "opening", "haptic", "full screen", "visibility"]
+        case .notch:    return ["노치 색", "라이트", "다크", "배경", "탭", "순서", "열기", "햅틱", "전체 화면", "표시", "메뉴바", "화면", "모니터",
+                                "notch color", "light", "dark", "wallpaper", "tabs", "order", "opening", "haptic", "full screen", "visibility", "display", "monitor"]
         case .features: return ["볼륨", "믹서", "배터리", "키보드", "밝기",
                                 "노치 탭", "조절창", "에어팟", "드롭다운", "헤드셋", "맥 배터리",
                                 "volume", "mixer", "battery", "keyboard", "brightness",
@@ -831,6 +831,34 @@ private struct OfferSheet: View {
 /// The notch itself: which tabs exist, in what order, and how it opens.
 struct NotchSettingsTab: View {
     @ObservedObject var settings: AppSettings
+    /// The connected displays, for "노치를 띄울 화면"; refreshed as displays come and go.
+    @State private var screens = NSScreen.screens
+
+    /// "노치를 띄울 화면": automatic, each connected display, and a saved one that isn't
+    /// connected right now (so the picker never shows an empty choice).
+    private var displayPicker: some View {
+        Picker(L("노치를 띄울 화면", "Display for the notch"), selection: $settings.notchDisplayUUID) {
+            Text(L("자동 (맥북 노치 우선)", "Automatic (MacBook notch first)")).tag("")
+            ForEach(screens, id: \.self) { screen in
+                if let uuid = screen.displayUUID {
+                    Text(screen.safeAreaInsets.top > 0
+                         ? screen.localizedName + L(" · 내장", " · Built-in")
+                         : screen.localizedName)
+                        .tag(uuid)
+                }
+            }
+            if !settings.notchDisplayUUID.isEmpty, !screens.contains(where: { $0.displayUUID == settings.notchDisplayUUID }) {
+                Text(String(settings.notchDisplayUUID.prefix(8)) + L(" · 연결 안 됨", " · Not connected"))
+                    .tag(settings.notchDisplayUUID)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            screens = NSScreen.screens
+        }
+        .onChange(of: settings.notchDisplayUUID) {
+            NotificationCenter.default.post(name: .notchDisplayDidChange, object: nil)
+        }
+    }
 
     /// A dropdown's time: a bordered box to type the seconds in, and − / + beside it. Typed
     /// values outside 2…60 are brought back into range.
@@ -930,6 +958,7 @@ struct NotchSettingsTab: View {
                 SettingToggle(L("전체 화면에서도 표시", "Show in full screen"),
                               L("전체 화면 앱 위에도 노치 유지", "Keeps the notch over full-screen apps"),
                               isOn: $settings.keepNotchInFullScreen)
+                displayPicker
             } header: {
                 Text(L("표시", "Visibility"))
             }
