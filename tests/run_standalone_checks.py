@@ -26,6 +26,9 @@ checks = [
     ("NextStepHookChecks", ["ClangNotch/Core/Permission/NextStepHooks.swift"], ""),
     ("WingFadeChecks", ["ClangNotch/Views/Notch/WingFade.swift"], ""),
     ("NotchPointerChecks", ["ClangNotch/Views/Notch/NotchPointer.swift"], ""),
+    ("SessionLifecycleChecks", ["ClangNotch/Core/ClaudeCode/SessionLifecycle.swift",
+                                "ClangNotch/Models/ClaudeCodeModels.swift",
+                                "ClangNotch/Models/AgentInputModels.swift"], L),
     ("IdleLandingFadeChecks", ["ClangNotch/Views/Notch/IdleLandingFade.swift"], ""),
     ("AppVersionChecks", ["ClangNotch/Core/Update/AppVersion.swift"], ""),
 ]

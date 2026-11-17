@@ -438,6 +438,7 @@ struct ClangNotchContentView: View {
                 case .focusDoneSession:
                     if let doneFlash, let turn = doneFlash.turn {
                         focusSession(doneFlash.source, turn.sessionId)
+                        if doneFlash.source == .claude { claudeCodeManager.acknowledge(turn.sessionId) }
                     }
                 case .open:
                     // Hovering holds the 완료 드롭다운 to read it; a click opens the notch,
@@ -561,6 +562,11 @@ struct ClangNotchContentView: View {
                 hoverExitNotBefore = Date().addingTimeInterval(0.55)
                 sessionDetail = nil
                 notchVM.resizeOpen(to: mode.expandedSize)
+            }
+            // Leaving a Claude session's 세션 화면 (back, another tab, or the notch closing) counts
+            // as having seen it.
+            .onChange(of: sessionDetail) { old, new in
+                if let old, old.agent == .claude, old != new { claudeCodeManager.acknowledge(old.sessionId) }
             }
             .onChange(of: permissionCenter.queue) { _, queue in
                 handlePermissionQueue(queue)
@@ -1787,7 +1793,8 @@ struct ClangNotchContentView: View {
                     ClaudeSessionListView(
                         manager: claudeCodeManager,
                         codexManager: codexManager,
-                        onSelect: { showSessionDetail($0) }
+                        onSelect: { showSessionDetail($0) },
+                        onTerminate: { confirmTerminate($0) }
                     )
                 }
 
@@ -2755,7 +2762,10 @@ struct ClangNotchContentView: View {
             guard !acknowledgesOnly(notice.source, notice.turn.sessionId) else { return }
             Task {
                 try? await Task.sleep(for: .seconds(dropdownFoldDuration))
-                await MainActor.run { focusSession(notice.source, notice.turn.sessionId) }
+                await MainActor.run {
+                    focusSession(notice.source, notice.turn.sessionId)
+                    if notice.source == .claude { claudeCodeManager.acknowledge(notice.turn.sessionId) }
+                }
             }
         }
     }
@@ -3042,6 +3052,23 @@ struct ClangNotchContentView: View {
 
     /// The power button sits right next to Settings, so a stray click must not quit outright.
     private func confirmQuit() {
+        confirm(L("ClangNotch를 종료할까요?", "Quit ClangNotch?"), info: nil, button: L("종료", "Quit")) {
+            NSApp.terminate(nil)
+        }
+    }
+
+    /// "세션 종료" from a session row's context menu.
+    private func confirmTerminate(_ session: ClaudeSession) {
+        let name = claudeCodeManager.sessionStates[session.id]?.title ?? session.displayName
+        confirm(L("'\(name)' 세션을 종료할까요?", "End the session \"\(name)\"?"),
+                info: L("터미널의 claude 프로세스에 종료 신호를 보냅니다. 진행 중인 작업은 멈춥니다.",
+                        "Sends a quit signal to the claude process in its terminal. Work in progress stops."),
+                button: L("종료", "End")) {
+            if !claudeCodeManager.terminateSession(session) { NSSound.beep() }
+        }
+    }
+
+    private func confirm(_ message: String, info: String?, button: String, action: @escaping () -> Void) {
         // The notch panel floats above alert level and its click-through poll pauses while
         // runModal spins, so collapse it and release the mouse before the alert appears.
         notchVM.close()
@@ -3051,12 +3078,13 @@ struct ClangNotchContentView: View {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(notchCloseDuration))
             let alert = NSAlert()
-            alert.messageText = L("ClangNotch를 종료할까요?", "Quit ClangNotch?")
-            alert.addButton(withTitle: L("종료", "Quit"))
+            alert.messageText = message
+            if let info { alert.informativeText = info }
+            alert.addButton(withTitle: button)
             alert.addButton(withTitle: L("취소", "Cancel"))
             NSApp.activate(ignoringOtherApps: true)
             if alert.runModal() == .alertFirstButtonReturn {
-                NSApp.terminate(nil)
+                action()
             } else {
                 previousApp?.activate(options: [])
             }

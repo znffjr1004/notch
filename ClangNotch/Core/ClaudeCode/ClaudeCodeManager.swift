@@ -38,7 +38,10 @@ final class ClaudeCodeManager: ObservableObject {
     @Published private(set) var sessionsNeedingPermission: [ClaudeSession] = []
 
     /// The last turn any session finished normally (end_turn); drives the closed-notch Done and the 완료 드롭다운.
-    @Published private(set) var lastCompletedTurn: CompletedTurn?
+    @Published private(set) var lastCompletedTurn: CompletedTurn? {
+        // A new result has to be seen again before its ended session leaves the list.
+        didSet { if let id = lastCompletedTurn?.sessionId { acknowledgedSessions.remove(id) } }
+    }
 
     var sessionsAwaitingInput: [ClaudeSession] {
         availableSessions.filter { sessionStates[$0.id]?.isAwaitingInput == true }
@@ -165,6 +168,11 @@ final class ClaudeCodeManager: ObservableObject {
 
     /// Conversation ids seen held by a running process in Claude Code's session registry.
     private var seenLiveConversationIds: Set<String> = []
+    /// Sessions whose end the user has seen (`acknowledge`): once their process is gone,
+    /// their row leaves the list.
+    private var acknowledgedSessions: Set<String> = []
+    /// The registry as last read, for a scan that catches a record mid-rewrite.
+    private var lastLiveRecords: [String: LiveSessionRecord]?
     /// Real `cwd` read from each transcript's head (it never changes for a file).
     private var cwdByFile: [String: String] = [:]
     /// Newest line timestamp per transcript, valid while the file's mtime is unchanged.
@@ -211,6 +219,13 @@ final class ClaudeCodeManager: ObservableObject {
 
         clearEndedSessions()
         let recentThreshold = Date().addingTimeInterval(-300)
+        let live = liveSessionRecords() ?? lastLiveRecords
+        if let live {
+            lastLiveRecords = live
+            seenLiveConversationIds.formUnion(live.keys)
+        }
+        // Rows that stay past the five idle minutes: a running process, or an end not seen yet.
+        var keptIds: Set<String> = []
 
         // First try IDE lock files (for VS Code/Cursor extensions)
         if fm.fileExists(atPath: ideDir.path) {
@@ -289,10 +304,19 @@ final class ClaudeCodeManager: ObservableObject {
                         // A file created moments ago may have no dated line yet: watch it from the
                         // start, so the first prompt is read live.
                         let born = (try? jsonlFile.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
-                        guard (modified > recentThreshold && lastEntryDate(of: jsonlFile, modified: modified) > recentThreshold)
-                                || born > Date().addingTimeInterval(-60)
-                                || sessionStates[session.id].map({ $0.isActive || $0.needsPermission || $0.isAwaitingInput }) == true
-                        else { continue }
+                        switch SessionRowRetention.decide(alive: live.map { $0[sessionId] != nil },
+                                                          seenLive: seenLiveConversationIds.contains(sessionId),
+                                                          acknowledged: acknowledgedSessions.contains(session.id)) {
+                        case .hide:
+                            continue
+                        case .keep:
+                            keptIds.insert(session.id)
+                        case .usual:
+                            guard (modified > recentThreshold && lastEntryDate(of: jsonlFile, modified: modified) > recentThreshold)
+                                    || born > Date().addingTimeInterval(-60)
+                                    || sessionStates[session.id].map({ $0.isActive || $0.needsPermission || $0.isAwaitingInput }) == true
+                            else { continue }
+                        }
 
                         // Real path from the JSONL `cwd` field (the dir-name encoding is
                         // lossy: e.g. "-Users-clang-error" can't tell "_" from "/"). A new
@@ -318,6 +342,7 @@ final class ClaudeCodeManager: ObservableObject {
         let ranked = sessions.sorted { (activity[$0.id] ?? .distantPast) > (activity[$1.id] ?? .distantPast) }
         var retainedIdleCount = 0
         sessions = ranked.filter { session in
+            if keptIds.contains(session.id) { return true }
             if let state = sessionStates[session.id], state.isActive || state.needsPermission || state.isAwaitingInput {
                 return true
             }
@@ -695,6 +720,28 @@ final class ClaudeCodeManager: ObservableObject {
         session.terminalSessionId ?? sessionJSONLPaths[session.id].map {
             URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent
         }
+    }
+
+    /// The user has seen how this session ended (or will end): once its process is gone, its
+    /// row leaves the list on the next scan. A new finished turn takes this back.
+    func acknowledge(_ sessionId: String) {
+        // The demo never reads real transcripts: a scan here would bring them in.
+        guard !DemoMode.isActive else { return }
+        acknowledgedSessions.insert(sessionId)
+        scanForSessions()
+    }
+
+    /// Ends a local terminal session's claude process with SIGTERM. false when the session
+    /// isn't one (or no longer runs) or the signal failed.
+    func terminateSession(_ session: ClaudeSession) -> Bool {
+        guard !DemoMode.isActive else { return false }
+        let record = conversationId(for: session).flatMap { liveSessionRecords()?[$0] }
+        guard let pid = SessionTermination.pid(entrypoint: record?.rawEntrypoint,
+                                               isRemote: session.remoteHost != nil,
+                                               pid: record?.pid, ownPid: getpid()),
+              kill(pid, SIGTERM) == 0 else { return false }
+        acknowledge(session.id)
+        return true
     }
 
     private func startWatchingSession(_ session: ClaudeSession) {
@@ -1546,6 +1593,11 @@ final class ClaudeCodeManager: ObservableObject {
 
     /// A running Claude Code process as its registry record describes it.
     private struct LiveSessionRecord {
+        /// The process holding the session itself (for a background job, the job), which
+        /// "세션 종료" signals.
+        let pid: Int
+        /// The record's `entrypoint` as written ("cli", "orca", "claude-desktop", ...).
+        let rawEntrypoint: String?
         /// The process whose terminal shows the session: itself, or for a background job
         /// the terminal process that parked it and stays attached to it.
         var terminalPid: Int
@@ -1589,6 +1641,8 @@ final class ClaudeCodeManager: ObservableObject {
             let status = record["status"] as? String
             let entrypoint = (record["entrypoint"] as? String).map(ClaudeEntrypoint.init(raw:))
             live[conversationId] = LiveSessionRecord(
+                pid: pid,
+                rawEntrypoint: record["entrypoint"] as? String,
                 terminalPid: pid,
                 isIdle: status == "idle" || status == "shell",
                 statusChangedAt: (record["statusUpdatedAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) },

@@ -15,6 +15,8 @@ struct ClaudeSessionListView: View {
     @ObservedObject var codexManager: CodexManager
     /// A row opens its 세션 화면.
     let onSelect: (SessionDetailTarget) -> Void
+    /// "세션 종료" in a Claude row's context menu.
+    let onTerminate: (ClaudeSession) -> Void
     @State private var listAppearedAt = Date()
     /// Row order captured while the cursor is over the list, so a row never moves under it.
     @State private var frozenOrder: [String]?
@@ -47,7 +49,8 @@ struct ClaudeSessionListView: View {
                         VStack(spacing: 3) {
                             UnifiedWorkspaceSessionRow(
                                 group: row,
-                                onSelect: onSelect, manager: manager, codexManager: codexManager
+                                onSelect: onSelect, onTerminate: onTerminate,
+                                manager: manager, codexManager: codexManager
                             )
                             SubagentRows(subagents: row.claude.first.flatMap { manager.sessionStates[$0.id]?.subagents } ?? [])
                         }
@@ -158,6 +161,7 @@ struct ClaudeSessionListView: View {
 private struct UnifiedWorkspaceSessionRow: View {
     let group: UnifiedWorkspaceGroup
     let onSelect: (SessionDetailTarget) -> Void
+    let onTerminate: (ClaudeSession) -> Void
     @ObservedObject var manager: ClaudeCodeManager
     @ObservedObject var codexManager: CodexManager
     @ObservedObject private var settings = AppSettings.shared
@@ -421,6 +425,10 @@ private struct UnifiedWorkspaceSessionRow: View {
                     Button(L("Claude 세션 ID 복사 (\(id.prefix(8)))", "Copy Claude Session ID (\(id.prefix(8)))")) { copyToPasteboard(id) }
                 }
                 muteButton(session.id)
+                Divider()
+                Button(L("세션 종료", "End Session"), role: .destructive) { onTerminate(session) }
+                    .disabled(!SessionTermination.offersEnd(entrypoint: manager.sessionStates[session.id]?.entrypoint,
+                                                            isRemote: session.remoteHost != nil))
             }
             ForEach(group.codex) { session in
                 Button(L("Codex 세션 ID 복사 (\(session.id.prefix(8)))", "Copy Codex Session ID (\(session.id.prefix(8)))")) { copyToPasteboard(session.id) }
