@@ -465,6 +465,30 @@ fileprivate final class UniffiHandleMap<T>: @unchecked Sendable {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterBool : FfiConverter {
+    typealias FfiType = Int8
+    typealias SwiftType = Bool
+
+    public static func lift(_ value: Int8) throws -> Bool {
+        return value != 0
+    }
+
+    public static func lower(_ value: Bool) -> Int8 {
+        return value ? 1 : 0
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Bool {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Bool, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterString: FfiConverter {
     typealias SwiftType = String
     typealias FfiType = RustBuffer
@@ -507,11 +531,231 @@ fileprivate struct FfiConverterString: FfiConverter {
         writeBytes(&buf, value.utf8)
     }
 }
+
+
+/**
+ * One path on the file shelf, and whether a file is still there.
+ */
+public struct ShelfEntry: Equatable, Hashable {
+    public var path: String
+    public var exists: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(path: String, exists: Bool) {
+        self.path = path
+        self.exists = exists
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ShelfEntry: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeShelfEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ShelfEntry {
+        return
+            try ShelfEntry(
+                path: FfiConverterString.read(from: &buf), 
+                exists: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ShelfEntry, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.path, into: &buf)
+        FfiConverterBool.write(value.exists, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeShelfEntry_lift(_ buf: RustBuffer) throws -> ShelfEntry {
+    return try FfiConverterTypeShelfEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeShelfEntry_lower(_ value: ShelfEntry) -> RustBuffer {
+    return FfiConverterTypeShelfEntry.lower(value)
+}
+
+
+public 
+enum ShelfError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    case Io(message: String
+    )
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension ShelfError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeShelfError: FfiConverterRustBuffer {
+    typealias SwiftType = ShelfError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ShelfError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .Io(
+            message: try FfiConverterString.read(from: &buf)
+            )
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ShelfError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case let .Io(message):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(message, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeShelfError_lift(_ buf: RustBuffer) throws -> ShelfError {
+    return try FfiConverterTypeShelfError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeShelfError_lower(_ value: ShelfError) -> RustBuffer {
+    return FfiConverterTypeShelfError.lower(value)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [String]
+
+    public static func write(_ value: [String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterString.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [String]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeShelfEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [ShelfEntry]
+
+    public static func write(_ value: [ShelfEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeShelfEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ShelfEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ShelfEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeShelfEntry.read(from: &buf))
+        }
+        return seq
+    }
+}
 public func coreGreeting(name: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_notch_core_fn_func_core_greeting(
         FfiConverterString.lower(name),uniffiCallStatus
+    )
+})
+}
+public func shelfAdd(store: String, paths: [String])throws  -> [ShelfEntry]  {
+    return try  FfiConverterSequenceTypeShelfEntry.lift(try rustCallWithError(FfiConverterTypeShelfError_lift) {
+        uniffiCallStatus in
+    uniffi_notch_core_fn_func_shelf_add(
+        FfiConverterString.lower(store),
+        FfiConverterSequenceString.lower(paths),uniffiCallStatus
+    )
+})
+}
+public func shelfClear(store: String)throws  -> [ShelfEntry]  {
+    return try  FfiConverterSequenceTypeShelfEntry.lift(try rustCallWithError(FfiConverterTypeShelfError_lift) {
+        uniffiCallStatus in
+    uniffi_notch_core_fn_func_shelf_clear(
+        FfiConverterString.lower(store),uniffiCallStatus
+    )
+})
+}
+/**
+ * The shelf saved at `store` (one path per line), newest first. Each lookup touches the disk:
+ * ponytail: a path on an unreachable network volume can stall this; move it off the main thread if that bites.
+ */
+public func shelfList(store: String) -> [ShelfEntry]  {
+    return try!  FfiConverterSequenceTypeShelfEntry.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_notch_core_fn_func_shelf_list(
+        FfiConverterString.lower(store),uniffiCallStatus
+    )
+})
+}
+public func shelfRemove(store: String, path: String)throws  -> [ShelfEntry]  {
+    return try  FfiConverterSequenceTypeShelfEntry.lift(try rustCallWithError(FfiConverterTypeShelfError_lift) {
+        uniffiCallStatus in
+    uniffi_notch_core_fn_func_shelf_remove(
+        FfiConverterString.lower(store),
+        FfiConverterString.lower(path),uniffiCallStatus
     )
 })
 }
@@ -532,6 +776,18 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.contractVersionMismatch
     }
     if (uniffi_notch_core_checksum_func_core_greeting() != 10834) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notch_core_checksum_func_shelf_add() != 24254) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notch_core_checksum_func_shelf_clear() != 55456) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notch_core_checksum_func_shelf_list() != 19969) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_notch_core_checksum_func_shelf_remove() != 64568) {
         return InitializationResult.apiChecksumMismatch
     }
 

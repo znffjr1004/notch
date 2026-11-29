@@ -3,7 +3,7 @@ import Combine
 import AppKit
 
 enum NotchMode: String, CaseIterable, Identifiable {
-    case ai, volume, keyboardLock, battery
+    case ai, volume, keyboardLock, battery, shelf
 
     var id: String { rawValue }
 
@@ -16,12 +16,18 @@ enum NotchMode: String, CaseIterable, Identifiable {
         case .volume:       return "Volume"
         case .keyboardLock: return "Keyboard"
         case .battery:      return "Battery"
+        case .shelf:        return "Shelf"
         }
     }
 
-    /// 저장은 rawValue 쉼표 나열. 저장값에 없는 케이스(나중에 추가된 탭)는 뒤에 붙인다.
+    /// 저장은 rawValue 쉼표 나열. 저장값에 없는 케이스(나중에 추가된 탭)는 뒤에 붙인다 —
+    /// Shelf 만은 Agents 바로 뒤에 끼운다(저장값에 Agents 도 없으면 역시 뒤).
     static func order(from stored: String) -> [NotchMode] {
-        let saved = stored.split(separator: ",").compactMap { NotchMode(rawValue: String($0)) }
+        var saved = stored.split(separator: ",").compactMap { NotchMode(rawValue: String($0)) }
+        // The shelf came later: it goes right after Agents, between the sessions and the batteries.
+        if !saved.contains(.shelf), let agents = saved.firstIndex(of: .ai) {
+            saved.insert(.shelf, at: agents + 1)
+        }
         return saved + allCases.filter { !saved.contains($0) }
     }
 
@@ -48,6 +54,9 @@ struct ClangNotchContentView: View {
     @State private var isHoverGrown = false
     @State private var hoverExitNotBefore = Date.distantPast
     @State private var isMenuTracking = false
+    /// A file is being dragged over the notch (the file shelf).
+    @State private var isFileDragOver = false
+    @ObservedObject private var shelfStore = ShelfStore.shared
     @State private var showStartupGlow = false
     @State private var startupGlowTask: Task<Void, Never>?
     @State private var showQuestionNotice = false
@@ -215,6 +224,7 @@ struct ClangNotchContentView: View {
         case .volume:       return hasVolume
         case .keyboardLock: return hasKeyboardLock
         case .battery:      return hasBattery
+        case .shelf:        return true
         }
     }
 
@@ -434,6 +444,22 @@ struct ClangNotchContentView: View {
                 dismissQuestionNotice()
                 notchVM.close()
                 updateInteractiveRegion()
+            }
+            .onDrop(of: [.fileURL], isTargeted: $isFileDragOver) { providers in
+                loadFileURLs(providers) { shelfStore.add($0) }
+                return true
+            }
+            .onChange(of: isFileDragOver) { _, targeted in
+                switch notchFileDragAction(pointerContext, isTargeted: targeted, isShelf: activeMode == .shelf) {
+                case .openShelf:
+                    expandedMode = .shelf
+                    openSelectedMode()
+                case .switchToShelf:
+                    sessionDetail = nil
+                    expandedMode = .shelf
+                case .none:
+                    break
+                }
             }
             .onTapGesture {
                 // Only open on tap. Don't close when tapping empty space while open —
@@ -1509,6 +1535,8 @@ struct ClangNotchContentView: View {
             ScrollView(.vertical) { KeyboardLockView(manager: keyboardLockManager) }
         } else if activeMode == .battery, hasBattery {
             BatteryView(manager: batteryManager)
+        } else if activeMode == .shelf {
+            ShelfView(store: shelfStore)
         } else if let sessionDetail {
             SessionDetailView(
                 target: sessionDetail, manager: claudeCodeManager, codexManager: codexManager,
@@ -3003,6 +3031,21 @@ struct ClangNotchContentView: View {
         hoverExitNotBefore = Date().addingTimeInterval(0.55)
         withAnimation(modeSwitchAnimation) { sessionDetail = target }
         notchVM.resizeOpen(to: target == nil ? activeMode.expandedSize : sessionDetailNotchSize)
+    }
+
+    /// The file URLs in a drop, gathered and handed over on the main thread in one go.
+    private func loadFileURLs(_ providers: [NSItemProvider], then: @escaping ([URL]) -> Void) {
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var urls: [Int: URL] = [:]
+        for (index, provider) in providers.enumerated() {
+            group.enter()
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                if let url, url.isFileURL { lock.lock(); urls[index] = url; lock.unlock() }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) { then(urls.keys.sorted().compactMap { urls[$0] }) }
     }
 
     private func openSelectedMode() {

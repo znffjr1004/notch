@@ -43,6 +43,7 @@ extension NotchMode {
         case .volume: return "slider.horizontal.3"
         case .keyboardLock: return "keyboard"
         case .battery: return "battery.75percent"
+        case .shelf: return "tray.full"
         }
     }
 
@@ -52,6 +53,7 @@ extension NotchMode {
         case .volume: return "Audio mixer"
         case .keyboardLock: return "Keyboard lock"
         case .battery: return "Device batteries"
+        case .shelf: return "File shelf"
         }
     }
 
@@ -61,6 +63,7 @@ extension NotchMode {
         case .volume: return L("앱마다 볼륨을 맞춥니다.", "Find the right balance for each app.")
         case .keyboardLock: return L("키보드를 닦는 동안 입력을 막습니다.", "A moment to clean your keyboard.")
         case .battery: return L("주변 기기의 배터리를 확인합니다.", "A quick check on the devices around you.")
+        case .shelf: return L("노치로 끌어다 놓은 파일을 잠시 둡니다.", "Drop files on the notch to keep them at hand.")
         }
     }
 }

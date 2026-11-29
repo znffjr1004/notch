@@ -1,3 +1,5 @@
+import Foundation
+
 /// What the cursor and a click do to the notch. Hovering never opens it — `NotchHoverAction`
 /// has no open case — and only a click does. The open panel folds only on a click outside it.
 /// Pure, so `tests/NotchPointerChecks.swift` pins it.
@@ -55,4 +57,27 @@ func notchExitAction(_ c: NotchPointerContext) -> NotchExitAction {
 /// A click anywhere outside ClangNotch closes the open panel; a menu being tracked gets it instead.
 func notchOutsideClickCloses(_ c: NotchPointerContext, isMenuTracking: Bool) -> Bool {
     !isMenuTracking && !c.isClosed && !c.isPeeking
+}
+
+enum NotchFileDragAction: Equatable {
+    case openShelf
+    case switchToShelf
+    case none
+}
+
+/// A file dragged over the notch: the closed notch opens on the shelf, the open one turns to it.
+/// A question or permission dropdown keeps its place.
+func notchFileDragAction(_ c: NotchPointerContext, isTargeted: Bool, isShelf: Bool) -> NotchFileDragAction {
+    guard isTargeted, !c.isPeeking else { return .none }
+    if c.isClosed { return .openShelf }
+    return isShelf ? .none : .switchToShelf
+}
+
+/// How far a press may move and still count as a click: past it, it is a drag (a file on its
+/// way to the shelf, say), which leaves the open notch open.
+let outsideClickSlop: CGFloat = 5
+
+/// A press and release in another app that close the open notch: a click, not a drag.
+func outsidePressIsClick(from down: CGPoint, to up: CGPoint) -> Bool {
+    hypot(up.x - down.x, up.y - down.y) <= outsideClickSlop
 }

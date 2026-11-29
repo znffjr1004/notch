@@ -248,6 +248,26 @@ typedef void (*UniffiForeignFutureCompleteVoid)(uint64_t, UniffiForeignFutureRes
 RustBuffer uniffi_notch_core_fn_func_core_greeting(RustBuffer name, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_FN_FUNC_SHELF_ADD
+#define UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_FN_FUNC_SHELF_ADD
+RustBuffer uniffi_notch_core_fn_func_shelf_add(RustBuffer store, RustBuffer paths, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_FN_FUNC_SHELF_CLEAR
+#define UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_FN_FUNC_SHELF_CLEAR
+RustBuffer uniffi_notch_core_fn_func_shelf_clear(RustBuffer store, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_FN_FUNC_SHELF_LIST
+#define UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_FN_FUNC_SHELF_LIST
+RustBuffer uniffi_notch_core_fn_func_shelf_list(RustBuffer store, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_FN_FUNC_SHELF_REMOVE
+#define UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_FN_FUNC_SHELF_REMOVE
+RustBuffer uniffi_notch_core_fn_func_shelf_remove(RustBuffer store, RustBuffer path, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_FFI_NOTCH_CORE_RUSTBUFFER_ALLOC
 #define UNIFFI_FFIDEF_FFI_NOTCH_CORE_RUSTBUFFER_ALLOC
 RustBuffer ffi_notch_core_rustbuffer_alloc(uint64_t size, RustCallStatus *_Nonnull out_status
@@ -511,6 +531,30 @@ void ffi_notch_core_rust_future_complete_void(uint64_t handle, RustCallStatus *_
 #ifndef UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_CHECKSUM_FUNC_CORE_GREETING
 #define UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_CHECKSUM_FUNC_CORE_GREETING
 uint16_t uniffi_notch_core_checksum_func_core_greeting(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_CHECKSUM_FUNC_SHELF_ADD
+#define UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_CHECKSUM_FUNC_SHELF_ADD
+uint16_t uniffi_notch_core_checksum_func_shelf_add(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_CHECKSUM_FUNC_SHELF_CLEAR
+#define UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_CHECKSUM_FUNC_SHELF_CLEAR
+uint16_t uniffi_notch_core_checksum_func_shelf_clear(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_CHECKSUM_FUNC_SHELF_LIST
+#define UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_CHECKSUM_FUNC_SHELF_LIST
+uint16_t uniffi_notch_core_checksum_func_shelf_list(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_CHECKSUM_FUNC_SHELF_REMOVE
+#define UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_CHECKSUM_FUNC_SHELF_REMOVE
+uint16_t uniffi_notch_core_checksum_func_shelf_remove(void
     
 );
 #endif

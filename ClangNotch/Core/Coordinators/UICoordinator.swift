@@ -24,6 +24,8 @@ public final class UICoordinator: ObservableObject {
     private var mouseTimer: Timer?
     private var mouseMonitors: [Any] = []
     private(set) var cursorOverNotch = false
+    /// Where a left press in another app went down, until it comes back up.
+    private var outsidePressStart: CGPoint?
     /// The physical notch's width while the closed notch shows wings, or nil. Only that middle
     /// part opens the notch; the wings beyond it step aside for the menu bar underneath.
     private var wingsBeyond: CGFloat?
@@ -40,10 +42,28 @@ public final class UICoordinator: ObservableObject {
             self?.updateCursorState()
             return event
         }
-        let clicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
-            NotificationCenter.default.post(name: .notchClickedOutside, object: nil)
+        // A left press closes the open notch only if it comes back up where it went down: one
+        // that turns into a drag (a file on its way to the shelf) leaves the notch open.
+        let clicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown]) { [weak self] event in
+            switch event.type {
+            case .leftMouseDown:
+                self?.outsidePressStart = NSEvent.mouseLocation
+            case .leftMouseUp:
+                guard let start = self?.outsidePressStart else { return }
+                self?.outsidePressStart = nil
+                if outsidePressIsClick(from: start, to: NSEvent.mouseLocation) {
+                    NotificationCenter.default.post(name: .notchClickedOutside, object: nil)
+                }
+            default:
+                NotificationCenter.default.post(name: .notchClickedOutside, object: nil)
+            }
         }
-        mouseMonitors = [global, local, clicks].compactMap { $0 }
+        // A file dragged from another app sends no mouseMoved: follow the drag so the notch
+        // takes it as soon as the cursor is over it (the file shelf).
+        let drags = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] _ in
+            self?.updateCursorState()
+        }
+        mouseMonitors = [global, local, clicks, drags].compactMap { $0 }
         // Fallback for when the cursor rests without generating move events.
         mouseTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.updateCursorState() }

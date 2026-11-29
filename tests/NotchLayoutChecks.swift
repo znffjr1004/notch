@@ -25,6 +25,11 @@ struct NotchLayoutChecks {
         check(Set(NotchMode.order(from: "battery,ai")) == Set(NotchMode.allCases))
         check(NotchMode.order(from: "folder,battery,ai").prefix(2) == [.battery, .ai])
         check(Set(NotchMode.order(from: "folder,battery,ai")) == Set(NotchMode.allCases))
+        check(NotchMode.order(from: "ai,volume,battery,keyboardLock") == [.ai, .shelf, .volume, .battery, .keyboardLock],
+              "order_savedWithoutShelf_putsItAfterAgents")
+        check(NotchMode.order(from: "battery,shelf,ai").prefix(3) == [.battery, .shelf, .ai],
+              "order_savedWithShelf_keepsUserPlace")
+        check(NotchMode.order(from: "battery,volume").last == .shelf, "order_savedWithoutAgents_appendsShelf")
 
         // closedNotch_onNotchedScreen_matchesHardware: only checkable on a Mac with a notch.
         if let s = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }),

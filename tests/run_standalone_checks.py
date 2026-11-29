@@ -26,6 +26,8 @@ checks = [
     ("NextStepHookChecks", ["ClangNotch/Core/Permission/NextStepHooks.swift"], ""),
     ("WingFadeChecks", ["ClangNotch/Views/Notch/WingFade.swift"], ""),
     ("NotchPointerChecks", ["ClangNotch/Views/Notch/NotchPointer.swift"], ""),
+    # Stands in for the Rust core's bindings itself (tests/ShelfStoreChecks.swift).
+    ("ShelfStoreChecks", ["ClangNotch/Core/Shelf/ShelfStore.swift"], ""),
     ("SessionLifecycleChecks", ["ClangNotch/Core/ClaudeCode/SessionLifecycle.swift",
                                 "ClangNotch/Models/ClaudeCodeModels.swift",
                                 "ClangNotch/Models/AgentInputModels.swift"], L),

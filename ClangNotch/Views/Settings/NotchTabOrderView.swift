@@ -46,6 +46,7 @@ struct NotchTabOrderView: View {
         case .volume:       return settings.enableAudioMixer
         case .keyboardLock: return settings.enableKeyboardLock
         case .battery:      return settings.enableBattery
+        case .shelf:        return true
         }
     }
 }

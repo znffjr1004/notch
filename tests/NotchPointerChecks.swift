@@ -55,6 +55,22 @@ struct NotchPointerChecks {
         // outsideClick_peeking_ignored
         precondition(!notchOutsideClickCloses(ctx(peeking: true, done: true), isMenuTracking: false), "Dropdowns keep their own timing")
 
+        // fileDrag_closedTargeted_opensShelf
+        precondition(notchFileDragAction(ctx(closed: true), isTargeted: true, isShelf: false) == .openShelf, "A file over the closed notch opens the shelf")
+        // fileDrag_openOtherTab_switchesToShelf
+        precondition(notchFileDragAction(ctx(), isTargeted: true, isShelf: false) == .switchToShelf, "A file over another tab turns to the shelf")
+        // fileDrag_openShelf_none
+        precondition(notchFileDragAction(ctx(), isTargeted: true, isShelf: true) == .none, "Already on the shelf: nothing to do")
+        // fileDrag_peeking_none
+        precondition(notchFileDragAction(ctx(peeking: true, question: true), isTargeted: true, isShelf: false) == .none, "A question dropdown keeps its place")
+        // fileDrag_notTargeted_none
+        precondition(notchFileDragAction(ctx(closed: true), isTargeted: false, isShelf: false) == .none, "A drag leaving the notch does nothing")
+
+        // outsidePress_withinSlop_isClick
+        precondition(outsidePressIsClick(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 103, y: 104)), "A press that barely moves is a click")
+        // outsidePress_pastSlop_isDrag
+        precondition(!outsidePressIsClick(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 100, y: 106)), "A press that moves away is a drag and keeps the notch open")
+
         print("NotchPointerChecks: all passed")
     }
 }
