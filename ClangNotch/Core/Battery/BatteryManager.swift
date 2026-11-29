@@ -79,6 +79,7 @@ final class BatteryManager: ObservableObject {
         isMonitoring = true
         // 껐다 켠 직후: 첫 수집이 끝날 때까지 마지막으로 알던 값을 깔아 둔다(기동 때와 같다).
         if devices.isEmpty, !lastSeen.isEmpty { merge([]) }
+        UNUserNotificationCenter.current().delegate = BannerWhileActive.shared
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
             Task { @MainActor in
                 self.log("notif auth granted=\(granted) error=\(error?.localizedDescription ?? "none")")
@@ -906,5 +907,15 @@ extension BatteryManager {
     func demoApply(_ devices: [BatteryDevice]) {
         self.devices = devices
         lastUpdated = Date()
+    }
+}
+
+/// Battery alerts show as banners even while ClangNotch is the active app; with no delegate
+/// macOS keeps them quiet then. The center holds its delegate weakly, so it lives here.
+private final class BannerWhileActive: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = BannerWhileActive()
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
     }
 }

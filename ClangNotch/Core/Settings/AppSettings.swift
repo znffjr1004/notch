@@ -183,8 +183,6 @@ public final class AppSettings: ObservableObject {
     @AppStorage("claudeUsageRefreshMode") public var claudeUsageRefreshMode: String = "smart"  // "smart" or "fixed"
     @AppStorage("claudeUsageRefreshInterval") public var claudeUsageRefreshInterval: Int = 300  // seconds
 
-    /// Daily check of GitHub Releases for a newer version (`UpdateChecker`).
-    @AppStorage("checkForUpdates") public var checkForUpdates: Bool = true
     /// App copy language — settings window, notch and menu bar popover: "system" (default since
     /// 2026-11-13: Korean on a Korean system, English on any other), "ko" or "en".
     /// The key keeps its old name so existing choices survive. See `L(_:_:)`.

@@ -6,6 +6,7 @@ The checks need one or two names the rest of the app normally provides (`L`, `De
 check answers its own requests.
 """
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -45,3 +46,9 @@ with tempfile.TemporaryDirectory(prefix="clangnotch-standalone-checks-") as fold
                         *[str(root / source) for source in sources],
                         str(root / "tests" / f"{name}.swift"), str(stub), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
+
+# Suites that cut production code out of its sources run as scripts of their own; run them
+# too, so this one command covers every check.
+for runner in sorted((root / "tests").glob("run_*.py")):
+    if runner.name != Path(__file__).name:
+        subprocess.run([sys.executable, str(runner)], check=True)

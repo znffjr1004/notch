@@ -14,7 +14,7 @@ final class ClangNotchAppDelegate: NSObject, NSApplicationDelegate {
         NSLog("%@", coreGreeting(name: "ClangNotch"))
 
         // Recording mode: only the notch and the scripted sessions. No hook receiver
-        // (the real instance owns port 4318), no update checks.
+        // (the real instance owns port 4318).
         if DemoMode.isActive {
             Task { @MainActor in
                 UICoordinator.shared.setupUI()
@@ -59,20 +59,7 @@ final class ClangNotchAppDelegate: NSObject, NSApplicationDelegate {
             SoftwareVolume.shared.syncWithSettings()
             // Starts following the Accessibility setting, which the key taps above wait on.
             KeyboardLockManager.shared.refreshPermissionStatus()
-            UpdateChecker.shared.syncWithSettings()
-            // The first launch after an update: its release notes, once.
-            WhatsNew.shared.showIfUpdated()
         }
-        #if DEBUG
-        if arguments.contains("--update-preview") {
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(4))   // after the real check has settled
-                if let notes = await WhatsNew.notes(for: UpdateChecker.currentVersion) {
-                    UpdateChecker.shared.preview(notes: notes)
-                }
-            }
-        }
-        #endif
     }
 
     func applicationWillTerminate(_ notification: Notification) {

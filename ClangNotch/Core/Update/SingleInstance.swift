@@ -13,7 +13,8 @@ enum SingleInstance {
         guard let other = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
             .first(where: { $0.processIdentifier != me && !$0.isTerminated }) else { return false }
         let theirs = other.bundleURL.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String }
-        guard let theirs, AppVersion(UpdateChecker.currentVersion) > AppVersion(theirs) else {
+        let mine = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        guard let theirs, AppVersion(mine) > AppVersion(theirs) else {
             other.activate()
             return true
         }
