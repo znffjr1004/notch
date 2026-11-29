@@ -120,13 +120,13 @@ public final class UICoordinator: ObservableObject {
     /// Reposition the notch onto the built-in notched display when monitors are
     /// connected/disconnected (otherwise it ends up off-screen or misaligned).
     private func observeScreenChanges() {
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(400))  // let the screen list settle
-                self?.handleScreenChange()
+        // A display coming or going, or another display picked in 설정 › 노치 › 표시.
+        for name in [NSApplication.didChangeScreenParametersNotification, .notchDisplayDidChange] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(400))  // let the screen list settle
+                    self?.handleScreenChange()
+                }
             }
         }
     }

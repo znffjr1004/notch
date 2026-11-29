@@ -28,6 +28,7 @@ checks = [
     ("NotchPointerChecks", ["ClangNotch/Views/Notch/NotchPointer.swift"], ""),
     # Stands in for the Rust core's bindings itself (tests/ShelfStoreChecks.swift).
     ("ShelfStoreChecks", ["ClangNotch/Core/Shelf/ShelfStore.swift"], ""),
+    ("NotchDisplayChecks", ["ClangNotch/Window/NotchDetector.swift", "ClangNotch/Window/FullScreenDetector.swift"], ""),
     ("SessionLifecycleChecks", ["ClangNotch/Core/ClaudeCode/SessionLifecycle.swift",
                                 "ClangNotch/Models/ClaudeCodeModels.swift",
                                 "ClangNotch/Models/AgentInputModels.swift"], L),

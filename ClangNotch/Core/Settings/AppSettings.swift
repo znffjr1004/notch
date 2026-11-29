@@ -137,6 +137,9 @@ public final class AppSettings: ObservableObject {
     @AppStorage("notchSoundsEnabled") public var notchSoundsEnabled: Bool = true
     /// Keep the notch over full-screen apps instead of hiding it there (Mission Control still hides it).
     @AppStorage("keepNotchInFullScreen") public var keepNotchInFullScreen: Bool = false
+    /// The display the notch sits on (its UUID); empty = automatic, the MacBook's notch first.
+    /// `NotchDetector` reads the same key straight from UserDefaults.
+    @AppStorage("notchDisplayUUID") public var notchDisplayUUID: String = ""
     /// 노치 색: "wallpaper", "auto", "light" or "dark" (`NotchAppearanceMode`).
     @AppStorage("notchAppearance") public var notchAppearance: String = "dark"
     /// 배경 따라's colour: "wallpaper" (read from the wallpaper file) or "custom" (`notchCustomColor`).

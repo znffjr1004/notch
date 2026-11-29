@@ -36,14 +36,14 @@ final class NotchViewModel: ObservableObject {
         self.closedNotchSize = size
         self.closedPresentationWidth = size.width
 
-        // Recompute the notch shape when displays change (connect/disconnect external).
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(400))
-                self?.recomputeNotchSize()
+        // Recompute the notch shape when displays change (connect/disconnect external), or
+        // when another display is picked for it.
+        for name in [NSApplication.didChangeScreenParametersNotification, .notchDisplayDidChange] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    self?.recomputeNotchSize()
+                }
             }
         }
     }
