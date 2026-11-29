@@ -177,6 +177,11 @@ struct PermissionDropdownView: View {
                 .help(L("노치에서 답하지 않고 에이전트의 승인 창으로 넘기기", "Leave this one to the agent's own approval prompt"))
                 Spacer(minLength: 0)
                 DropdownButton(title: L("거부", "Deny"), tint: NotchPalette.ink.opacity(0.85)) { onDecide(.deny) }
+                if item.canAlwaysAllow {
+                    DropdownButton(title: L("항상 허용", "Always allow"), tint: accent) { onDecide(.allowAlways) }
+                        .help(L("허용하고, Claude Code가 제안한 규칙을 저장해 다음부터 묻지 않음",
+                                "Allow, and save the rule Claude Code suggested so it stops asking"))
+                }
                 DropdownButton(title: L("허용", "Allow"), tint: accent, filled: true) { onDecide(.allow) }
                     .newHighlight(cornerRadius: 12, delay: 0.25)
             }

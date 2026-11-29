@@ -17,6 +17,8 @@ struct CodexSession: Identifiable, Equatable {
     let jsonlFile: URL
     var originator: String = ""
     var source: String = ""
+    /// The git branch from `session_meta` (`payload.git.branch`); Codex Desktop often has none.
+    var gitBranch: String? = nil
 
     /// Display name for UI (last folder component of cwd)
     var displayName: String {

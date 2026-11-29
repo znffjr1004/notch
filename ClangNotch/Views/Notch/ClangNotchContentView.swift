@@ -756,6 +756,9 @@ struct ClangNotchContentView: View {
                   visibleModes.indices.contains(index) else { return }
             withAnimation(modeSwitchAnimation) { expandedMode = visibleModes[index] }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .jumpToWaitingSession)) { _ in
+            jumpToWaitingSession()
+        }
         // Nag again while something keeps waiting: every N minutes, the attention sound for
         // the first waiting session that isn't muted. Next-step boxes don't count; they linger.
         .task(id: "\(waitingSessionIDs)-\(settings.attentionReminderMinutes)") {
@@ -1600,6 +1603,30 @@ struct ClangNotchContentView: View {
         (settings.showSourceClaudeCode ? claudeCodeManager.sessionsNeedingPermission.count : 0)
             + (settings.showSourceClaudeCode ? claudeCodeManager.sessionsAwaitingInput.count : 0)
             + (settings.showSourceCodex ? codexManager.pendingInputRequests.count : 0)
+    }
+
+    /// ⌃⌥⌘J's stops (`WaitingSessionHotKey.stops`). Questions are real ones, not next-step
+    /// boxes. Permission waits count with 권한 대기 표시 off too: that setting is about the wing.
+    private var jumpStops: [String] {
+        let claude = settings.showSourceClaudeCode, codex = settings.showSourceCodex
+        return WaitingSessionHotKey.stops(
+            queued: permissionCenter.queue.compactMap { item in item.sessionId.map { (item.agent == .codex, $0) } },
+            claudePermissions: claude ? claudeCodeManager.sessionsNeedingPermission.map(\.id) : [],
+            claudeQuestions: claude ? claudeCodeManager.availableSessions
+                .filter { claudeCodeManager.sessionStates[$0.id]?.pendingInputRequests.contains { !$0.isWrapUp } == true }
+                .map(\.id) : [],
+            codexQuestions: codex ? codexManager.sessionStates.filter { $0.value.pendingInputRequest != nil }.map(\.key).sorted() : []
+        )
+    }
+
+    /// The stop ⌃⌥⌘J went to last, so the next press moves on to the one after it.
+    @State private var lastJumpStop: String?
+
+    private func jumpToWaitingSession() {
+        guard let stop = WaitingSessionHotKey.next(after: lastJumpStop, in: jumpStops) else { return }
+        lastJumpStop = stop
+        let session = WaitingSessionHotKey.session(of: stop)
+        focusSession(session.isCodex ? .codex : .claude, session.id)
     }
 
     /// Sessions waiting on a permission or a real question (not a next-step box).

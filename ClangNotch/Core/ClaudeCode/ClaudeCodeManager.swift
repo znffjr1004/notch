@@ -1101,6 +1101,17 @@ final class ClaudeCodeManager: ObservableObject {
             syncStateIfSelected(sessionId)
         }
 
+        // The branch the session works on (a worktree's own, or one switched to mid-session).
+        // Written only when it changes: every write republishes the session states.
+        if json.keys.contains("gitBranch"), var sessionState = sessionStates[sessionId] {
+            let branch = gitBranchName(json["gitBranch"] as? String)
+            if sessionState.gitBranch != branch {
+                sessionState.gitBranch = branch
+                sessionStates[sessionId] = sessionState
+                syncStateIfSelected(sessionId)
+            }
+        }
+
         // A message typed while the turn is still running lands as a queued_command
         // attachment, not a user line; it answers the box all the same.
         if json["type"] as? String == "attachment",

@@ -1140,6 +1140,11 @@ struct AgentsSettingsTab: View {
                 // Covers Codex approvals too, so it isn't under Claude Code.
                 Toggle(L("권한 대기 표시 (날개의 Needs OK)", "Show permission indicator (Needs OK on the wing)"), isOn: $settings.showPermissionIndicator)
                     .disabled(!claudeEnabled.wrappedValue && !codexEnabled.wrappedValue)
+                SettingToggle(L("⌃⌥⌘J로 기다리는 세션 열기", "Open the waiting session with ⌃⌥⌘J"),
+                              L("권한·질문을 기다리는 세션의 터미널로 이동. 누를 때마다 다음 세션",
+                                "Brings up the terminal of a session waiting for permission or an answer; press again for the next"),
+                              isOn: $settings.waitingSessionHotKey)
+                    .onChange(of: settings.waitingSessionHotKey) { _, on in WaitingSessionHotKey.setEnabled(on) }
             } header: {
                 Text(L("공통 · Claude Code · Codex", "Shared · Claude Code · Codex"))
             }

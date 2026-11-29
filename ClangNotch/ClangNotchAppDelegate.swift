@@ -59,6 +59,7 @@ final class ClangNotchAppDelegate: NSObject, NSApplicationDelegate {
             SoftwareVolume.shared.syncWithSettings()
             // Starts following the Accessibility setting, which the key taps above wait on.
             KeyboardLockManager.shared.refreshPermissionStatus()
+            WaitingSessionHotKey.setEnabled(AppSettings.shared.waitingSessionHotKey)
         }
     }
 

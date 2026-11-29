@@ -274,6 +274,8 @@ struct ClaudeCodeState: Equatable {
     var entrypoint: ClaudeEntrypoint = .unknown
     /// The session's name: one set with /rename or in the desktop app, else Claude's own.
     var title: String?
+    /// The git branch its transcript lines carry (`gitBranch`), following a switch mid-session.
+    var gitBranch: String?
 
     var tokenUsage: ClaudeTokenUsage = ClaudeTokenUsage()
 
@@ -323,4 +325,43 @@ struct ClaudeCodeState: Equatable {
     /// True when the session is actively processing (thinking, running tools, or waiting
     /// on its subagents)
     var isActive: Bool { turnStartTime != nil || isThinking || hasActiveTools || !subagents.isEmpty }
+}
+
+// MARK: - Repository, worktree and branch
+
+private let worktreeMarkers = ["/.claude/worktrees/", "/.worktrees/"]
+private let jiraKeyPattern = try! NSRegularExpression(pattern: "[A-Z][A-Z0-9]+-[0-9]+")
+
+/// The repository a worktree session belongs to: "/r/notch-app/.claude/worktrees/x" → "/r/notch-app".
+/// Any other path comes back unchanged.
+func repositoryPath(_ path: String) -> String {
+    for marker in worktreeMarkers {
+        if let range = path.range(of: marker) { return String(path[..<range.lowerBound]) }
+    }
+    return path
+}
+
+/// The worktree a path is in: "/r/app/.claude/worktrees/x/sub" → "x"; nil outside a worktree.
+func worktreeName(_ path: String) -> String? {
+    for marker in worktreeMarkers {
+        if let range = path.range(of: marker) {
+            return path[range.upperBound...].split(separator: "/").first.map(String.init)
+        }
+    }
+    return nil
+}
+
+/// A branch worth showing: nil for none, "" or a detached "HEAD".
+func gitBranchName(_ raw: String?) -> String? {
+    guard let raw, !raw.isEmpty, raw != "HEAD" else { return nil }
+    return raw
+}
+
+/// The Jira key a branch names, the last when it names several:
+/// "feature/_APTS-1190/APTS-1234" → "APTS-1234", "fix/APTS-77-login" → "APTS-77", "main" → nil.
+/// An all-caps word with a number reads as one too ("fix/UTF-8-bug" → "UTF-8").
+func jiraKey(inBranch branch: String) -> String? {
+    guard let match = jiraKeyPattern.matches(in: branch, range: NSRange(branch.startIndex..., in: branch)).last,
+          let range = Range(match.range, in: branch) else { return nil }
+    return String(branch[range])
 }

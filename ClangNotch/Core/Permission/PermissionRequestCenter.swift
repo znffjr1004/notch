@@ -14,6 +14,8 @@ struct PermissionRequestItem: Identifiable, Equatable {
     /// The command, file or URL being asked about.
     let detail: String
     let receivedAt: Date
+    /// Claude suggested rules to save for it, so "항상 허용" can offer them.
+    var canAlwaysAllow = false
 }
 
 /// Holds `PermissionRequest` hooks from Claude Code and Codex until the notch answers.
@@ -27,7 +29,7 @@ struct PermissionRequestItem: Identifiable, Equatable {
 final class PermissionRequestCenter: ObservableObject {
     static let shared = PermissionRequestCenter()
 
-    enum Decision { case allow, deny, terminal }
+    enum Decision { case allow, allowAlways, deny, terminal }
 
     static let waitLimit: TimeInterval = 30
     private static let maxQueued = 6
@@ -39,6 +41,8 @@ final class PermissionRequestCenter: ObservableObject {
 
     @Published private(set) var queue: [PermissionRequestItem] = []
     private var replies: [UUID: HookReply] = [:]
+    /// "항상 허용"'s rules per request: the allow rules among Claude's `permission_suggestions`.
+    private var alwaysRules: [UUID: [Any]] = [:]
     private var timeouts: [UUID: Task<Void, Never>] = [:]
     private var transcriptWatch: AnyCancellable?
 
@@ -112,16 +116,19 @@ final class PermissionRequestCenter: ObservableObject {
         case .codex: CodexManager.shared.availableSessions.first { $0.jsonlFile.path == transcript }?.id
         }
         let cwd = json["cwd"] as? String ?? ""
+        let rules = PermissionHooks.alwaysAllowRules(in: json, fromClaude: agent == .claude)
         let item = PermissionRequestItem(
             agent: agent,
             sessionId: sessionId,
             projectName: cwd.isEmpty ? "" : URL(fileURLWithPath: cwd).lastPathComponent,
             toolName: toolName,
             detail: Self.detail(of: json["tool_input"] as? [String: Any] ?? [:]),
-            receivedAt: Date()
+            receivedAt: Date(),
+            canAlwaysAllow: !rules.isEmpty
         )
         queue.append(item)
         replies[item.id] = reply
+        if !rules.isEmpty { alwaysRules[item.id] = rules }
         reply.setOnClose { [weak self] in
             Task { @MainActor in self?.remove(item.id) }
         }
@@ -135,7 +142,8 @@ final class PermissionRequestCenter: ObservableObject {
 
     func decide(_ id: UUID, _ decision: Decision) {
         let body: String? = switch decision {
-        case .allow: #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#
+        case .allow: PermissionHooks.allowBody()
+        case .allowAlways: PermissionHooks.allowBody(updatedPermissions: alwaysRules[id])
         case .deny: #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied from ClangNotch"}}}"#
         case .terminal: nil
         }
@@ -146,6 +154,7 @@ final class PermissionRequestCenter: ObservableObject {
     private func remove(_ id: UUID) {
         timeouts.removeValue(forKey: id)?.cancel()
         replies.removeValue(forKey: id)
+        alwaysRules.removeValue(forKey: id)
         queue.removeAll { $0.id == id }
         stopWatchingIfIdle()
     }

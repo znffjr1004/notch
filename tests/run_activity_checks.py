@@ -257,6 +257,14 @@ swift += '''}
         c.parseJSONLLineForSession(#"{"type":"ai-title","aiTitle":"자동 이름","sessionId":"s"}"#, sessionId:"s")
         c.parseJSONLLineForSession(#"{"type":"custom-title","customTitle":"내 이름","sessionId":"s"}"#, sessionId:"s")
         precondition(c.sessionStates["s"]?.title == "내 이름" && !c.state.isActive, "A title line names the session and nothing else")
+        // A line's gitBranch is the session's branch; a line without it keeps it; "HEAD" is none.
+        let branched = ClaudeFixture()
+        branched.parseJSONLLineForSession(#"{"type":"system","gitBranch":"feature/APTS-1-x"}"#, sessionId:"s")
+        precondition(branched.sessionStates["s"]?.gitBranch == "feature/APTS-1-x", "A line's gitBranch names the session's branch")
+        branched.parseJSONLLineForSession(#"{"type":"system"}"#, sessionId:"s")
+        precondition(branched.sessionStates["s"]?.gitBranch == "feature/APTS-1-x", "A line without gitBranch keeps it")
+        branched.parseJSONLLineForSession(#"{"type":"system","gitBranch":"HEAD"}"#, sessionId:"s")
+        precondition(branched.sessionStates["s"]?.gitBranch == nil, "A detached HEAD shows no branch")
         c.parseMessageForSession(["role":"assistant", "content":[["type":"tool_use", "id":"q", "name":"AskUserQuestion"]]], sessionId:"s")
         precondition(!c.state.needsPermission, "Questions must not be classified as tool approvals")
         c.sessionStates["s"]?.lastUpdateTime = Date(timeIntervalSinceNow: -600)
@@ -537,6 +545,13 @@ swift += '''}
         restarted.scanForSessions()
         precondition(!restarted.availableSessions.contains { $0.id == "guardian" }, "A thread Codex starts for itself (the command reviewer) is not a session")
         try FileManager.default.removeItem(at: guardian)
+        // session_meta's git.branch is the session's branch; one without git info has none.
+        let branchedFile = folder.appendingPathComponent("rollout-branched.jsonl")
+        try Data((#"{"type":"session_meta","payload":{"id":"b","cwd":"/example","git":{"branch":"feature/y"}}}"# + "\\n").utf8).write(to: branchedFile)
+        precondition(discovery.parseSessionFromFile(branchedFile)?.gitBranch == "feature/y", "session_meta's git.branch is the session's branch")
+        try Data((#"{"type":"session_meta","payload":{"id":"n","cwd":"/example"}}"# + "\\n").utf8).write(to: branchedFile)
+        precondition(discovery.parseSessionFromFile(branchedFile).map { $0.gitBranch == nil } == true, "No git info, no branch")
+        try FileManager.default.removeItem(at: branchedFile)
         let retained = discovery.availableSessions.first { $0.id == "real" }!
         var running = CodexState()
         running.activeTools = [CodexToolExecution(id: "tool", toolName: "Bash", argument: nil, startTime: oldDate)]

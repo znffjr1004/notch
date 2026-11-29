@@ -14,6 +14,26 @@ enum PermissionHooks {
         "curl -s --connect-timeout 0.2 --max-time \(maxTime) -X POST http://127.0.0.1:\(port)/permission-hook -H 'Content-Type: application/json' --data-binary @- 2>/dev/null || true \(marker)"
     }
 
+    /// The hook's "allow" reply. With `updatedPermissions` (rules from the request's own
+    /// `permission_suggestions`) Claude Code also saves them, as its "don't ask again" does.
+    /// A reply that can't be written comes out empty: no decision, so the agent asks itself.
+    static func allowBody(updatedPermissions: [Any]? = nil) -> String {
+        var decision: [String: Any] = ["behavior": "allow"]
+        if let updatedPermissions, !updatedPermissions.isEmpty { decision["updatedPermissions"] = updatedPermissions }
+        let body: [String: Any] = ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": decision]]
+        guard JSONSerialization.isValidJSONObject(body),
+              let data = try? JSONSerialization.data(withJSONObject: body) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// "항상 허용"'s rules: the `addRules` entries of a Claude request's `permission_suggestions`.
+    /// A suggestion can also switch the session's mode (say, accept every edit), which
+    /// "항상 허용" doesn't promise; Codex sends none we know of.
+    static func alwaysAllowRules(in request: [String: Any], fromClaude: Bool) -> [Any] {
+        guard fromClaude else { return [] }
+        return (request["permission_suggestions"] as? [[String: Any]] ?? []).filter { $0["type"] as? String == "addRules" }
+    }
+
     static func install(in file: URL, port: UInt16, maxTime: Int) throws {
         let existing = FileManager.default.fileExists(atPath: file.path) ? try Data(contentsOf: file) : nil
         var settings: [String: Any] = [:]

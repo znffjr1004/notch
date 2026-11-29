@@ -35,6 +35,10 @@ checks = [
                                 "ClangNotch/Models/AgentInputModels.swift"], L),
     ("IdleLandingFadeChecks", ["ClangNotch/Views/Notch/IdleLandingFade.swift"], ""),
     ("AppVersionChecks", ["ClangNotch/Core/Update/AppVersion.swift"], ""),
+    ("SessionBranchChecks", ["ClangNotch/Models/ClaudeCodeModels.swift",
+                             "ClangNotch/Models/AgentInputModels.swift"], L),
+    ("PermissionHookChecks", ["ClangNotch/Core/Permission/PermissionHooks.swift"], ""),
+    ("WaitingSessionHotKeyChecks", ["ClangNotch/Core/KeyboardLock/WaitingSessionHotKey.swift"], ""),
 ]
 
 with tempfile.TemporaryDirectory(prefix="clangnotch-standalone-checks-") as folder:

@@ -113,6 +113,8 @@ public final class AppSettings: ObservableObject {
     @AppStorage("batterySaverEnabled") public var batterySaverEnabled: Bool = true
 
     @AppStorage("showPermissionIndicator") public var showPermissionIndicator: Bool = true
+    /// ⌃⌥⌘J from anywhere brings up the next session waiting on you (`WaitingSessionHotKey`).
+    @AppStorage("waitingSessionHotKey") public var waitingSessionHotKey: Bool = true
     @AppStorage("showTodoList") public var showTodoList: Bool = true
     // "플랜 표시 (사용량 카드)" under Claude Code and under Codex: the plan badge beside each
     // 사용량 카드's title.

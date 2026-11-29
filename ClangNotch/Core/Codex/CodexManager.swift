@@ -783,7 +783,8 @@ final class CodexManager: ObservableObject {
             timestamp: timestamp,
             jsonlFile: file,
             originator: payload["originator"] as? String ?? "",
-            source: payload["source"] as? String ?? ""
+            source: payload["source"] as? String ?? "",
+            gitBranch: gitBranchName((payload["git"] as? [String: Any])?["branch"] as? String)
         )
     }
 

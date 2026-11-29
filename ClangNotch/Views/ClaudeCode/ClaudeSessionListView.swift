@@ -110,7 +110,8 @@ struct ClaudeSessionListView: View {
 
     private func normalizedPath(_ path: String) -> String {
         guard !path.isEmpty else { return L("알 수 없음", "Unknown") }
-        return URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+        // A worktree's sessions sit with their repository's; the row says which branch.
+        return repositoryPath(URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path)
     }
 
     /// Keeps the captured order while hovering; rows that appeared since go last.
@@ -373,7 +374,7 @@ private struct UnifiedWorkspaceSessionRow: View {
                             .background(Color.teal.opacity(0.15), in: Capsule())
                             .fixedSize()
                     }
-                    if sessionTitle != nil {
+                    if sessionTitle != nil || placeLabel != nil {
                         HStack(spacing: 4) {
                             FolderElbow()
                                 .stroke(Color.secondary.opacity(0.7), style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
@@ -381,10 +382,15 @@ private struct UnifiedWorkspaceSessionRow: View {
                                 // The foot sits at the text's middle, not the row's.
                                 .offset(y: -2.5)
                                 .padding(.leading, 3)
-                            Text(displayName)
+                            // Without a title the folder is already the row's name above.
+                            Text([sessionTitle != nil ? displayName : nil, placeLabel].compactMap { $0 }.joined(separator: " · "))
                                 .font(.system(size: 10))
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
+                                .truncationMode(.middle)
+                            if let key = placeLabel.flatMap(jiraKey(inBranch:)) {
+                                PlanBadge(text: key, tint: .indigo)
+                            }
                         }
                     }
                     if let subtitle {
@@ -475,6 +481,18 @@ private struct UnifiedWorkspaceSessionRow: View {
     private var displayName: String {
         let name = URL(fileURLWithPath: group.path).lastPathComponent
         return name.isEmpty ? group.path : name
+    }
+
+    /// Where in the repository the session works: its branch, else its worktree's folder name
+    /// (an SSH session or a Codex one without git info has no branch).
+    private var placeLabel: String? {
+        if let session = group.claude.first {
+            return manager.sessionStates[session.id]?.gitBranch ?? worktreeName(session.workspacePath ?? "")
+        }
+        if let session = group.codex.first {
+            return session.gitBranch ?? worktreeName(session.cwd)
+        }
+        return nil
     }
 
     private func sourceIcon(_ name: String, glow: Color, active: Bool) -> some View {
