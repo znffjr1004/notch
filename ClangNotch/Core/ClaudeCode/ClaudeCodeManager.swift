@@ -394,8 +394,58 @@ final class ClaudeCodeManager: ObservableObject {
             stopWatchingSession(id: watchedId)
         }
 
+        if let live { markMissedTurnEnds(sessions, live: live) }
         refreshSubagents()
         followActiveSession()
+    }
+
+    /// 사용자가 세션을 마지막으로 확인한 때(`acknowledge`).
+    private var acknowledgedAt: [String: Date] = [:]
+    /// 레지스트리가 idle로 바뀐 시각 중 이미 살펴본 것, 세션별.
+    private var checkedIdleAt: [String: Date] = [:]
+    private let launchedAt = Date()
+
+    /// 대화 기록을 실시간으로 읽지 못해 놓친 턴 종료를 레지스트리로 잡는다. 앱이 켜진 뒤 idle이 됐고, 기록의 마지막이
+    /// 프롬프트가 아니라 끝난 답이며, 그 답이 앱을 켠 뒤이고 그 뒤로 확인한 적이 없으면 확인 필요로 표시한다. 켜기 전에
+    /// 끝난 답은 표시하지 않는다(그때 봤는지 알 수 없다): resume, `!` 셸, /compact도 답 없이 idle을 다시 쓴다.
+    private func markMissedTurnEnds(_ sessions: [ClaudeSession], live: [String: LiveSessionRecord]) {
+        guard !DemoMode.isActive else { return }
+        for session in sessions {
+            guard let conversationId = conversationId(for: session), let record = live[conversationId], record.isIdle,
+                  let idleAt = record.statusChangedAt, idleAt > launchedAt, checkedIdleAt[session.id] != idleAt
+            else { continue }
+            checkedIdleAt[session.id] = idleAt
+            // 서브에이전트를 기다리며 보류한 턴은 `refreshSubagents`가 끝을 알린다.
+            guard !unseenTurns.contains(session.id), heldCompletions[session.id] == nil,
+                  let path = sessionJSONLPaths[session.id],
+                  let ended = latestTurnEnd(in: URL(fileURLWithPath: path)),
+                  ended > max(launchedAt, acknowledgedAt[session.id] ?? .distantPast) else { continue }
+            unseenTurns.turnEnded(session.id, at: ended)
+        }
+    }
+
+    /// 기록에서 가장 새 끝난 답(end_turn 텍스트)의 시각. 그보다 새 프롬프트가 있으면(새 턴이 시작됐거나 끊겼다) nil.
+    private func latestTurnEnd(in file: URL) -> Date? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        let userMarker = Data(#""type":"user""#.utf8), endMarker = Data(#""stop_reason":"end_turn""#.utf8)
+        let found = handle.lastLine(limit: 4 * 1024 * 1024) { line -> Date?? in
+            let isUser = line.range(of: userMarker) != nil
+            guard isUser || line.range(of: endMarker) != nil,
+                  let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let message = json["message"] as? [String: Any] else { return nil }
+            if isUser {
+                guard !Self.isInjected(json), let text = message["content"] as? String,
+                      displayableUserPrompt(text) != nil else { return nil }
+                return .some(nil)
+            }
+            let content = message["content"] as? [[String: Any]] ?? []
+            guard message["stop_reason"] as? String == "end_turn",
+                  content.contains(where: { $0["type"] as? String == "text" }),
+                  let raw = json["timestamp"] as? String else { return nil }
+            return .some(Self.lineTimestampFormatters.lazy.compactMap { $0.date(from: raw) }.first)
+        }
+        return found ?? nil
     }
 
     // MARK: - 서브에이전트
@@ -764,6 +814,7 @@ final class ClaudeCodeManager: ObservableObject {
         // 데모는 실제 transcript를 읽지 않는다: 여기서 스캔하면 그것들이 들어온다.
         guard !DemoMode.isActive else { return }
         acknowledgedSessions.insert(sessionId)
+        acknowledgedAt[sessionId] = Date()
         unseenTurns.seen(sessionId)
         scanForSessions()
     }
@@ -1014,6 +1065,11 @@ final class ClaudeCodeManager: ObservableObject {
         }
     }
 
+    /// Claude Code가 사용자 대신 끼워 넣은 user 줄: 다른 세션의 메시지·알림(`isMeta`), 대화 압축 요약.
+    private static func isInjected(_ json: [String: Any]) -> Bool {
+        json["isMeta"] as? Bool == true || json["isCompactSummary"] as? Bool == true
+    }
+
     /// 가장 새 사용자 프롬프트, 끝에서부터 거꾸로 읽는다. 도구 결과가 길게 이어지면 위의 50 KB 히스토리 밖, 끝에서
     /// 1 MB 넘게 떨어져 있기도 하다. 4 MB를 넘으면 포기한다.
     private func latestPrompt(in file: URL) -> String? {
@@ -1024,7 +1080,7 @@ final class ClaudeCodeManager: ObservableObject {
             // 도구 결과는 `content`가 배열이라 여기서 걸러진다.
             guard line.range(of: marker) != nil,
                   let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                  json["isMeta"] as? Bool != true,
+                  !Self.isInjected(json),
                   let text = (json["message"] as? [String: Any])?["content"] as? String else { return nil }
             return displayableUserPrompt(text)
         }
@@ -1063,7 +1119,7 @@ final class ClaudeCodeManager: ObservableObject {
         if isStale {
             // 재생된 히스토리는 미리보기를 갱신할 수 있지만 진행 중인 턴을 바꾸면 안 된다.
             if let message = json["message"] as? [String: Any], var sessionState = sessionStates[sessionId] {
-                captureConversation(from: message, into: &sessionState)
+                captureConversation(from: message, injected: Self.isInjected(json), into: &sessionState)
                 sessionStates[sessionId] = sessionState
                 syncStateIfSelected(sessionId)
                 objectWillChange.send()
@@ -1164,12 +1220,14 @@ final class ClaudeCodeManager: ObservableObject {
 
         if let message = json["message"] as? [String: Any] {
             parseMessageForSession(message, sessionId: sessionId, lineDate: lineDate,
-                                   isMeta: json["isMeta"] as? Bool == true)
+                                   isMeta: json["isMeta"] as? Bool == true, injected: Self.isInjected(json))
         }
     }
 
-    /// 대화 텍스트(사용자 프롬프트 + assistant 응답)를 세션 상태에 담는다.
-    private func captureConversation(from message: [String: Any], into sessionState: inout ClaudeCodeState) {
+    /// 대화 텍스트(사용자 프롬프트 + assistant 응답)를 세션 상태에 담는다. `injected`(Claude Code가 끼워 넣은 줄)는
+    /// 대화에는 남기되 행 이름(`lastUserPrompt`)은 바꾸지 않는다.
+    private func captureConversation(from message: [String: Any], injected: Bool = false,
+                                     into sessionState: inout ClaudeCodeState) {
         let role = message["role"] as? String
 
         // 사용자 프롬프트: `content`가 평범한 String이다. tool result 피드백은 대신 배열로 오므로 자연히
@@ -1177,7 +1235,7 @@ final class ClaudeCodeManager: ObservableObject {
         if role == "user", let text = message["content"] as? String {
             if let prompt = displayableUserPrompt(text) {
                 appendConversationMessage(ClaudeMessage(role: .user, text: prompt), into: &sessionState)
-                sessionState.lastUserPrompt = prompt
+                if !injected { sessionState.lastUserPrompt = prompt }
             }
             return
         }
@@ -1223,7 +1281,7 @@ final class ClaudeCodeManager: ObservableObject {
     }
 
     private func parseMessageForSession(_ message: [String: Any], sessionId: String, lineDate: Date? = nil,
-                                        isMeta: Bool = false) {
+                                        isMeta: Bool = false, injected: Bool = false) {
         guard var sessionState = sessionStates[sessionId] else { return }
 
         if let model = message["model"] as? String {
@@ -1407,7 +1465,7 @@ final class ClaudeCodeManager: ObservableObject {
         }
 
         // 대화 텍스트(사용자 프롬프트 + assistant 응답)를 담는다
-        captureConversation(from: message, into: &sessionState)
+        captureConversation(from: message, injected: injected, into: &sessionState)
 
         sessionStates[sessionId] = sessionState
         syncStateIfSelected(sessionId)
