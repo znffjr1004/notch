@@ -926,19 +926,10 @@ final class ClaudeCodeManager: ObservableObject {
     }
 
     private func loadRecentHistoryForSession(from file: URL, sessionId: String) {
-        let maxBytesToRead: UInt64 = 50 * 1024
-
         guard let handle = try? FileHandle(forReadingFrom: file) else { return }
         defer { try? handle.close() }
-
-        let fileSize = sessionReadPositions[sessionId] ?? handle.seekToEndOfFile()
-        let startPosition = fileSize > maxBytesToRead ? fileSize - maxBytesToRead : 0
-        handle.seek(toFileOffset: startPosition)
-
-        guard var data = try? handle.read(upToCount: Int(fileSize - startPosition)) else { return }
-        if startPosition > 0, let newline = data.firstIndex(of: 0x0A) {
-            data.removeSubrange(...newline)
-        }
+        // 감시가 이미 읽기 시작한 위치까지만: 그 뒤는 감시가 실시간으로 읽는다.
+        guard let data = handle.tail(maxBytes: 50 * 1024, upTo: sessionReadPositions[sessionId]) else { return }
         var buffer = JSONLLineBuffer()
         let linesToProcess = buffer.append(data).suffix(50)
         sessionLineBuffers[sessionId] = buffer

@@ -115,7 +115,8 @@ swift += '}\nfinal class CodexFixture {\n' + common + '''
     var unseenTurns = UnseenTurns(key: UUID().uuidString, defaults: checksDefaults)
     func clearEndedSessions() {}
     func loadThreadNames(for sessionIDs: [String]) {}
-    func loadLatestRateLimits(from: URL) {}
+    var primaryRateLimitUpdatedAt = Date.distantPast
+    var secondaryRateLimitUpdatedAt = Date.distantPast
     func selectSession(_ session: CodexSession) { selectedSession = Selection(id: session.id) }
     func startWatchingSession(_ session: CodexSession) {
         sessionWatchers[session.id] = true
@@ -126,13 +127,11 @@ swift += '}\nfinal class CodexFixture {\n' + common + '''
     let staleLineAfter: TimeInterval = 120
     static let plainISO8601Formatter = ISO8601DateFormatter()
     func markUsageLimitExceeded(at: Date) {}
-    func parseRateLimits(_ raw: [String: Any]) -> CodexRateLimits { CodexRateLimits() }
-    func mergeRateLimits(_ limits: CodexRateLimits, at: Date) {}
     func isRemote(_ sessionId: String) -> Bool { false }
 '''
 swift += formatter(codex, 'iso8601Formatter') + '\n'
 swift += observed(codex, 'lastCompletedTurn') + '\n'
-for name in ['acknowledge','scanForSessions','parseSessionFromFile','readFirstJSONLRecord','parseResponseItem','parseInputRequest','parseEventMsg','parseJSONLLine','loadRecentHistoryForSession','readNewSessionData','markAllSessionsIdle']:
+for name in ['loadLatestRateLimits','parseRateLimits','parseRateLimitWindow','mergeRateLimits','acknowledge','scanForSessions','parseSessionFromFile','readFirstJSONLRecord','parseResponseItem','parseInputRequest','parseEventMsg','parseJSONLLine','loadRecentHistoryForSession','readNewSessionData','markAllSessionsIdle']:
     swift += method(codex, name) + '\n'
 if '    private func latestCodexActivityDate(' in codex:
     swift += method(codex, 'latestCodexActivityDate') + '\n'
@@ -639,6 +638,53 @@ swift += '''}
         alreadyUnseen.unseenTurns.turnEnded(missedSession.id, at: firstMark)
         alreadyUnseen.markMissedTurnEnds([missedSession], live: idle(at: Date()))
         precondition(alreadyUnseen.unseenTurns[missedSession.id] == firstMark, "markMissedTurnEnds_alreadyUnseen_keepsMark")
+
+        // Codex 사용량 한도: 끝 256 KB가 한글 글자 가운데서 잘려도 읽힌다. 잘리는 자리를 한 바이트씩 옮겨 세 경우를 다 본다.
+        let koreanLine = #"{"type":"event_msg","payload":{"type":"agent_message","message":"\\#(String(repeating: "가", count: 100_000))"}}"#
+        func limitsLine(pad: Int) -> String {
+            #"{"timestamp":"2026-12-09T05:00:00.000Z","type":"event_msg","payload":{"type":"token_count","pad":"\\#(String(repeating: " ", count: pad))","rate_limits":{"limit_id":"codex","primary":{"used_percent":42,"window_minutes":300}}}}"#
+        }
+        let limitsFile = folder.appendingPathComponent("limits.jsonl")
+        for shift in 0..<3 {
+            try Data((koreanLine + "\\n" + limitsLine(pad: shift) + "\\n").utf8).write(to: limitsFile)
+            let reader = CodexFixture()
+            reader.loadLatestRateLimits(from: limitsFile)
+            precondition(reader.rateLimits.primary?.usedPercent == 42, "loadLatestRateLimits_cutInsideKorean_readsLimits")
+        }
+        try Data((limitsLine(pad: 0) + "\\n" + koreanLine + "\\n").utf8).write(to: limitsFile)
+        let farLimits = CodexFixture()
+        farLimits.loadLatestRateLimits(from: limitsFile)
+        precondition(farLimits.rateLimits.primary == nil, "loadLatestRateLimits_beyondTail_ignored")
+        // 한도 줄 뒤에 다른 줄(사용량 초과 알림, 답, 응답 항목)이 더 있어도 계속 거슬러 올라가 한도를 읽는다.
+        let newerLines = [
+            limitsLine(pad: 0),
+            #"{"timestamp":"2026-12-09T05:01:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"usage_limit_exceeded"}}}"#,
+            #"{"timestamp":"2026-12-09T05:02:00.000Z","type":"event_msg","payload":{"type":"agent_message","message":"답"}}"#,
+            #"{"timestamp":"2026-12-09T05:03:00.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[]}}"#,
+        ]
+        try Data((newerLines.joined(separator: "\\n") + "\\n").utf8).write(to: limitsFile)
+        let walking = CodexFixture()
+        walking.loadLatestRateLimits(from: limitsFile)
+        precondition(walking.rateLimits.primary?.usedPercent == 42, "loadLatestRateLimits_newerOtherLines_keepsWalking")
+
+        // 히스토리는 감시가 읽기 시작한 위치까지만 다시 읽는다: 그 뒤 줄은 감시가 실시간으로 읽는다.
+        let historyFile = folder.appendingPathComponent("history.jsonl")
+        func writeHistory(_ earlier: String, _ later: String) -> UInt64 {
+            try! Data((earlier + "\\n" + later + "\\n").utf8).write(to: historyFile)
+            return UInt64(Data((earlier + "\\n").utf8).count)
+        }
+        func claudePrompt(_ text: String) -> String { #"{"type":"user","timestamp":"\\#(olderStamp)","message":{"role":"user","content":"\\#(text)"}}"# }
+        func codexPrompt(_ text: String) -> String {
+            #"{"timestamp":"\\#(olderStamp)","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"\\#(text)"}]}}"#
+        }
+        let replayClaude = ClaudeFixture()
+        replayClaude.sessionReadPositions["s"] = writeHistory(claudePrompt("앞 프롬프트"), claudePrompt("뒤 프롬프트"))
+        replayClaude.loadRecentHistoryForSession(from: historyFile, sessionId: "s")
+        precondition(replayClaude.sessionStates["s"]?.lastUserPrompt == "앞 프롬프트", "loadRecentHistoryForSession_claude_stopsAtReadPosition")
+        let replayCodex = CodexFixture()
+        replayCodex.sessionReadPositions["s"] = writeHistory(codexPrompt("앞 프롬프트"), codexPrompt("뒤 프롬프트"))
+        replayCodex.loadRecentHistoryForSession(from: historyFile, sessionId: "s")
+        precondition(replayCodex.sessionStates["s"]?.lastUserPrompt == "앞 프롬프트", "loadRecentHistoryForSession_codex_stopsAtReadPosition")
         // 답이 30개를 넘어 최근 메시지에서 프롬프트가 밀려나도 행 이름은 남는다.
         var longTurn = ClaudeCodeState()
         let capture = ClaudeFixture()

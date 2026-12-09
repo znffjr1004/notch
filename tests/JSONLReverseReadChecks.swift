@@ -44,6 +44,20 @@ struct JSONLReverseReadChecks {
             return line == Data("hit".utf8) ? "found" : nil
         }
         precondition(found == "found" && visited == 2, "lastLine_bodyReturnsValue_stopsThere")
+
+        // 끝부분: 앞에서 잘렸을 수 있는 첫 줄은 버리고, `upTo` 뒤는 읽지 않는다.
+        func tail(_ text: String, maxBytes: UInt64, upTo end: UInt64? = nil) -> String? {
+            let file = folder.appendingPathComponent(UUID().uuidString)
+            try! Data(text.utf8).write(to: file)
+            let handle = try! FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            return handle.tail(maxBytes: maxBytes, upTo: end).map { String(decoding: $0, as: UTF8.self) }
+        }
+        precondition(tail("aaaa\nbb\ncc\n", maxBytes: 100) == "aaaa\nbb\ncc\n", "tail_smallFile_whole")
+        precondition(tail("aaaa\nbb\ncc\n", maxBytes: 8) == "bb\ncc\n", "tail_cutInsideLine_dropsPartialLine")
+        precondition(tail("aaaa\nbb\ncc\n", maxBytes: 100, upTo: 8) == "aaaa\nbb\n", "tail_upTo_stopsThere")
+        precondition(tail("aaaa\nbb\ncc\n", maxBytes: 5, upTo: 8) == "bb\n", "tail_upToWithCut_dropsPartialLine")
+        precondition(tail("aaaaaaaa", maxBytes: 3) == "aaa", "tail_noNewlineAfterCut_keepsWhatItRead")
         print("JSONLReverseReadChecks: all passed")
     }
 }
