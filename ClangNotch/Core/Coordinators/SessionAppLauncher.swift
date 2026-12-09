@@ -134,6 +134,25 @@ enum SessionAppLauncher {
         debugLog("[SessionApp] No application to open for \(destination.label)")
     }
 
+    /// 백그라운드 세션을 Orca 새 터미널에서 연다(`claude attach`). Orca 가 없거나 작업 id 를 받을 수 없으면 false.
+    static func attach(job: String, folder: String) -> Bool {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.stablyai.orca"),
+              let command = attachCommand(orca: app.appendingPathComponent("Contents/Resources/bin/orca").path,
+                                          job: job, folder: folder) else { return false }
+        run([command])
+        return true
+    }
+
+    /// 세션 폴더가 Orca 의 워크트리면 거기, 아니면(솔루션 루트, 하위 폴더) Orca 에서 지금 열린 워크트리에 띄운다.
+    /// 폴더와 작업 id 는 셸에 인자로만 넘긴다.
+    nonisolated static func attachCommand(orca: String, job: String, folder: String) -> [String]? {
+        guard SessionTermination.isJobId(job) else { return nil }
+        return ["/bin/sh", "-c",
+                #""$0" terminal create --worktree "path:$1" --command "claude attach $2" --focus || "#
+                    + #""$0" terminal create --worktree active --command "claude attach $2" --focus"#,
+                orca, folder, job]
+    }
+
     private static func activate(_ identifier: String, launching: Bool = true) -> Bool {
         let workspace = NSWorkspace.shared
         if let app = NSRunningApplication.runningApplications(withBundleIdentifier: identifier).first {
@@ -178,7 +197,7 @@ enum SessionAppLauncher {
 
     /// 터미널의 명령들, 순서대로 메인 스레드 밖에서. 하나가 실패해도 나머지를 막지 않는다: 앱은 어느 쪽이든 앞으로
     /// 나왔고, 탭만 못 찾은 것이다.
-    private static func run(_ commands: [[String]]) {
+    static func run(_ commands: [[String]]) {
         Task.detached(priority: .userInitiated) {
             for command in commands {
                 guard let executable = command.first else { continue }

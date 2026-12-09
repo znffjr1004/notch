@@ -537,6 +537,9 @@ final class ClaudeCodeManager: ObservableObject {
         // 다음 턴까지 첫 앱의 줄로 끝난다.
         let entrypoint = live?.entrypoint ?? sessionStates[targetSession.id]?.entrypoint ?? .unknown
         if var destination = SessionAppDestination.claude(entrypoint: entrypoint, ideName: targetSession.ideName) {
+            // 붙은 터미널이 없는 백그라운드 세션: 갈 탭이 없으니 Orca 새 터미널에서 붙는다. 정지한 세션도 attach 가 되살린다.
+            if destination == .terminal, let job = conversation.flatMap({ unattachedJob($0, live: live) }),
+               SessionAppLauncher.attach(job: job, folder: targetSession.workspacePath ?? "") { return }
             let terminalPid = destination == .terminal ? live?.terminalPid : nil
             var link: URL?
             // 데스크톱 앱의 세션: 그 프로세스가 시작될 때의 id, 없으면 그 store. store는 어떤 프로세스도 더는
@@ -819,17 +822,32 @@ final class ClaudeCodeManager: ObservableObject {
         scanForSessions()
     }
 
-    /// SIGTERM으로 로컬 터미널 세션의 claude 프로세스를 끝낸다. 세션이 그런 것이 아니거나(또는 더는
-    /// 실행 중이 아니거나) 시그널이 실패하면 false.
+    /// 로컬 터미널 세션의 claude 프로세스를 끝낸다: 백그라운드 세션은 `claude stop`(실패하면 SIGTERM, 결과는 기다리지
+    /// 않는다), 나머지는 SIGTERM. 세션이 그런 것이 아니거나(또는 더는 실행 중이 아니거나) SIGTERM이 실패하면 false.
     func terminateSession(_ session: ClaudeSession) -> Bool {
         guard !DemoMode.isActive else { return false }
         let record = conversationId(for: session).flatMap { liveSessionRecords()?[$0] }
         guard let pid = SessionTermination.pid(entrypoint: record?.rawEntrypoint,
                                                isRemote: session.remoteHost != nil,
-                                               pid: record?.pid, ownPid: getpid()),
-              kill(pid, SIGTERM) == 0 else { return false }
+                                               pid: record?.pid, ownPid: getpid()) else { return false }
+        // ponytail: 네이티브 설치 위치(~/.local/bin/claude)만 본다. 다른 곳에 설치했으면 SIGTERM으로 끝난다.
+        let claude = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/claude").path
+        if let job = record?.jobId, let command = SessionTermination.stopCommand(claude: claude, job: job, pid: pid) {
+            SessionAppLauncher.run([command])
+        } else {
+            guard kill(pid, SIGTERM) == 0 else { return false }
+        }
         acknowledge(session.id)
         return true
+    }
+
+    /// 붙은 터미널이 없는 백그라운드 세션의 작업 id. 터미널이 붙으면 그 터미널 프로세스가 `terminalPid`가 된다.
+    private func unattachedJob(_ conversationId: String, live: LiveSessionRecord?) -> String? {
+        guard live.map({ $0.terminalPid == $0.pid }) ?? true else { return nil }
+        let jobs = claudeDir.appendingPathComponent("jobs")
+        return SessionTermination.backgroundJob(conversationId: conversationId, isLive: live != nil, liveJobId: live?.jobId) {
+            FileManager.default.fileExists(atPath: jobs.appendingPathComponent($0).path)
+        }
     }
 
     private func startWatchingSession(_ session: ClaudeSession) {
@@ -1698,7 +1716,7 @@ final class ClaudeCodeManager: ObservableObject {
 
     /// 레지스트리 레코드가 설명하는 실행 중인 Claude Code 프로세스.
     private struct LiveSessionRecord {
-        /// 세션 자체를 쥐고 있는 프로세스(백그라운드 작업이면 그 작업). "세션 종료"가 이것에 신호를 보낸다.
+        /// 세션 자체를 쥐고 있는 프로세스(백그라운드 작업이면 그 작업). "세션 종료"가 이것에 신호를 보낸다(백그라운드 작업이면 `claude stop`이 실패했을 때).
         let pid: Int
         /// 기록된 그대로의 레코드 `entrypoint`("cli", "orca", "claude-desktop", ...).
         let rawEntrypoint: String?
@@ -1713,6 +1731,8 @@ final class ClaudeCodeManager: ObservableObject {
         let entrypoint: ClaudeEntrypoint?
         /// 그 앱이 프로세스를 시작했을 때 Claude 데스크톱 앱이 이 세션에 쓰는 id.
         let hostSessionId: String?
+        /// 백그라운드 세션(`claude --bg`)의 작업 id. 일반 세션에는 없다.
+        let jobId: String?
     }
 
     /// 실행 중인 Claude Code 프로세스가 쥐고 있는 대화 id, Claude Code 자신의 레지스트리
@@ -1751,7 +1771,8 @@ final class ClaudeCodeManager: ObservableObject {
                 isIdle: status == "idle" || status == "shell",
                 statusChangedAt: (record["statusUpdatedAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) },
                 entrypoint: entrypoint == .unknown ? nil : entrypoint,
-                hostSessionId: record["hostSessionId"] as? String
+                hostSessionId: record["hostSessionId"] as? String,
+                jobId: record["jobId"] as? String
             )
         }
         for (conversationId, job) in jobs {

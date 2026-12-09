@@ -12,6 +12,27 @@ enum SessionTermination {
         return pid_t(pid)
     }
 
+    /// 백그라운드 세션(`claude --bg`)의 작업 id 로 받는 값: 터미널에 타이핑되는 명령에 들어가므로 영문자·숫자·`-`·`_`만.
+    static func isJobId(_ job: String) -> Bool {
+        !job.isEmpty && job.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    }
+
+    /// 대화의 백그라운드 작업 id. 살아 있는 세션은 레지스트리 레코드의 `jobId`(일반 세션에는 없다). 정지한 작업은 프로세스도
+    /// 레코드도 없지만 `~/.claude/jobs/<작업 id>`가 남고, 작업 id 는 대화 id 의 앞 8자다(Claude Code 2.1.340, 2026-12-09).
+    static func backgroundJob(conversationId: String, isLive: Bool, liveJobId: String?,
+                              jobFolderExists: (String) -> Bool) -> String? {
+        guard let job = isLive ? liveJobId : String(conversationId.prefix(8)),
+              isJobId(job), isLive || jobFolderExists(job) else { return nil }
+        return job
+    }
+
+    /// 백그라운드 세션 종료: `claude stop`(감독 기록에 정상 정지로 남고 `claude attach`로 다시 열 수 있다), 그것이 실패하거나
+    /// `claude`가 없으면 예전처럼 SIGTERM. 값은 셸에 인자로만 넘긴다.
+    static func stopCommand(claude: String, job: String, pid: pid_t) -> [String]? {
+        guard isJobId(job) else { return nil }
+        return ["/bin/sh", "-c", #""$0" stop "$1" >/dev/null 2>&1 || kill -TERM "$2""#, claude, job, String(pid)]
+    }
+
     /// 행의 컨텍스트 메뉴가 "세션 종료"를 제공하는지(활성): transcript상 터미널에서 도는 로컬 세션
     /// ("orca"는 `.unknown`으로 읽힌다). 실제 판정은 대상을 고른 뒤 레지스트리의 `pid`로 한다.
     static func offersEnd(entrypoint: ClaudeEntrypoint?, isRemote: Bool) -> Bool {
