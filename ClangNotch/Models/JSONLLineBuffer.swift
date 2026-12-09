@@ -16,3 +16,31 @@ struct JSONLLineBuffer {
         return lines
     }
 }
+
+extension FileHandle {
+    /// 파일 끝에서부터 완성된 줄을 하나씩 거꾸로 건넨다(빈 줄은 건너뛴다). `body`가 값을 돌려주면 거기서 멈추고 그 값을
+    /// 돌려준다. 끝에서 `limit` 바이트 넘게 거슬러 올라가면(청크 단위로) 그만 읽고 nil.
+    func lastLine<T>(chunkSize: UInt64 = 256 * 1024, limit: UInt64 = .max, where body: (Data) -> T?) -> T? {
+        let end = seekToEndOfFile()
+        var position = end
+        var head = Data()  // 청크 경계에서 잘린 줄의 앞부분
+        while position > 0, end - position < limit {
+            let start = position > chunkSize ? position - chunkSize : 0
+            seek(toFileOffset: start)
+            guard let data = try? read(upToCount: Int(position - start)) else { return nil }
+            var block = data + head
+            position = start
+            head = Data()
+            if start > 0 {
+                // 청크보다 긴 줄: 시작을 아직 못 봤으니 통째로 다음 청크에 넘긴다.
+                guard let newline = block.firstIndex(of: 0x0A) else { head = block; continue }
+                head = Data(block[..<newline])
+                block = Data(block[newline...])
+            }
+            for line in block.split(separator: 0x0A).reversed() {
+                if let found = body(line) { return found }
+            }
+        }
+        return nil
+    }
+}
