@@ -427,6 +427,7 @@ final class DemoDriver {
                                                         ? 868_000 + Int(progress * 150) : 30_000 + Int(progress * 2_600),
                                                     cacheCreationInputTokens: 3_100 + Int(progress * 420))
                 state.recentMessages = [ClaudeMessage(role: .user, text: script.prompt)]
+                state.lastUserPrompt = script.prompt
                 func tool(_ index: Int, _ step: Step, _ begin: TimeInterval) -> ClaudeToolExecution {
                     var tool = ClaudeToolExecution(id: "demo-\(loop)-\(script.name)-\(index)", toolName: step.tool,
                                                    argument: step.argument, startTime: time(begin))

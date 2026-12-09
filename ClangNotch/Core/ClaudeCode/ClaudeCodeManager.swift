@@ -828,6 +828,9 @@ final class ClaudeCodeManager: ObservableObject {
             if sessionStates[session.id]?.title == nil {
                 sessionStates[session.id]?.title = Self.latestTitle(in: jsonlFile)
             }
+            if sessionStates[session.id]?.lastUserPrompt == nil {
+                sessionStates[session.id]?.lastUserPrompt = latestPrompt(in: jsonlFile)
+            }
         } catch {
             return
         }
@@ -1011,6 +1014,22 @@ final class ClaudeCodeManager: ObservableObject {
         }
     }
 
+    /// 가장 새 사용자 프롬프트, 끝에서부터 거꾸로 읽는다. 도구 결과가 길게 이어지면 위의 50 KB 히스토리 밖, 끝에서
+    /// 1 MB 넘게 떨어져 있기도 하다. 4 MB를 넘으면 포기한다.
+    private func latestPrompt(in file: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        let marker = Data(#""type":"user""#.utf8)
+        return handle.lastLine(limit: 4 * 1024 * 1024) { line in
+            // 도구 결과는 `content`가 배열이라 여기서 걸러진다.
+            guard line.range(of: marker) != nil,
+                  let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  json["isMeta"] as? Bool != true,
+                  let text = (json["message"] as? [String: Any])?["content"] as? String else { return nil }
+            return displayableUserPrompt(text)
+        }
+    }
+
     private func parseJSONLLineForSession(_ line: String, sessionId: String) {
         guard let data = line.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -1158,6 +1177,7 @@ final class ClaudeCodeManager: ObservableObject {
         if role == "user", let text = message["content"] as? String {
             if let prompt = displayableUserPrompt(text) {
                 appendConversationMessage(ClaudeMessage(role: .user, text: prompt), into: &sessionState)
+                sessionState.lastUserPrompt = prompt
             }
             return
         }
@@ -1799,6 +1819,7 @@ final class ClaudeCodeManager: ObservableObject {
             sessionState.turnStartTime = now
             if let prompt = json["prompt"] as? String, let text = displayableUserPrompt(prompt) {
                 appendConversationMessage(ClaudeMessage(role: .user, text: text), into: &sessionState)
+                sessionState.lastUserPrompt = text
             }
         case "PreToolUse":
             let toolName = json["tool_name"] as? String ?? "Tool"

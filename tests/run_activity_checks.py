@@ -75,10 +75,10 @@ final class ClaudeFixture {
     let turnSafetyTimeout: TimeInterval = 300
     func holdsWrapUpForStopHook(_ sessionId: String) -> Bool { false }
     func updateSessionsNeedingPermission() {}
-    func captureConversation(from: [String: Any], into: inout ClaudeCodeState) {}
+    var projectsDir = FileManager.default.temporaryDirectory
+    var sessionWatchers: [String: DispatchSourceFileSystemObject] = [:]
+    func findActiveSessionFiles(in: URL) -> [URL] { [] }
     func scanForSessions() { availableSessions = Array(remoteSessions.values) }
-    func displayableUserPrompt(_ raw: String) -> String? { raw }
-    func appendConversationMessage(_ message: ClaudeMessage, into: inout ClaudeCodeState) {}
 '''
 swift += formatter(claude, 'lineTimestampFormatters') + '\n'
 def observed(source, name):
@@ -91,7 +91,7 @@ swift += claude[start:end].replace('private static let', 'static let', 1) + '\n'
 for name in ['sessionTitle', 'latestTitle', 'newestLineTimestamp']:
     start = claude.index('    private static func ' + name + '(')
     swift += claude[start:claude.index('\n    }', start) + len('\n    }')].replace('private static', 'static', 1) + '\n'
-for name in ['parseMessageForSession','parseJSONLLineForSession','syncStateIfSelected','clearPermissionCheckForSession','handleLocalQuestionHook','handleNotificationHook','handleRemoteHook','loadRecentHistoryForSession','readNewSessionDataForSession','markAllSessionsIdle','dismissInputRequest','dismissPermission','applyTodoTool','endContinuedSession','hideUntilNextPrompt','followActiveSession']:
+for name in ['captureConversation','displayableUserPrompt','appendConversationMessage','latestPrompt','startWatchingSession','parseMessageForSession','parseJSONLLineForSession','syncStateIfSelected','clearPermissionCheckForSession','handleLocalQuestionHook','handleNotificationHook','handleRemoteHook','loadRecentHistoryForSession','readNewSessionDataForSession','markAllSessionsIdle','dismissInputRequest','dismissPermission','applyTodoTool','endContinuedSession','hideUntilNextPrompt','followActiveSession']:
     swift += method(claude, name) + '\n'
 start = claude.index('    var hasAnySessionActivity: Bool {')
 swift += claude[start:claude.index('\n    }', start) + len('\n    }')] + '\n'
@@ -344,6 +344,7 @@ swift += '''}
         hiddenRemote.hiddenSessions[hiddenRemoteId] = Date()
         hiddenRemote.handleRemoteHook(host: "fixture", json: ["session_id":"r2", "cwd":"/example", "hook_event_name":"UserPromptSubmit", "prompt":"다음 질문"])
         precondition(hiddenRemote.hiddenSessions[hiddenRemoteId] == nil, "handleRemoteHook_userPromptSubmit_reveals")
+        precondition(hiddenRemote.sessionStates[hiddenRemoteId]?.lastUserPrompt == "다음 질문", "handleRemoteHook_userPromptSubmit_setsLastUserPrompt")
         // 확인 필요: 결과가 나온 뒤 입력한 프롬프트만 본 것으로 친다. tool result나 그 전 줄은 아니다.
         let unseen = ClaudeFixture()
         unseen.unseenTurns.turnEnded("s", at: Date(timeIntervalSinceNow: -60))
@@ -533,6 +534,37 @@ swift += '''}
         writeReverse([#"{"timestamp":"\\#(olderStamp)","type":"user"}"#,
                       #"{"type":"x","text":"\\#(String(repeating: "a", count: 4_500_000))"}"#])
         precondition(ClaudeFixture.newestLineTimestamp(in: reverseFile) == nil, "newestLineTimestamp_onlyBeyondFourMegabytes_nil")
+        // 행 이름이 되는 마지막 프롬프트: 긴 도구 결과와 메타 줄 뒤에 있어도 찾는다.
+        writeReverse([#"{"type":"user","message":{"role":"user","content":"첫 프롬프트"}}"#,
+                      #"{"type":"user","message":{"role":"user","content":"마지막 프롬프트"}}"#,
+                      #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"\\#(longText)"}]}}"#,
+                      #"{"type":"user","isMeta":true,"message":{"role":"user","content":"메타 줄"}}"#,
+                      #"{"type":"user","message":{"role":"user","content":"<command-name>/clear</command-name>"}}"#,
+                      #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"답"}]}}"#])
+        precondition(ClaudeFixture().latestPrompt(in: reverseFile) == "마지막 프롬프트", "latestPrompt_behindToolResultAndMeta_newestPromptWins")
+        writeReverse([#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"답"}]}}"#])
+        precondition(ClaudeFixture().latestPrompt(in: reverseFile) == nil, "latestPrompt_noPrompt_nil")
+        // 다시 켠 직후: 50 KB 재생 밖에 있는 프롬프트도 감시를 시작할 때 찾는다.
+        let watching = ClaudeFixture()
+        watching.projectsDir = folder
+        let farProject = folder.appendingPathComponent("-w")
+        try FileManager.default.createDirectory(at: farProject, withIntermediateDirectories: true)
+        let toolResultLine = #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"\\#(String(repeating: "x", count: 1_000))"}]}}"#
+        let farLines = [#"{"type":"user","message":{"role":"user","content":"멀리 있는 프롬프트"}}"#] + Array(repeating: toolResultLine, count: 200)
+        try Data((farLines.joined(separator: "\\n") + "\\n").utf8).write(to: farProject.appendingPathComponent("conv.jsonl"))
+        let farSession = ClaudeSession(pid: 0, workspaceFolders: ["/w#conv"], ideName: "t")
+        watching.startWatchingSession(farSession)
+        watching.sessionWatchers[farSession.id]?.cancel()
+        precondition(watching.sessionStates[farSession.id]?.lastUserPrompt == "멀리 있는 프롬프트", "startWatchingSession_promptBeyondReplay_found")
+        // 답이 30개를 넘어 최근 메시지에서 프롬프트가 밀려나도 행 이름은 남는다.
+        var longTurn = ClaudeCodeState()
+        let capture = ClaudeFixture()
+        capture.captureConversation(from: ["role": "user", "content": "긴 작업 해 줘"], into: &longTurn)
+        for index in 0..<31 {
+            capture.captureConversation(from: ["role": "assistant", "content": [["type": "text", "text": "진행 \\(index)"]]], into: &longTurn)
+        }
+        precondition(!longTurn.recentMessages.contains { $0.role == .user } && longTurn.lastUserPrompt == "긴 작업 해 줘",
+                     "lastUserPrompt_moreThanThirtyAnswers_kept")
         let oldTimestamp = timestamp.string(from: oldDate)
         let imported = folder.appendingPathComponent("imported.jsonl")
         let oldCodexLine = "{\\"timestamp\\":\\"\\(oldTimestamp)\\",\\"type\\":\\"response_item\\",\\"payload\\":{\\"type\\":\\"reasoning\\"}}\\n"

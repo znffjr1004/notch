@@ -334,13 +334,11 @@ private struct UnifiedWorkspaceSessionRow: View {
         return (preview ?? (sessionTitle == nil ? nil : sessionHint)).map { ($0, needsPermission || awaitingAnswer) }
     }
 
-    /// 아무것도 실행 중이 아닐 때 한 폴더의 행들을 구분한다: 세션의 마지막 프롬프트, 다시 재생한 기록에 프롬프트가
+    /// 아무것도 실행 중이 아닐 때 한 폴더의 행들을 구분한다: 세션의 마지막 프롬프트, 기록 어디에도 프롬프트가
     /// 없으면 그 id.
     private var sessionHint: String? {
         if let session = group.claude.first {
-            if let prompt = manager.sessionStates[session.id]?.recentMessages.last(where: { $0.role == .user })?.text {
-                return prompt
-            }
+            if let prompt = manager.sessionStates[session.id]?.lastUserPrompt { return prompt }
             return manager.conversationId(for: session).map { String($0.prefix(8)) }
         }
         if let session = group.codex.first {
@@ -409,18 +407,18 @@ private struct UnifiedWorkspaceSessionRow: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        if unseen {
-                            Circle()
-                                .fill(NotchPalette.accent)
-                                .frame(width: 6, height: 6)
-                                .help(L("끝난 결과를 아직 안 봤습니다", "You haven't looked at this result yet"))
-                                .accessibilityLabel(L("확인 필요", "Not seen yet"))
-                        }
                         // 위의 프로젝트 줄이 폴더 이름을 말하므로: 행은 세션 이름을 말한다.
                         Text(sessionTitle ?? sessionHint ?? displayName)
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(.primary)
                             .lineLimit(1)
+                        if unseen {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.green)
+                                .help(L("끝난 결과를 아직 안 봤습니다", "You haven't looked at this result yet"))
+                                .accessibilityLabel(L("확인 필요", "Not seen yet"))
+                        }
                         if !group.claude.isEmpty {
                             SourceBadge(label: "Claude", color: .orange, active: claudeActive)
                         }
