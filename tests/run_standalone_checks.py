@@ -32,6 +32,7 @@ checks = [
     ("NotchDisplayChecks", ["ClangNotch/Window/NotchDetector.swift", "ClangNotch/Window/FullScreenDetector.swift"], ""),
     ("UnseenTurnsChecks", ["ClangNotch/Models/UnseenTurns.swift"], ""),
     ("JSONLReverseReadChecks", ["ClangNotch/Models/JSONLLineBuffer.swift"], ""),
+    ("ClosedWingPlanChecks", ["ClangNotch/Views/Notch/ClosedWingPlan.swift"], ""),
     ("SessionLifecycleChecks", ["ClangNotch/Core/ClaudeCode/SessionLifecycle.swift",
                                 "ClangNotch/Models/ClaudeCodeModels.swift",
                                 "ClangNotch/Models/AgentInputModels.swift"], L),

@@ -857,6 +857,24 @@ struct ClangNotchContentView: View {
     private static let wingLabelCap: CGFloat = 96
     private static let wingDetailCap: CGFloat = 72
 
+    /// 닫힌 날개 계산(`ClosedWingPlan`)이 쓰는 실제 글꼴 폭과 뷰 크기.
+    private var closedWingMetrics: ClosedWingPlan.Metrics {
+        ClosedWingPlan.Metrics(
+            labelCap: Self.wingLabelCap, detailCap: Self.wingDetailCap, doneCheckmark: DoneCheckmarkView.size,
+            iconStack: { ClosedAgentIconStack.width(for: $0) },
+            mediaWing: MediaWaveform.Style.wing.width, mediaMini: MediaWaveform.Style.mini.width,
+            batteryBadge: { ClosedLowBatteryBadge.width(showsIcon: $0) }, batteryWingIcon: ClosedLowBatteryBadge.wingIconWidth,
+            tetheringLabel: L("테더링", "Tethering"),
+            text: { text, size, weight in
+                ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: weight)]).width)
+            },
+            // 시간은 위의 비례 글꼴보다 넓은 고정폭 디자인으로 그려진다: 더 좁은 글꼴에 맞춘 윙은
+            // "1.1s"를 "1." 위에 "1s"로 줄바꿈했다.
+            mono: { text, size in
+                ceil((text as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: size, weight: .regular)]).width)
+            })
+    }
+
     /// 닫힌 윙의 Claude 아이콘들. 설정 › 실험 기능 › "Claude 아이콘에 모자 씌우기"가 켜져 있으면
     /// 각각 자기 세션의 모자를 쓴다(아이콘 모자).
     private func claudeWingIcons(count: Int, spreadsLeading: Bool, glowColor: Color) -> some View {
@@ -920,8 +938,6 @@ struct ClangNotchContentView: View {
                   Date().timeIntervalSince(endTime) < 5.0 else { return nil }
             return recent
         }()
-        let isClaudeActive = claudeCodeManager.hasAnySessionActivity
-
         // Codex의 활성 도구(JSONL 파싱에서)
         let codexActiveTool: CodexToolExecution? = settings.showSourceCodex
             ? (codexManager.state.activeTools.first
@@ -937,182 +953,55 @@ struct ClangNotchContentView: View {
                   Date().timeIntervalSince(endTime) < 5.0 else { return nil }
             return recent
         }()
-        let isCodexActive = settings.showSourceCodex && codexManager.hasAnySessionActivity
-        let isClaudeQuestionWait = settings.showSourceClaudeCode && !claudeCodeManager.pendingInputRequests.isEmpty
-        let isCodexQuestionWait = settings.showSourceCodex && !codexManager.pendingInputRequests.isEmpty
-        let isSimultaneousClaudeCodex = (claudeHasRealActivity || isClaudeQuestionWait)
-            && (codexHasRealActivity || isCodexQuestionWait)
-
-        let hasPermissionNeeded = settings.showPermissionIndicator
-            && (!claudeCodeManager.sessionsNeedingPermission.isEmpty || !codexManager.pendingInputRequests.isEmpty)
-        // 시스템 전체의 키보드 차단은 아무것도 열지 않고도 보여야 한다.
-        let isKeyboardLocked = keyboardLockManager.isLocked
-
         // 어떤 도구를 보여 줄지 정한다(활성 Codex, 그다음 활성 Claude, 그다음 최근 것을 우선).
         let currentClaudeTool: ClaudeToolExecution? = claudeActiveTool ?? recentClaudeTool
         let currentCodexTool: CodexToolExecution? = codexActiveTool ?? recentCodexTool
-        let isThinking = (isClaudeActive && currentClaudeTool == nil) || (isCodexActive && currentCodexTool == nil)
-
-        // 현재 도구 이름을 얻는다(Codex가 활성이면 Codex, 아니면 Claude를 우선).
-        let currentToolName: String? = {
-            if let codexTool = currentCodexTool, isCodexActive || codexActiveTool != nil {
-                return codexTool.toolName
-            }
-            return currentClaudeTool?.displayName
-        }()
-        let hasCurrentTool = currentToolName != nil
-
-        // 답을 기다리는 단독 질문은 오른쪽 윙의 "Answer"가 알린다. 왼쪽의 도구 이름은 새로 알려 주는
-        // 것이 없고 막대만 키운다: "AskUserQuestion"만으로 120pt를 차지하고, 가운데를 지키려면 두 윙이
-        // 같은 폭을 차지해야 하므로 240pt의 빈 검은 막대가 된다. 왼쪽 윙은 대신 날개 알약 선이 멈춘
-        // 짧은 "Waiting"을 보여 준다.
-        let isQuestionWait = isClaudeQuestionWait || isCodexQuestionWait
-        // Codex는 왼쪽, 작업 중인 Claude는 오른쪽에 둔다. 둘 다 작업할 때와 같다.
-        let showsCodexQuestionOnLeft = isCodexQuestionWait && isSimultaneousClaudeCodex
-        let showsClaudeQuestionOnRight = isClaudeQuestionWait && isSimultaneousClaudeCodex
-        let showsQuestionOnRight = showsClaudeQuestionOnRight || (isQuestionWait && !isSimultaneousClaudeCodex)
-        let showsQuestionWaitOnLeft = isQuestionWait && !isSimultaneousClaudeCodex
-
-        // 끝난 턴은 잠시 두 윙을 모두 차지하지만, 사용자를 기다리는 것(Locked, Answer, Needs OK)
-        // 위로 오지는 않는다.
-        let showsDone = doneFlash != nil && !isKeyboardLocked && !isQuestionWait && !hasPermissionNeeded
-
-        // 완전 유휴(도구/생각 없음)이면 닫힌 노치는 아무것도 보여 주지 않는다.
-        let showLeftWing = showsDone
-            || ((hasCurrentTool || isThinking) && (!isQuestionWait || isSimultaneousClaudeCodex))
-            || showsCodexQuestionOnLeft
-            || showsQuestionWaitOnLeft
-
-        let measuredTextWidth: (String, CGFloat, NSFont.Weight) -> CGFloat = { text, size, weight in
-            ceil((text as NSString).size(withAttributes: [
-                .font: NSFont.systemFont(ofSize: size, weight: weight)
-            ]).width)
-        }
-        // 시간은 위의 비례 글꼴보다 넓은 고정폭 디자인으로 그려진다: 더 좁은 글꼴에 맞춘 윙은
-        // "1.1s"를 "1." 위에 "1s"로 줄바꿈했다.
-        let measuredMonoTextWidth: (String, CGFloat) -> CGFloat = { text, size in
-            ceil((text as NSString).size(withAttributes: [
-                .font: NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
-            ]).width)
-        }
-
-        // 닫힌 패널은 도구 한 줄을 통째로 잡아 두지 않고 콘텐츠를 따라간다.
-        // 긴 명령은 여전히 이전의 컴팩트 상한에서 멈추고 거기서 잘린다.
-        // Claude와 Codex가 모두 실행 중이면 각 윙이 에이전트 하나씩을 맡는다: Codex는
-        // 왼쪽(글로우 스윕이 파랑으로 시작), Claude는 오른쪽.
-        let sourceLabel = showsQuestionWaitOnLeft ? "Waiting"
-            : isSimultaneousClaudeCodex
-            ? (currentCodexTool?.toolName ?? "Thinking")
-            : (currentToolName ?? "Thinking")
-        let closedLabel = closedDisplayedLabel.isEmpty ? sourceLabel : closedDisplayedLabel
-        let labelCapsuleWidth = min(Self.wingLabelCap, measuredTextWidth(closedLabel, 10, .medium) + 12)
-        let showsClaudeIcon = (hasCurrentTool || isThinking) && isClaudeActive && !isCodexActive
-        let showsCodexIcon = (hasCurrentTool || isThinking) && isCodexActive
         // 에이전트별 작업 중인 세션에서 다음 프롬프트까지 숨겨진 것을 뺀 수(요약 줄의
         // "작업 중 N"은 여전히 센다). 윙 아이콘은 세션이 하나 늘 때마다 뒤에 지그재그 복사본이 하나 붙는다.
         let claudeWorkingCount = claudeCodeManager.availableSessions
             .filter { claudeCodeManager.sessionStates[$0.id]?.isActive == true && !claudeCodeManager.isHidden($0.id) }.count
         let codexWorkingCount = codexManager.availableSessions
             .filter { codexManager.sessionStates[$0.id]?.isActive == true }.count
-        let leftIconWidth: CGFloat = showsCodexIcon ? ClosedAgentIconStack.width(for: codexWorkingCount)
-            : showsClaudeIcon ? ClosedAgentIconStack.width(for: claudeWorkingCount)
-            : 8
-        let leftWingWidth: CGFloat = showsDone ? 12 + 6 + measuredTextWidth("Done", 10, .medium)
-            : showsCodexQuestionOnLeft ? 58
-            : showsQuestionWaitOnLeft ? 12 + 6 + labelCapsuleWidth
-            : (showLeftWing ? leftIconWidth + 6 + labelCapsuleWidth : 0)
-        let simultaneousClaudeLabel = currentClaudeTool?.displayName ?? "Thinking"
-        let showsSimultaneousClaudeWing = isSimultaneousClaudeCodex && !isClaudeQuestionWait
-            && (isCodexQuestionWait || !hasPermissionNeeded) && !showsDone
-
         let thinkingModelName: String? = {
-            if isCodexActive {
+            if settings.showSourceCodex && codexManager.hasAnySessionActivity {
                 return extractCodexModelName(codexManager.state.model)
             }
             return extractModelName(claudeCodeManager.state.model)
         }()
-
-        // 잠긴 키보드가 오른쪽 윙을 차지한다 — 입력이 막힌 동안은 거기 다른 것을 읽을
-        // 가치가 없다.
-        // 질문이 기다리는 동안 오른쪽 윙이 싣는 것은 "Answer"와 그 점뿐이므로,
-        // 도구 줄의 전체 120이 아니라 그만큼만 차지한다.
-        let agentRightWingWidth: CGFloat = {
-            if isKeyboardLocked {
-                return measuredTextWidth("Locked", 10, .semibold) + 18
-            }
-            if showsDone { return DoneCheckmarkView.size }
-            if showsSimultaneousClaudeWing {
-                return min(Self.wingLabelCap, measuredTextWidth(simultaneousClaudeLabel, 10, .medium) + 12) + 6
-                    + ClosedAgentIconStack.width(for: claudeWorkingCount)
-            }
-            if showsQuestionOnRight || hasPermissionNeeded { return 58 }
-            if let codexTool = currentCodexTool, isCodexActive || codexActiveTool != nil {
-                if codexTool.isRunning {
-                    guard let argument = codexTool.argument else { return 8 }
-                    return 12 + min(Self.wingDetailCap, measuredTextWidth(String(argument.prefix(20)), 9, .regular))
-                }
-                return measuredMonoTextWidth(codexTool.formattedDuration, 9)
-            }
-            if let claudeTool = currentClaudeTool {
-                if claudeTool.isRunning {
-                    guard let description = claudeTool.description else { return 8 }
-                    return 12 + min(Self.wingDetailCap, measuredTextWidth(String(description.prefix(20)), 9, .regular))
-                }
-                return measuredMonoTextWidth(claudeTool.formattedDuration, 9)
-            }
-            if isThinking {
-                return 12 + (thinkingModelName.map { measuredTextWidth($0, 9, .medium) } ?? 0)
-            }
-            return 0
-        }()
-        // 저장된 장소에서의 테더링: 에이전트가 조용하면 두 윙을 차지하고("테더링"과
-        // "집 · 12분"), 작업 중에는 오른쪽 가장자리의 빨간 핫스팟 아이콘으로 줄어든다.
-        let tetherPlace = tetherMonitor.activePlaceName
-        let showsTetherWings = tetherPlace != nil && !showLeftWing && agentRightWingWidth == 0
-        let tetherRightLabel = tetherPlace.map { "\($0) · \(tetherMonitor.connectedLabel)" } ?? ""
-        let tetherLeftWidth = 14 + 6 + measuredTextWidth(L("테더링", "Tethering"), 10, .semibold)
-        let baseRightWingWidth = showsTetherWings ? measuredTextWidth(tetherRightLabel, 10, .medium) : agentRightWingWidth
-        let showsTetherIcon = tetherPlace != nil && !showsTetherWings
-        let tetherIconWidth: CGFloat = showsTetherIcon ? 14 + (baseRightWingWidth > 0 ? 6 : 0) : 0
-
-        // 지금 재생 표시: 에이전트가 조용하고 테더링이 없으면 두 윙을 차지하고(왼쪽에 앨범 아트,
-        // 오른쪽에 막대, Dynamic Island처럼), 그 외에는 테더링 아이콘처럼 오른쪽 가장자리의
-        // 막대 몇 개로 줄어든다.
-        let showsMediaWings = nowPlayingMonitor.isShowing && !showLeftWing && agentRightWingWidth == 0
-            && tetherPlace == nil
-        let showsMediaMini = nowPlayingMonitor.isShowing && !showsMediaWings && settings.nowPlayingMiniWhileWorking
-        let mediaArtSize: CGFloat = 20
-        let mediaWingWidth: CGFloat = showsMediaWings ? MediaWaveform.Style.wing.width : 0
-        let mediaMiniWidth: CGFloat = showsMediaMini
-            ? MediaWaveform.Style.mini.width + (baseRightWingWidth > 0 || showsTetherIcon ? 6 : 0) : 0
-
-        // 낮은 순위의 배터리는 오른쪽 윙의 바깥 가장자리에 타고, 윙이 다른 무엇을 보여 주든 회복되거나
-        // 꺼질 때까지 거기 머문다. 윙에 다른 것이 없으면 둘을 차지한다: 왼쪽에 기기,
-        // 오른쪽에 그 배터리.
         let lowBattery = batteryManager.closedNotchLowBattery
-        let showsBatteryWings = lowBattery != nil && !showLeftWing && agentRightWingWidth == 0
-            && tetherPlace == nil && !nowPlayingMonitor.isShowing
-        let batteryBadgeWidth: CGFloat = lowBattery == nil ? 0
-            : ClosedLowBatteryBadge.width(showsIcon: !showsBatteryWings)
-                + (baseRightWingWidth > 0 || showsTetherIcon || showsMediaMini || showsMediaWings ? 6 : 0)
-        let rightWingWidth = baseRightWingWidth + mediaWingWidth + tetherIconWidth + mediaMiniWidth + batteryBadgeWidth
+        // 무엇을 어느 날개에 얼마나 넓게 보여 줄지는 `ClosedWingPlan`이 정한다. 여기서는 그 결과를 그린다.
+        let plan = ClosedWingPlan(ClosedWingPlan.Input(
+            claudeActive: claudeCodeManager.hasAnySessionActivity,
+            codexActive: settings.showSourceCodex && codexManager.hasAnySessionActivity,
+            claudeRealActivity: claudeHasRealActivity,
+            codexRealActivity: codexHasRealActivity,
+            claudeQuestionWait: settings.showSourceClaudeCode && !claudeCodeManager.pendingInputRequests.isEmpty,
+            codexQuestionWait: settings.showSourceCodex && !codexManager.pendingInputRequests.isEmpty,
+            permissionNeeded: settings.showPermissionIndicator
+                && (!claudeCodeManager.sessionsNeedingPermission.isEmpty || !codexManager.pendingInputRequests.isEmpty),
+            // 시스템 전체의 키보드 차단은 아무것도 열지 않고도 보여야 한다.
+            keyboardLocked: keyboardLockManager.isLocked,
+            done: doneFlash != nil,
+            claudeTool: currentClaudeTool.map {
+                .init(name: $0.displayName, isRunning: $0.isRunning, detail: $0.description, duration: $0.formattedDuration)
+            },
+            codexTool: currentCodexTool.map {
+                .init(name: $0.toolName, isRunning: $0.isRunning, detail: $0.argument, duration: $0.formattedDuration)
+            },
+            codexToolRunningNow: codexActiveTool != nil,
+            thinkingModel: thinkingModelName,
+            displayedLabel: closedDisplayedLabel,
+            claudeWorking: claudeWorkingCount,
+            codexWorking: codexWorkingCount,
+            tetherPlace: tetherMonitor.activePlaceName,
+            tetherConnected: tetherMonitor.connectedLabel,
+            mediaShowing: nowPlayingMonitor.isShowing,
+            mediaMiniWhileWorking: settings.nowPlayingMiniWhileWorking,
+            lowBattery: lowBattery != nil,
+            notchWidth: notchVM.closedNotchSize.width
+        ), closedWingMetrics)
 
-        // 두 윙은 같은 폭을 차지해야 한다. 그러지 않으면 가운데 정렬된 이 줄이 폭 차이의 절반만큼
-        // 옆으로 밀려 짧은 쪽의 내용이 물리적 노치 밑으로 들어간다.
-        // 슬롯에는 각 윙의 8pt 가장자리 패딩이 포함된다.
-        let hasLeftWing = showLeftWing || showsTetherWings || showsMediaWings || showsBatteryWings
-        let leftContentWidth = showsTetherWings ? tetherLeftWidth : showsMediaWings ? mediaArtSize
-            : showsBatteryWings ? ClosedLowBatteryBadge.wingIconWidth : leftWingWidth
-        let leftSlot: CGFloat = hasLeftWing ? leftContentWidth + 8 : 0
-        let rightSlot: CGFloat = rightWingWidth > 0 ? rightWingWidth + 8 : 0
-        let wingWidth = max(leftSlot, rightSlot)
-
-        // 보여 줄 것이 없으면 노치 폭을 그대로 반환한다
-        let hasAnyContent = hasLeftWing || rightWingWidth > 0
-        // 각 윙은 정확히 `wingWidth`를 차지하고, 물리적 노치는 그 사이에 고정된다.
-        let totalWidth = notchVM.closedNotchSize.width + wingWidth * 2
-
-        if !hasAnyContent {
+        if !plan.hasAnyContent {
             // 빈 상태 - 노치만 있고 윙은 없다
             Spacer()
                 .frame(width: notchVM.closedNotchSize.width)
@@ -1130,18 +1019,18 @@ struct ClangNotchContentView: View {
         } else {
             HStack(spacing: 0) {
                 // 왼쪽 윙
-                if hasLeftWing {
+                if plan.hasLeftWing {
                     HStack(spacing: 6) {
-                        if showsMediaWings, let playing = nowPlayingMonitor.nowPlaying {
-                            MediaArtwork(playing: playing, size: mediaArtSize)
+                        if plan.showsMediaWings, let playing = nowPlayingMonitor.nowPlaying {
+                            MediaArtwork(playing: playing, size: plan.mediaArtSize)
                                 .transition(.scale(scale: 0.5).combined(with: .opacity))
-                        } else if showsBatteryWings, let lowBattery {
+                        } else if plan.showsBatteryWings, let lowBattery {
                             Image(systemName: lowBattery.compactSymbol)
                                 .font(.system(size: 15))
                                 .foregroundColor(NotchPalette.ink.opacity(0.92))
                                 .frame(width: ClosedLowBatteryBadge.wingIconWidth)
                                 .transition(.scale(scale: 0.5).combined(with: .opacity))
-                        } else if showsTetherWings {
+                        } else if plan.showsTetherWings {
                             Image(systemName: "personalhotspot")
                                 .font(.system(size: 10, weight: .semibold))
                                 .frame(width: 14)
@@ -1149,7 +1038,7 @@ struct ClangNotchContentView: View {
                                 .font(.system(size: 10, weight: .semibold))
                                 .lineLimit(1)
                                 .fixedSize()
-                        } else if showsCodexQuestionOnLeft {
+                        } else if plan.showsCodexQuestionOnLeft {
                             HStack(spacing: 4) {
                                 Image(systemName: "bubble.left.and.bubble.right")
                                     .font(.system(size: 8))
@@ -1157,10 +1046,10 @@ struct ClangNotchContentView: View {
                                     .font(.system(size: 9, weight: .medium))
                             }
                             .foregroundColor(.blue)
-                        } else if showsQuestionWaitOnLeft {
-                            let waitColor = isCodexQuestionWait ? codexIndicatorColor : claudeGlowColor
+                        } else if plan.showsQuestionWaitOnLeft {
+                            let waitColor = plan.isCodexQuestionWait ? codexIndicatorColor : claudeGlowColor
                             Group {
-                                if isCodexQuestionWait {
+                                if plan.isCodexQuestionWait {
                                     Image("ChatGPTIcon")
                                         .resizable()
                                         .foregroundColor(NotchPalette.ink)
@@ -1171,12 +1060,12 @@ struct ClangNotchContentView: View {
                             }
                             .frame(width: 12, height: 12)
                             ClosedToolTransitionLabel(
-                                label: closedLabel,
+                                label: plan.closedLabel,
                                 foregroundOpacity: 0.7,
                                 glowColor: waitColor,
                                 isPaused: true
                             )
-                        } else if showsDone, let doneFlash {
+                        } else if plan.showsDone, let doneFlash {
                             if doneFlash.source == .claude {
                                 Image("ClaudeIcon")
                                     .resizable()
@@ -1195,14 +1084,14 @@ struct ClangNotchContentView: View {
                                 .foregroundColor(doneBlue)
                                 .lineLimit(1)
                                 .fixedSize()
-                        } else if hasCurrentTool || isThinking {
+                        } else if plan.hasCurrentTool || plan.isThinking {
                             // 소스별 표시 색
-                            let indicatorColor = isCodexActive ? codexIndicatorColor : claudeGlowColor
-                            let isActive = isCodexActive || isClaudeActive
-                            if showsClaudeIcon {
+                            let indicatorColor = plan.isCodexActive ? codexIndicatorColor : claudeGlowColor
+                            let isActive = plan.isCodexActive || plan.isClaudeActive
+                            if plan.showsClaudeIcon {
                                 claudeWingIcons(count: claudeWorkingCount, spreadsLeading: true, glowColor: indicatorColor)
                                     .matchedGeometryEffect(id: "claudeWingIcon", in: wingIconNamespace)
-                            } else if showsCodexIcon {
+                            } else if plan.showsCodexIcon {
                                 ClosedAgentIconStack(agent: .codex, count: codexWorkingCount,
                                                      spreadsLeading: true, glowColor: indicatorColor)
                                     // Codex가 Claude에게서 왼쪽 윙을 넘겨받으면 거기서 튀어나온다.
@@ -1214,11 +1103,11 @@ struct ClangNotchContentView: View {
                                     .shadow(color: indicatorColor.opacity(isActive ? 0.6 : 0.3), radius: isActive ? 3 : 1)
                             }
 
-                            if hasCurrentTool || isThinking {
+                            if plan.hasCurrentTool || plan.isThinking {
                                 // 단일 Text라서 내용이 바뀔 때 튀지 않고 크로스페이드된다.
                                 ClosedToolTransitionLabel(
-                                    label: closedLabel,
-                                    foregroundOpacity: currentToolName != nil ? 0.85 : 0.7,
+                                    label: plan.closedLabel,
+                                    foregroundOpacity: plan.currentToolName != nil ? 0.85 : 0.7,
                                     glowColor: indicatorColor
                                 )
                             }
@@ -1226,27 +1115,27 @@ struct ClangNotchContentView: View {
                     }
                     // 활동 레이블은 윙의 바깥 왼쪽 가장자리에 붙고,
                     // 오른쪽의 통계만 물리적 노치에 붙는다.
-                    .foregroundColor(showsTetherWings ? errorBrightColor : nil)
-                    .frame(width: leftContentWidth, alignment: .leading)
+                    .foregroundColor(plan.showsTetherWings ? errorBrightColor : nil)
+                    .frame(width: plan.leftContentWidth, alignment: .leading)
                     .padding(.leading, 8)
                 }
 
                 // 쓰지 않는 폭은 바깥쪽 정렬 콘텐츠와 물리적 노치 사이에 있어야 하고,
                 // 콘텐츠 앞에 있어서는 안 된다.
-                if leftSlot < wingWidth {
-                    Spacer().frame(width: wingWidth - leftSlot)
+                if plan.leftSlot < plan.wingWidth {
+                    Spacer().frame(width: plan.wingWidth - plan.leftSlot)
                 }
 
                 Spacer().frame(width: notchVM.closedNotchSize.width)
 
-                if rightSlot < wingWidth {
-                    Spacer().frame(width: wingWidth - rightSlot)
+                if plan.rightSlot < plan.wingWidth {
+                    Spacer().frame(width: plan.wingWidth - plan.rightSlot)
                 }
 
                 // 오른쪽 윙 - 도구 정보 또는 상태
-                if baseRightWingWidth > 0 {
+                if plan.baseRightWingWidth > 0 {
                     Group {
-                        if isKeyboardLocked {
+                        if plan.isKeyboardLocked {
                             HStack(spacing: 4) {
                                 Image(systemName: "lock.fill")
                                     .font(.system(size: 10, weight: .semibold))
@@ -1256,22 +1145,22 @@ struct ClangNotchContentView: View {
                                     .fixedSize(horizontal: true, vertical: false)
                             }
                             .foregroundColor(lockedTint)
-                        } else if showsDone, let doneFlash {
+                        } else if plan.showsDone, let doneFlash {
                             DoneCheckmarkView(color: doneBlue)
                                 .id(doneFlash.id)
-                        } else if showsQuestionOnRight {
+                        } else if plan.showsQuestionOnRight {
                             HStack(spacing: 4) {
                                 Image(systemName: "bubble.left.and.bubble.right")
                                     .font(.system(size: 8))
                                 Text("Answer")
                                     .font(.system(size: 9, weight: .medium))
                             }
-                            .foregroundColor(showsClaudeQuestionOnRight || !isCodexQuestionWait ? .orange : .blue)
-                        } else if showsSimultaneousClaudeWing {
+                            .foregroundColor(plan.showsClaudeQuestionOnRight || !plan.isCodexQuestionWait ? .orange : .blue)
+                        } else if plan.showsSimultaneousClaudeWing {
                             // 왼쪽 윙의 거울상: 레이블, 그다음 바깥 가장자리의 점.
                             HStack(spacing: 6) {
                                 ClosedToolTransitionLabel(
-                                    label: simultaneousClaudeLabel,
+                                    label: plan.simultaneousClaudeLabel,
                                     foregroundOpacity: currentClaudeTool != nil ? 0.85 : 0.7,
                                     glowColor: claudeGlowColor
                                 )
@@ -1280,7 +1169,7 @@ struct ClangNotchContentView: View {
                                     // Claude의 아이콘이 튀지 않고 노치를 가로질러 미끄러진다.
                                     .matchedGeometryEffect(id: "claudeWingIcon", in: wingIconNamespace)
                             }
-                        } else if let codexTool = currentCodexTool, isCodexActive || codexActiveTool != nil {
+                        } else if let codexTool = currentCodexTool, plan.isCodexActive || codexActiveTool != nil {
                             // Codex 도구 정보
                             HStack(spacing: 4) {
                                 if codexTool.isRunning {
@@ -1301,7 +1190,7 @@ struct ClangNotchContentView: View {
                                         .fixedSize(horizontal: true, vertical: false)
                                 }
                             }
-                        } else if let claudeTool = currentClaudeTool, !hasPermissionNeeded {
+                        } else if let claudeTool = currentClaudeTool, !plan.hasPermissionNeeded {
                             // Claude Code 도구 정보
                             HStack(spacing: 4) {
                                 if claudeTool.isRunning {
@@ -1322,7 +1211,7 @@ struct ClangNotchContentView: View {
                                         .fixedSize(horizontal: true, vertical: false)
                                 }
                             }
-                        } else if isThinking {
+                        } else if plan.isThinking {
                             HStack(spacing: 4) {
                                 ProgressView()
                                     .scaleEffect(0.3)
@@ -1333,41 +1222,41 @@ struct ClangNotchContentView: View {
                                         .foregroundColor(NotchPalette.ink.opacity(0.5))
                                 }
                             }
-                        } else if hasPermissionNeeded {
+                        } else if plan.hasPermissionNeeded {
                             HStack(spacing: 4) {
                                 NeedsOKDot()
                                 Text("Needs OK")
                                     .font(.system(size: 9, weight: .medium))
                                     .foregroundColor(.orange)
                             }
-                        } else if showsTetherWings {
-                            Text(tetherRightLabel)
+                        } else if plan.showsTetherWings {
+                            Text(plan.tetherRightLabel)
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundColor(NotchPalette.ink.opacity(0.75))
                                 .lineLimit(1)
                                 .fixedSize()
                         }
                     }
-                    .frame(width: baseRightWingWidth, alignment: .trailing)
-                    .padding(.trailing, lowBattery == nil && !showsTetherIcon && !showsMediaMini ? 8 : 6)
+                    .frame(width: plan.baseRightWingWidth, alignment: .trailing)
+                    .padding(.trailing, lowBattery == nil && !plan.showsTetherIcon && !plan.showsMediaMini ? 8 : 6)
                 }
-                if showsMediaWings {
+                if plan.showsMediaWings {
                     MediaWaveform(style: .wing, playing: nowPlayingMonitor.nowPlaying?.isPlaying ?? false,
                                   color: nowPlayingMonitor.nowPlaying?.accent)
-                        .frame(width: mediaWingWidth, height: MediaWaveform.Style.wing.height)
+                        .frame(width: plan.mediaWingWidth, height: MediaWaveform.Style.wing.height)
                         .opacity(rightWingLayerOpacity)
                         .animation(WingFade.animation, value: rightWingLayerOpacity)
                         .padding(.trailing, lowBattery == nil ? 8 : 6)
                         .transition(.opacity)
                 }
-                if showsTetherIcon {
+                if plan.showsTetherIcon {
                     Image(systemName: "personalhotspot")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(errorBrightColor)
                         .frame(width: 14)
-                        .padding(.trailing, lowBattery == nil && !showsMediaMini ? 8 : 6)
+                        .padding(.trailing, lowBattery == nil && !plan.showsMediaMini ? 8 : 6)
                 }
-                if showsMediaMini {
+                if plan.showsMediaMini {
                     MediaWaveform(style: .mini, playing: nowPlayingMonitor.nowPlaying?.isPlaying ?? false,
                                   color: nowPlayingMonitor.nowPlaying?.accent)
                         .frame(width: MediaWaveform.Style.mini.width, height: MediaWaveform.Style.mini.height)
@@ -1377,41 +1266,41 @@ struct ClangNotchContentView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.5, anchor: .trailing)))
                 }
                 if let lowBattery {
-                    ClosedLowBatteryBadge(device: lowBattery, showsIcon: !showsBatteryWings)
-                        .frame(width: ClosedLowBatteryBadge.width(showsIcon: !showsBatteryWings), alignment: .trailing)
+                    ClosedLowBatteryBadge(device: lowBattery, showsIcon: !plan.showsBatteryWings)
+                        .frame(width: ClosedLowBatteryBadge.width(showsIcon: !plan.showsBatteryWings), alignment: .trailing)
                         .padding(.trailing, 8)
                 }
             }
-            .frame(width: totalWidth)
-            .onChange(of: totalWidth, initial: true) { _, width in
+            .frame(width: plan.totalWidth)
+            .onChange(of: plan.totalWidth, initial: true) { _, width in
                 notchVM.updateClosedPresentationWidth(
                     width + cornerRadiusInsets.closed.bottom * 2
                 )
             }
             .onAppear {
                 if closedDisplayedLabel.isEmpty {
-                    closedDisplayedLabel = sourceLabel
-                } else if closedDisplayedLabel != sourceLabel {
-                    scheduleClosedLabelTransition(to: sourceLabel)
+                    closedDisplayedLabel = plan.sourceLabel
+                } else if closedDisplayedLabel != plan.sourceLabel {
+                    scheduleClosedLabelTransition(to: plan.sourceLabel)
                 }
             }
-            .onChange(of: sourceLabel) { _, label in
+            .onChange(of: plan.sourceLabel) { _, label in
                 scheduleClosedLabelTransition(to: label)
             }
             .opacity(closedJellyContentOpacity)
             .animation(.easeInOut(duration: 0.18), value: closedDisplayedLabel)
             // 표면과 같은 곡선이라 콘텐츠가 검은 가장자리와 함께 움직인다.
-            .animation(closedWingResizeAnimation, value: totalWidth)
+            .animation(closedWingResizeAnimation, value: plan.totalWidth)
             // Codex가 합류하거나 떠나면 Claude가 윙 사이를 옮겨 간다: 윙의 폭이
             // 그대로여도 애니메이션한다.
             .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.72),
-                       value: isSimultaneousClaudeCodex)
+                       value: plan.isSimultaneousClaudeCodex)
             // 막대가 오고 가도 폭은 그대로인 경우가 많은데(윙은 더 넓은 쪽, 에이전트가 작업하는 동안은
             // 도구 이름에 맞춘다) 폭이 바뀔 때만 애니메이션했다: 음악이 멈추면
             // 막대가 한 프레임에 떨어졌다(사용자, 2026-11-13).
-            .animation(.easeOut(duration: 0.28), value: showsMediaMini)
-            .animation(.easeOut(duration: 0.28), value: showsMediaWings)
-            .animation(.easeOut(duration: 0.28), value: showsBatteryWings)
+            .animation(.easeOut(duration: 0.28), value: plan.showsMediaMini)
+            .animation(.easeOut(duration: 0.28), value: plan.showsMediaWings)
+            .animation(.easeOut(duration: 0.28), value: plan.showsBatteryWings)
         }
     }
 
