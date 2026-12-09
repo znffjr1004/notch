@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Springs content in on appear instead of a plain fade: `.scale` grows dropdown content
-/// from 0.85 at its top edge, `.rise` lifts list rows 6pt. `delay` staggers siblings.
+/// 나타날 때 단순 페이드 대신 콘텐츠를 스프링으로 들어오게 한다: `.scale`은 드롭다운 콘텐츠를
+/// 위쪽 가장자리를 기준으로 0.85에서 키우고, `.rise`는 목록 행을 6pt 들어 올린다. `delay`로 형제 뷰의 시차를 둔다.
 struct PopIn: ViewModifier {
     enum Style { case scale, rise }
 
@@ -25,7 +25,7 @@ struct PopIn: ViewModifier {
     }
 }
 
-/// "This is new": a 1.06× swell with a white rim that settles back after 0.45s.
+/// "새것이다": 1.06배로 부풀며 흰 테두리가 생겼다가 0.45s 뒤에 가라앉는다.
 struct NewHighlight: ViewModifier {
     var cornerRadius: CGFloat
     var delay: Double = 0
@@ -50,8 +50,8 @@ struct NewHighlight: ViewModifier {
     }
 }
 
-/// Blur + fade, the open-notch transition boring.notch and DynamicNotchKit use:
-/// content comes into focus instead of just fading in.
+/// 블러 + 페이드로, boring.notch와 DynamicNotchKit이 쓰는 열린 노치 전환:
+/// 콘텐츠가 그냥 페이드인하지 않고 초점이 맞춰지며 들어온다.
 private struct BlurFade: ViewModifier {
     var radius: CGFloat
     var opacity: Double
@@ -77,12 +77,12 @@ extension View {
     }
 }
 
-/// A working session row: the notch's travelling glow, going round the row's outline over a
-/// faint steady rim. Under Reduce Motion only the rim stays.
+/// 작업 중인 세션 행: 노치의 이동하는 글로우가 희미한 고정 테두리 위에서 행의 외곽선을 따라
+/// 돈다. 동작 줄이기에서는 테두리만 남는다.
 struct TracingGlowOutline: View {
     var cornerRadius: CGFloat
     var color: Color
-    /// When the row's work began: its lap counts from there, so rows don't all go round in step.
+    /// 행의 작업이 시작된 시각: 한 바퀴를 거기서부터 세므로 행들이 한꺼번에 같은 박자로 돌지 않는다.
     var since: Date? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -103,9 +103,9 @@ struct TracingGlowOutline: View {
     }
 }
 
-/// Text lit like the notch glow: a bright band sweeps across it every 3s (the glow's
-/// sweep period). With a `secondary` colour (Claude and Codex both working) the text
-/// eases from one agent's colour to the other's and back every 6s. Paused when idle.
+/// 노치 글로우처럼 빛나는 텍스트: 밝은 띠가 3s마다 그 위를 쓸고 지나간다(글로우의
+/// 스윕 주기). `secondary` 색이 있으면(Claude와 Codex가 모두 작업 중) 텍스트가
+/// 6s마다 한 에이전트의 색에서 다른 에이전트의 색으로, 다시 돌아오며 서서히 바뀐다. 유휴이면 멈춘다.
 struct GlowSweepText: ViewModifier {
     var active: Bool
     var color: Color
@@ -123,7 +123,7 @@ struct GlowSweepText: ViewModifier {
         }
     }
 
-    /// Same as `NotchGlowLayers`': `Color.mix(with:by:)` needs macOS 15; the target is 14.2.
+    /// `NotchGlowLayers`와 같다: `Color.mix(with:by:)`는 macOS 15가 필요한데 타깃은 14.2다.
     static func blend(_ from: Color, _ to: Color?, _ fraction: Double) -> Color {
         guard let to, fraction > 0 else { return from }
         guard let blended = NSColor(from).usingColorSpace(.sRGB)?
@@ -139,8 +139,8 @@ struct GlowSweepText: ViewModifier {
             let band = Self.blend(Self.blend(color, secondary, mix), .white, 0.65)
             let phase = reduceMotion ? 0.5 : (t.truncatingRemainder(dividingBy: 3)) / 3
             let center = phase * 1.6 - 0.3
-            // The band's end points move, not its stops: past either end of the text the
-            // gradient just holds `base`, so the band slides fully off instead of clamping on.
+            // 스톱이 아니라 띠의 끝점이 움직인다: 텍스트의 양 끝을 지나면 그라디언트가 그냥 `base`를
+            // 유지하므로, 띠가 끝에 걸려 멈추지 않고 완전히 밖으로 미끄러져 나간다.
             content.foregroundStyle(LinearGradient(colors: [base, band, base],
                                                    startPoint: UnitPoint(x: center - 0.25, y: 0.5),
                                                    endPoint: UnitPoint(x: center + 0.25, y: 0.5)))
@@ -148,9 +148,9 @@ struct GlowSweepText: ViewModifier {
     }
 }
 
-/// The 요약 줄's status dot. Grey when quiet; while working it breathes in the working
-/// agent's colour, and with a `secondary` (both agents working) it eases between the two
-/// colours on `GlowSweepText`'s 6s cycle, so dot and text change together.
+/// 요약 줄의 상태 점. 조용할 때는 회색이고, 작업 중에는 작업 중인 에이전트의 색으로 숨 쉬며,
+/// `secondary`가 있으면(두 에이전트 모두 작업 중) `GlowSweepText`의 6s 주기로 두 색 사이를
+/// 오가서 점과 텍스트가 함께 바뀐다.
 struct StatusDot: View {
     var active: Bool
     var color: Color
@@ -173,8 +173,8 @@ struct StatusDot: View {
     }
 }
 
-/// A status word that slowly fades and comes back while `active`. Driven by a paused
-/// TimelineView, so nothing redraws once it goes quiet; Reduce Motion keeps it still.
+/// `active`인 동안 천천히 흐려졌다가 돌아오는 상태 단어. 일시정지된 TimelineView가 구동하므로
+/// 조용해지면 아무것도 다시 그리지 않고, 동작 줄이기에서는 가만히 있는다.
 struct Breathing: ViewModifier {
     var active: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

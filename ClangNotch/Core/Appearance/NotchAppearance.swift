@@ -1,13 +1,13 @@
 import AppKit
 import SwiftUI
 
-/// 설정 › 노치 › 노치 색. Stored as the raw value in `AppSettings.notchAppearance`.
+/// 설정 › 노치 › 노치 색. 원시 값으로 `AppSettings.notchAppearance`에 저장된다.
 enum NotchAppearanceMode: String, CaseIterable {
     case wallpaper, auto, light, dark
 }
 
-/// What the notch is painted with, closed wings included. `surface == nil` is the original
-/// dark look (black notch, black-to-slate open notch).
+/// 노치를 무엇으로 칠하는가. 닫힌 날개 포함. `surface == nil`은 원래의 어두운 모습
+/// (검은 노치, 검정에서 슬레이트로 가는 열린 노치)이다.
 struct NotchTheme: Equatable {
     var surface: Color?
     var scheme: ColorScheme
@@ -16,28 +16,28 @@ struct NotchTheme: Equatable {
     static let light = NotchTheme(surface: Color(white: 0.96), scheme: .light)
 }
 
-/// Resolves the 노치 색 setting. "배경 따라" uses the wallpaper's colour just under the notch,
-/// or a colour picked with the eyedropper; "자동" follows the system's light/dark appearance.
+/// 노치 색 설정을 해석한다. "배경 따라"는 노치 바로 아래 배경화면의 색 또는 스포이트로 고른
+/// 색을 쓰고, "자동"은 시스템의 라이트/다크 모양을 따른다.
 @MainActor
 final class NotchAppearance: ObservableObject {
     static let shared = NotchAppearance()
 
     @Published private(set) var systemIsDark = NotchAppearance.readSystemIsDark()
     @Published private(set) var wallpaperColor: NSColor?
-    /// The wallpaper is a rotating folder (or something without a file), so its colour can't
-    /// be read: macOS records only the folder, not the picture on screen.
+    /// 배경화면이 회전 폴더(또는 파일이 없는 것)라 색을 읽을 수 없다. macOS는 화면에 떠 있는
+    /// 그림이 아니라 폴더만 기록한다.
     @Published private(set) var wallpaperUnreadable = false
     private var sampledKey: String?
 
     private init() {
-        // The global setting, not NSApp's appearance: the notch's own preferredColorScheme
-        // could feed back into that and pin 자동 to whatever it picked first.
+        // NSApp의 모양이 아니라 전역 설정이다. 노치 자체의 preferredColorScheme이 거기에
+        // 되먹임되어 자동이 처음 고른 것에 고정될 수 있다.
         DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main
         ) { _ in
             Task { @MainActor in NotchAppearance.shared.systemIsDark = NotchAppearance.readSystemIsDark() }
         }
-        // Each Space can have its own wallpaper.
+        // Space마다 배경화면이 다를 수 있다.
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { _ in
@@ -54,15 +54,15 @@ final class NotchAppearance: ObservableObject {
             let color = settings.notchWallpaperSource == "custom"
                 ? Self.color(hex: settings.notchCustomColor) : wallpaperColor
             guard let color = color?.usingColorSpace(.sRGB) else { return .dark }
-            // Relative luminance: dark ink on a light colour, white ink on a dark one.
+            // 상대 휘도: 밝은 색에는 어두운 잉크, 어두운 색에는 흰 잉크.
             let luminance = 0.2126 * color.redComponent + 0.7152 * color.greenComponent
                 + 0.0722 * color.blueComponent
             return NotchTheme(surface: Color(nsColor: color), scheme: luminance > 0.55 ? .light : .dark)
         }
     }
 
-    /// Reads the wallpaper again if it changed. Runs on launch, on a Space switch, when the
-    /// setting changes and as the notch opens; only does work in "배경 따라 › 바탕화면에서".
+    /// 배경화면이 바뀌었으면 다시 읽는다. 실행 시, Space 전환 시, 설정이 바뀔 때, 노치가 열릴 때
+    /// 실행되며, "배경 따라 › 바탕화면에서"일 때만 일한다.
     func refreshWallpaper() {
         let settings = AppSettings.shared
         guard settings.notchAppearance == NotchAppearanceMode.wallpaper.rawValue,
@@ -110,12 +110,11 @@ final class NotchAppearance: ObservableObject {
                        blue: CGFloat(value & 0xFF) / 255, alpha: 1)
     }
 
-    // MARK: - Wallpaper sample
+    // MARK: - 배경화면 샘플
 
-    /// Average colour of the 600×80 pt band under the notch, as the picture sits on a screen
-    /// of `screenSize` with "Fill Screen" (scaled to cover, overflow cropped evenly).
-    /// The wallpaper window itself can't be captured: on 27.2 it reads back as flat grey,
-    /// with or without Screen Recording permission (checked 2026-11-06).
+    /// 그림이 `screenSize` 화면에 "Fill Screen"(덮도록 확대하고 넘치는 부분은 고르게 잘라냄)으로
+    /// 놓였을 때, 노치 아래 600×80 pt 띠의 평균 색. 배경화면 창 자체는 캡처할 수 없다.
+    /// 27.2에서는 화면 기록 권한이 있든 없든 단색 회색으로 읽힌다(2026-11-06 확인).
     nonisolated private static func sampleTopCentre(of url: URL, screenSize: CGSize) -> NSColor? {
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                        kCGImageSourceCreateThumbnailWithTransform: true,

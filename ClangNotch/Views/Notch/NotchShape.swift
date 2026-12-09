@@ -1,22 +1,22 @@
 import SwiftUI
 
-/// The notch silhouette: hangs from the top edge, flares out into the menu bar at the top
-/// corners and rounds off at the bottom. Both radii animate, which is how the closed notch
-/// grows into the open panel.
+/// 노치 실루엣: 위쪽 가장자리에서 매달리고, 위쪽 모서리에서 메뉴 막대 쪽으로 퍼지며,
+/// 아래쪽에서 둥글게 마무리된다. 두 반경이 모두 애니메이션되고, 그렇게 닫힌 노치가
+/// 열린 패널로 자란다.
 struct NotchShape: Shape {
     var topCornerRadius: CGFloat
     var bottomCornerRadius: CGFloat
-    /// Outlines leave this off so a stroke doesn't draw a line along the screen's top edge.
+    /// 외곽선은 이것을 꺼서 스트로크가 화면 위쪽 가장자리를 따라 선을 그리지 않게 한다.
     var drawsTopEdge: Bool
-    /// 열리는 곳 표시 (`WingOpenHint`): a tab hanging from the middle of the bottom edge, which
-    /// the outline goes round, so the glow runs along the tab too instead of past it. Width 0
-    /// for none; `tabProgress` 0…1 is how far it has grown out of the edge.
+    /// 열리는 곳 표시(`WingOpenHint`): 아래쪽 가장자리 가운데에서 매달린 탭으로, 외곽선이 그
+    /// 둘레를 돌아서 글로우도 탭을 지나치지 않고 따라 흐른다. 0이면 없음.
+    /// `tabProgress` 0…1은 탭이 가장자리에서 얼마나 자라 나왔는지다.
     var tabWidth: CGFloat = 0
     var tabProgress: CGFloat = 0
     static let tabDepth: CGFloat = 19
-    /// The concave curve where the tab leaves the edge, and its own bottom corners. The curve
-    /// is small: at 7 the tab's top flared out like ears on a light window, and with none it
-    /// broke off the edge at a right angle (user, 2026-11-14).
+    /// 탭이 가장자리를 떠나는 곳의 오목한 곡선과 탭 자신의 아래쪽 모서리. 곡선은 작다:
+    /// 7이면 밝은 창에서 탭의 윗부분이 귀처럼 퍼졌고, 없으면
+    /// 가장자리에서 직각으로 끊겼다(사용자, 2026-11-14).
     static let tabFillet: CGFloat = 4
     static let tabCorner: CGFloat = 7
 
@@ -33,7 +33,7 @@ struct NotchShape: Shape {
 
     func path(in rect: CGRect) -> Path {
         let top = topCornerRadius, bottom = bottomCornerRadius
-        // The body's sides sit `top` in from the frame; the flares fill the gap at the top.
+        // 몸통의 옆면은 프레임에서 `top`만큼 안쪽에 있고, 퍼진 부분이 위쪽의 틈을 채운다.
         let left = rect.minX + top, right = rect.maxX - top
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))

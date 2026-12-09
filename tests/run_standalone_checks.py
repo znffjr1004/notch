@@ -17,7 +17,7 @@ LOG = "func debugLog(_ message: @autoclosure () -> String) {}\n"
 
 checks = [
     ("TWorldChecks", ["ClangNotch/Core/Network/TWorldClient.swift"], L),
-    # Defines `debugLog` itself.
+    # `debugLog`를 스스로 정의한다.
     ("SessionAppChecks", ["ClangNotch/Core/Coordinators/SessionAppLauncher.swift",
                           "ClangNotch/Core/Coordinators/SessionAppResolver.swift",
                           "ClangNotch/Models/ClaudeCodeModels.swift",
@@ -27,7 +27,7 @@ checks = [
     ("NextStepHookChecks", ["ClangNotch/Core/Permission/NextStepHooks.swift"], ""),
     ("WingFadeChecks", ["ClangNotch/Views/Notch/WingFade.swift"], ""),
     ("NotchPointerChecks", ["ClangNotch/Views/Notch/NotchPointer.swift"], ""),
-    # Stands in for the Rust core's bindings itself (tests/ShelfStoreChecks.swift).
+    # Rust 코어의 바인딩을 스스로 대신한다(tests/ShelfStoreChecks.swift).
     ("ShelfStoreChecks", ["ClangNotch/Core/Shelf/ShelfStore.swift"], ""),
     ("NotchDisplayChecks", ["ClangNotch/Window/NotchDetector.swift", "ClangNotch/Window/FullScreenDetector.swift"], ""),
     ("SessionLifecycleChecks", ["ClangNotch/Core/ClaudeCode/SessionLifecycle.swift",
@@ -51,8 +51,8 @@ with tempfile.TemporaryDirectory(prefix="clangnotch-standalone-checks-") as fold
                         str(root / "tests" / f"{name}.swift"), str(stub), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
 
-# Suites that cut production code out of its sources run as scripts of their own; run them
-# too, so this one command covers every check.
+# 프로덕션 코드를 소스에서 잘라 내는 스위트는 각자 스크립트로 실행한다. 이 하나의 명령이
+# 모든 검사를 다루도록 그것들도 함께 돌린다.
 for runner in sorted((root / "tests").glob("run_*.py")):
     if runner.name != Path(__file__).name:
         subprocess.run([sys.executable, str(runner)], check=True)

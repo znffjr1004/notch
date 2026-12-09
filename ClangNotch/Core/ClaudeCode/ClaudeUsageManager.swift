@@ -2,9 +2,9 @@
 //  ClaudeUsageManager.swift
 //  ClangNotch
 //
-//  Fetches Claude subscription usage via the OAuth usage endpoint using the token that
-//  Claude Code already stored on this machine — no login, no claude.ai web, no Cloudflare.
-//  Mirrors how CodexIsland / CodexBar read usage.
+//  구독 사용량을 OAuth 사용량 엔드포인트로 가져온다. Claude Code가 이 머신에 이미 저장해 둔 토큰을 쓰므로
+//  로그인도, claude.ai 웹도, Cloudflare도 필요 없다.
+//  CodexIsland / CodexBar가 사용량을 읽는 방식을 따른다.
 //
 
 import Foundation
@@ -15,33 +15,33 @@ import os.log
 final class ClaudeUsageManager: ObservableObject {
     static let shared = ClaudeUsageManager()
 
-    // MARK: - Logger
+    // MARK: - 로거
 
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClangNotch", category: "ClaudeUsage")
 
-    // MARK: - Published Properties
+    // MARK: - Published 프로퍼티
 
     @Published private(set) var usageData: ClaudeUsageData = .empty
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var lastError: ClaudeUsageError?
-    /// True when a Claude Code OAuth token was found on this machine.
+    /// Claude Code OAuth 토큰을 이 머신에서 찾았으면 true.
     @Published private(set) var isConfigured: Bool = false
 
-    /// The plan Claude Code logged in with, from the credential blob ("pro", "max",
-    /// "max_5x"…). Persisted: the blob is only read when the token cache misses, so after
-    /// a relaunch the mirrored token is used and the blob isn't touched.
+    /// Claude Code가 로그인한 플랜. 자격 증명 blob에서 읽는다("pro", "max",
+    /// "max_5x"…). 영속화한다: blob은 토큰 캐시가 빗나갈 때만 읽으므로, 재실행 뒤에는
+    /// 미러링한 토큰을 쓰고 blob은 건드리지 않는다.
     @Published private(set) var subscriptionPlan: String?
 
-    /// The Fable weekly cap is Max-only. This can't be derived from the usage response —
-    /// a Max 5x account still gets `seven_day_opus`/`seven_day_sonnet` back as null
-    /// (measured 2026-09-22), so the blob's plan field is the only signal.
+    /// Fable 주간 한도는 Max 전용이다. 사용량 응답으로는 알아낼 수 없다.
+    /// Max 5x 계정도 `seven_day_opus`/`seven_day_sonnet`을 null로 받으므로
+    /// (2026-09-22 측정), blob의 플랜 필드가 유일한 신호다.
     var isMaxPlan: Bool { subscriptionPlan?.lowercased().hasPrefix("max") ?? false }
 
-    /// The blob's rate-limit tier ("default_claude_max_5x"…): the only place Max 5x and 20x
-    /// differ. Persisted with the plan.
+    /// blob의 rate-limit tier("default_claude_max_5x"…): Max 5x와 20x가 갈리는 유일한 곳이다.
+    /// 플랜과 함께 영속화한다.
     @Published private(set) var rateLimitTier: String?
 
-    /// The plan badge beside the 사용량 카드's title: "Max 5x", "Max 20x", "Pro"…
+    /// 사용량 카드 제목 옆의 플랜 배지: "Max 5x", "Max 20x", "Pro"…
     var planLabel: String? {
         guard let plan = subscriptionPlan?.lowercased(), !plan.isEmpty else { return nil }
         let tier = rateLimitTier?.lowercased() ?? ""
@@ -53,22 +53,22 @@ final class ClaudeUsageManager: ObservableObject {
         return plan.prefix(1).uppercased() + plan.dropFirst()
     }
 
-    /// Current monitoring mode (for smart refresh)
+    /// 현재 모니터링 모드(스마트 새로고침용)
     @Published private(set) var currentMonitoringMode: UsageMonitoringMode = .active
 
-    /// When the next automatic refresh is scheduled to fire (nil while stopped).
-    /// The interval is variable in smart mode, so the UI counts down to this instant.
+    /// 다음 자동 새로고침이 실행되도록 예약된 시각(멈춰 있으면 nil).
+    /// 스마트 모드에서는 간격이 가변이므로 UI가 이 시각까지 카운트다운한다.
     @Published private(set) var nextRefreshAt: Date?
 
-    // MARK: - Private Properties
+    // MARK: - 비공개 프로퍼티
 
-    /// The OAuth usage endpoint Claude Code itself uses (not behind Cloudflare).
+    /// Claude Code 자신이 쓰는 OAuth 사용량 엔드포인트(Cloudflare 뒤에 있지 않다).
     private let usageURL = URL(string: "https://api.anthropic.com/api/oauth/usage")!
-    /// Anthropic rate-limits this endpoint hard — never poll faster than this.
-    private let minInterval: TimeInterval = 300      // 5 minutes
-    private let rateLimitBackoff: TimeInterval = 1800 // 30 minutes after a 429
-    /// Consecutive 429s double the backoff (30 → 60 → 120 min); the endpoint's own window
-    /// outlasted a single 30-minute wait on 2026-09-22. Persisted with the deadline.
+    /// Anthropic이 이 엔드포인트를 강하게 rate limit 하므로 이보다 빠르게 폴링하지 않는다.
+    private let minInterval: TimeInterval = 300      // 5분
+    private let rateLimitBackoff: TimeInterval = 1800 // 429 뒤 30분
+    /// 연속된 429는 백오프를 두 배로 늘린다(30 → 60 → 120분). 엔드포인트 자체의 윈도우가
+    /// 2026-09-22에 30분 한 번의 대기보다 길었다. 마감 시각과 함께 영속화한다.
     private var rateLimitStreak: Int {
         didSet { UserDefaults.standard.set(rateLimitStreak, forKey: rateLimitStreakKey) }
     }
@@ -80,31 +80,31 @@ final class ClaudeUsageManager: ObservableObject {
     private var unchangedCount: Int = 0
     private var lastManualRefreshTime: Date = .distantPast
     private let manualRefreshDebounce: TimeInterval = 30
-    /// When a 429 backoff ends. Persisted so a relaunch (or a dozen, on a build-heavy day)
-    /// doesn't fire the startup fetch straight back into the same wall.
+    /// 429 백오프가 끝나는 시각. 영속화하므로 재실행(빌드가 많은 날엔 열두 번)해도
+    /// 시작 시 fetch를 같은 벽에 곧장 다시 쏘지 않는다.
     private var rateLimitedUntil: Date? {
         didSet { UserDefaults.standard.set(rateLimitedUntil?.timeIntervalSince1970 ?? 0, forKey: rateLimitedUntilKey) }
     }
     private let rateLimitedUntilKey = "claudeUsageRateLimitedUntil"
     private var isRateLimited: Bool { rateLimitedUntil.map { $0 > Date() } ?? false }
 
-    /// Token cache. Reading Claude Code's own Keychain item re-prompts for access every
-    /// time (Claude Code recreates that item on token refresh, which wipes any "Always
-    /// Allow" grant), so we read it as little as possible: once, then mirror the token
-    /// into *our own* Keychain item — which we own and can read prompt-free, even across
-    /// relaunches — reusing it until shortly before it expires (or a 401 invalidates it).
+    /// 토큰 캐시. Claude Code 자신의 Keychain 항목을 읽으면 매번 접근 권한을 다시 묻는다
+    /// (Claude Code가 토큰 갱신 때 그 항목을 다시 만들어 "Always Allow" 허용이 사라진다).
+    /// 그래서 최소한만 읽는다: 한 번 읽은 뒤 토큰을 *우리 자신의* Keychain 항목에 미러링하고
+    /// — 우리 소유라 재실행 후에도 프롬프트 없이 읽을 수 있다 — 만료 직전(또는 401이 무효화할 때)까지
+    /// 재사용한다.
     private var cachedToken: String?
     private var cacheValidUntil: Date = .distantPast
-    /// Coalesces concurrent reads so a slow (prompt-blocked) source read isn't started
-    /// again by the next poll, which would stack a second password prompt.
+    /// 동시 읽기를 하나로 합쳐, 느린(프롬프트에 막힌) 소스 읽기가 다음 폴링에서 다시 시작되어
+    /// 비밀번호 프롬프트가 겹쳐 뜨는 일을 막는다.
     private var inFlightRead: Task<TokenLookup, Never>?
-    /// Refresh the cache this long before the token's real expiry, to avoid racing it.
-    private let tokenExpirySafetyMargin: TimeInterval = 600   // 10 min
-    /// Fallback cache lifetime when the token carries no usable expiry.
-    private let tokenCacheFallbackTTL: TimeInterval = 1800    // 30 min
-    /// Key for our own mirrored-token Keychain item (service = our bundle id).
+    /// 토큰의 실제 만료보다 이만큼 일찍 캐시를 갱신해 만료와 경합하지 않게 한다.
+    private let tokenExpirySafetyMargin: TimeInterval = 600   // 10분
+    /// 토큰에 쓸 만한 만료가 없을 때의 캐시 수명 대체값.
+    private let tokenCacheFallbackTTL: TimeInterval = 1800    // 30분
+    /// 우리 자신의 미러링 토큰 Keychain 항목 키(service = 우리 번들 ID).
     private let mirroredTokenKey = "claudeUsageAccessTokenMirror"
-    /// UserDefaults key backing `subscriptionPlan`.
+    /// `subscriptionPlan`을 뒷받침하는 UserDefaults 키.
     private let subscriptionPlanKey = "claudeUsageSubscriptionPlan"
     private let rateLimitTierKey = "claudeUsageRateLimitTier"
 
@@ -116,7 +116,7 @@ final class ClaudeUsageManager: ObservableObject {
         return URLSession(configuration: config)
     }()
 
-    // MARK: - Initialization
+    // MARK: - 초기화
     private init() {
         subscriptionPlan = UserDefaults.standard.string(forKey: subscriptionPlanKey)
         rateLimitTier = UserDefaults.standard.string(forKey: rateLimitTierKey)
@@ -125,29 +125,29 @@ final class ClaudeUsageManager: ObservableObject {
         if until > Date().timeIntervalSince1970 { rateLimitedUntil = Date(timeIntervalSince1970: until) }
     }
 
-    // MARK: - Public Methods
+    // MARK: - 공개 메서드
 
-    /// Start automatic refresh polling.
+    /// 자동 새로고침 폴링을 시작한다.
     func startRefreshing() {
         guard !DemoMode.isActive else { return }
         stopRefreshing()
         Task { await fetchUsage(interactive: false) }
-        // The plan badge's 5x / 20x lives only in the blob, which polls on the cached token
-        // never read: read it once when no tier has been seen yet.
+        // 플랜 배지의 5x / 20x는 blob에만 있는데, 캐시된 토큰으로 도는 폴링은 blob을 읽지 않는다.
+        // 아직 tier를 본 적이 없으면 한 번 읽는다.
         if rateLimitTier == nil { Task { await refreshSubscriptionPlan() } }
         scheduleNextRefresh()
     }
 
-    /// Stop automatic refresh polling
+    /// 자동 새로고침 폴링을 멈춘다
     func stopRefreshing() {
         refreshTimer?.invalidate()
         refreshTimer = nil
         nextRefreshAt = nil
     }
 
-    /// Manual refresh (with debounce). Kept conservative — the endpoint is rate-limited.
-    /// Auth failures are exempt: those taps re-read the local token and only reach the
-    /// network if a fresh one appeared, so silently swallowing them just looks broken.
+    /// 수동 새로고침(디바운스 포함). 엔드포인트가 rate limit 되어 있으므로 보수적으로 둔다.
+    /// 인증 실패는 예외다: 그 탭은 로컬 토큰을 다시 읽고 새 토큰이 나타났을 때만 네트워크에
+    /// 닿으므로, 조용히 삼키면 고장 난 것처럼 보인다.
     func manualRefresh() async {
         let now = Date()
         let isAuthFailure: Bool = {
@@ -165,17 +165,17 @@ final class ClaudeUsageManager: ObservableObject {
             currentMonitoringMode = .active
             unchangedCount = 0
         }
-        // Re-read the plan from the credential blob. Claude Code rewrites it on login, but
-        // routine polls run off the cached token and never look at the blob — so without
-        // this an upgrade to Max wouldn't surface the Fable row until the token expired.
+        // 자격 증명 blob에서 플랜을 다시 읽는다. Claude Code는 로그인 때 blob을 다시 쓰지만
+        // 일상 폴링은 캐시된 토큰으로 돌며 blob을 보지 않는다. 그래서 이게 없으면 Max로
+        // 업그레이드해도 토큰이 만료될 때까지 Fable 행이 나타나지 않는다.
         await refreshSubscriptionPlan()
-        // User-initiated: allow the Keychain prompt if re-authorization is needed.
+        // 사용자가 시작한 경우: 재인증이 필요하면 Keychain 프롬프트를 허용한다.
         await fetchUsage(interactive: true)
     }
 
-    /// Fetch usage from the OAuth endpoint with Claude Code's token.
-    /// `interactive` = true only for user-initiated refreshes, which may show the
-    /// Keychain prompt; background polls stay silent.
+    /// Claude Code의 토큰으로 OAuth 엔드포인트에서 사용량을 가져온다.
+    /// `interactive` = true는 사용자가 시작한 새로고침에만 쓰며 Keychain 프롬프트를 띄울 수 있다.
+    /// 백그라운드 폴링은 조용히 있는다.
     func fetchUsage(interactive: Bool, retryingAfter401: Bool = false) async {
         isLoading = true
         let token: String
@@ -183,19 +183,18 @@ final class ClaudeUsageManager: ObservableObject {
         case .token(let value):
             token = value
         case .expired:
-            // Only Claude Code can renew this (it holds the refresh token). Sending the
-            // dead token would just 401 forever, so report the real state instead.
-            // These polls never touch the network, so any 429 backoff must be dropped —
-            // otherwise the 30-minute interval outlives its cause and delays recovery
-            // long after Claude Code has written a fresh token.
+            // 이 토큰은 Claude Code만 갱신할 수 있다(refresh token을 쥐고 있다). 죽은 토큰을 보내면
+            // 영영 401만 받으므로 실제 상태를 알린다. 이 폴링은 네트워크에 닿지 않으므로 429 백오프는
+            // 해제해야 한다. 그러지 않으면 30분 간격이 원인보다 오래 살아남아, Claude Code가 새 토큰을
+            // 쓴 뒤에도 한참 동안 복구가 늦어진다.
             rateLimitedUntil = nil
             isConfigured = true
             lastError = .tokenExpired
             isLoading = false
             return
         case .missing:
-            // Silent background read blocked by the Keychain ACL → ask the user to tap
-            // refresh rather than surfacing a "not logged in" error.
+            // Keychain ACL에 막힌 조용한 백그라운드 읽기 → "로그인 안 됨" 오류를 띄우는 대신
+            // 사용자에게 새로고침을 누르라고 안내한다.
             lastError = interactive ? .noCredentials : .needsReauth
             if interactive { isConfigured = false }
             isLoading = false
@@ -204,8 +203,8 @@ final class ClaudeUsageManager: ObservableObject {
         isConfigured = true
         lastError = nil
 
-        // Inside a 429 backoff the token still gets read above (so the card knows we are
-        // signed in), but the endpoint is left alone; tapping through only extends the ban.
+        // 429 백오프 중에도 토큰은 위에서 읽지만(카드가 로그인 상태를 알도록) 엔드포인트는 건드리지 않는다.
+        // 탭해서 밀고 들어가도 차단만 길어진다.
         if isRateLimited {
             lastError = .rateLimited
             isLoading = false
@@ -226,12 +225,11 @@ final class ClaudeUsageManager: ObservableObject {
             case 200...299:
                 break
             case 401:
-                invalidateTokenCache()   // stale/revoked — re-read (may prompt) next time
+                invalidateTokenCache()   // 오래됨/폐기됨 — 다음에 다시 읽는다(프롬프트가 뜰 수 있음)
                 throw ClaudeUsageError.unauthorized
             case 429:
                 rateLimitStreak += 1
-                // The server's own answer wins when it gives one; the doubling is only a
-                // guess for when it doesn't.
+                // 서버가 답을 주면 그 답이 우선한다. 두 배로 늘리는 것은 서버가 주지 않을 때를 위한 추측일 뿐이다.
                 let backoff: TimeInterval
                 if let retryAfter = Self.retryAfter(from: http) {
                     backoff = retryAfter + 5
@@ -241,8 +239,8 @@ final class ClaudeUsageManager: ObservableObject {
                 rateLimitedUntil = Date().addingTimeInterval(backoff)
                 let header = http.value(forHTTPHeaderField: "Retry-After") ?? "none"
                 logger.error("Usage endpoint 429 — backing off \(Int(backoff / 60)) min (Retry-After: \(header), streak \(self.rateLimitStreak))")
-                // A timer armed before this answer (startup, or the poll a manual tap
-                // raced) still holds the short interval; move it out to the backoff.
+                // 이 응답 전에 걸린 타이머(시작 시, 또는 수동 탭과 경합한 폴링)는 아직 짧은 간격을 쥐고
+                // 있으므로 백오프로 옮긴다.
                 if refreshTimer != nil { scheduleNextRefresh() }
                 throw ClaudeUsageError.rateLimited
             default:
@@ -266,9 +264,8 @@ final class ClaudeUsageManager: ObservableObject {
             logger.info("Usage fetched: 5hr=\(self.usageData.fiveHour?.percentage ?? 0, format: .fixed(precision: 1))%")
 
         } catch let error as ClaudeUsageError {
-            // A 401 usually means Claude Code rotated its token after we mirrored it. The
-            // cache is already cleared, so one silent re-read from the source fixes it —
-            // the same thing a manual tap did by hand.
+            // 401은 대개 우리가 미러링한 뒤 Claude Code가 토큰을 교체했다는 뜻이다. 캐시는 이미 비웠으니
+            // 소스에서 조용히 한 번 다시 읽으면 해결된다. 수동 탭이 손으로 하던 바로 그 일이다.
             if case .unauthorized = error, !retryingAfter401 {
                 logger.info("Usage endpoint 401 — re-reading token once")
                 await fetchUsage(interactive: interactive, retryingAfter401: true)
@@ -284,32 +281,32 @@ final class ClaudeUsageManager: ObservableObject {
         isLoading = false
     }
 
-    // MARK: - Private Methods
+    // MARK: - 비공개 메서드
 
-    /// Outcome of looking up an access token. `expired` and `missing` are different
-    /// problems with different fixes, so the UI must be able to tell them apart.
+    /// 액세스 토큰 조회 결과. `expired`와 `missing`은 고치는 방법이 다른 별개의 문제이므로
+    /// UI가 둘을 구분할 수 있어야 한다.
     private enum TokenLookup {
         case token(String)
         case expired
         case missing
     }
 
-    /// Return a usable access token, reading the Keychain/file only when the cache is
-    /// empty or about to expire — so routine polls don't re-trigger the Keychain prompt.
+    /// 쓸 수 있는 액세스 토큰을 돌려준다. 캐시가 비었거나 곧 만료될 때만 Keychain/파일을 읽으므로
+    /// 일상 폴링이 Keychain 프롬프트를 다시 띄우지 않는다.
     private func currentToken() async -> TokenLookup {
-        // 1) In-memory cache (fastest).
+        // 1) 메모리 캐시(가장 빠름).
         if let token = cachedToken, Date() < cacheValidUntil { return .token(token) }
 
-        // 2) Our own mirrored Keychain item — prompt-free, survives relaunch.
+        // 2) 우리 자신의 미러링 Keychain 항목 — 프롬프트 없고 재실행 후에도 남는다.
         if let mirror = await loadMirroredToken(), Date() < mirror.validUntil {
             cachedToken = mirror.token
             cacheValidUntil = mirror.validUntil
             return .token(mirror.token)
         }
 
-        // 3) Read Claude Code's Keychain item (via `security`, so no prompt — see
-        //    ClaudeOAuthToken.readFromKeychain). Coalesce concurrent reads so a slow read
-        //    isn't started again by the next poll.
+        // 3) Claude Code의 Keychain 항목 읽기(`security`를 거치므로 프롬프트 없음 —
+        //    ClaudeOAuthToken.readFromKeychain 참고). 동시 읽기를 합쳐서 느린 읽기가
+        //    다음 폴링에서 다시 시작되지 않게 한다.
         if let existing = inFlightRead { return await existing.value }
         let task = Task { [weak self] () -> TokenLookup in
             guard let self else { return .missing }
@@ -321,11 +318,10 @@ final class ClaudeUsageManager: ObservableObject {
         return result
     }
 
-    /// Read the access token from Claude Code's Keychain/file, cache it in memory, and
-    /// mirror it into our own Keychain item for prompt-free reuse. An expired token is
-    /// renewed here rather than reported as a failure: only the terminal CLI ever refreshed
-    /// this credential, so once the user works entirely in Claude Desktop / the VSCode
-    /// extension nothing keeps it alive and usage would stay dead forever.
+    /// Claude Code의 Keychain/파일에서 액세스 토큰을 읽어 메모리에 캐시하고, 프롬프트 없이 재사용하도록
+    /// 우리 Keychain 항목에 미러링한다. 만료된 토큰은 실패로 보고하지 않고 여기서 갱신한다:
+    /// 이 자격 증명은 터미널 CLI만 갱신해 왔으므로, 사용자가 Claude Desktop / VSCode 확장만 쓰게 되면
+    /// 아무도 살려 두지 않아 사용량이 영영 죽은 채로 남는다.
     private func readFromSourceAndMirror() async -> TokenLookup {
         guard let stored = await Task.detached(priority: .utility, operation: { ClaudeOAuthToken.read() }).value,
               !stored.token.isEmpty else {
@@ -378,14 +374,13 @@ final class ClaudeUsageManager: ObservableObject {
         KeychainHelper.delete(key: mirroredTokenKey)
     }
 
-    /// Our mirrored token is stored as "<validUntilEpochSeconds>\t<token>".
+    /// 미러링한 토큰은 "<validUntilEpochSeconds>\t<token>" 형식으로 저장한다.
     ///
-    /// ⚠️ Keychain calls must never run on the main actor. Whenever the app's signature
-    /// changes (every rebuild of this self-signed app), macOS puts up an approval dialog
-    /// and `SecItemCopyMatching` blocks until the user answers — and the notch panel sits
-    /// above that dialog, so it can be invisible. Measured twice: the whole app froze
-    /// (notch stopped hiding for Mission Control, timers never firing) with no
-    /// crash and no log. `sample <pid>` is the fastest way to spot it.
+    /// ⚠️ Keychain 호출은 절대 메인 액터에서 실행하면 안 된다. 앱의 서명이 바뀔 때마다(이 자체 서명 앱을
+    /// 다시 빌드할 때마다) macOS가 승인 대화상자를 띄우고 `SecItemCopyMatching`은 사용자가 답할 때까지
+    /// 블록되는데, notch 패널이 그 대화상자 위에 있어서 대화상자가 보이지 않을 수 있다. 두 번 측정했다:
+    /// 앱 전체가 멈췄고(notch가 Mission Control에서 숨지 않고 타이머가 돌지 않음) 크래시도 로그도 없었다.
+    /// `sample <pid>`가 가장 빨리 찾아내는 방법이다.
     private func loadMirroredToken() async -> (token: String, validUntil: Date)? {
         let key = mirroredTokenKey
         guard let raw = await Task.detached(priority: .utility, operation: {
@@ -404,7 +399,7 @@ final class ClaudeUsageManager: ObservableObject {
         }).value
     }
 
-    /// `Retry-After` is either a number of seconds or an HTTP date.
+    /// `Retry-After`는 초 단위 숫자이거나 HTTP 날짜다.
     private static func retryAfter(from response: HTTPURLResponse) -> TimeInterval? {
         guard let raw = response.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespaces),
               !raw.isEmpty else { return nil }
@@ -429,10 +424,9 @@ final class ClaudeUsageManager: ObservableObject {
         }
     }
 
-    /// Effective poll interval: never below 5 min, and the rest of the backoff after a 429.
-    /// A spent 5-hour or weekly window turns every request away until it resets, so nothing
-    /// can move before then and polling pauses until the later of the spent windows' resets;
-    /// a manual tap still fetches.
+    /// 실효 폴링 간격: 5분 미만으로는 내려가지 않으며, 429 뒤에는 백오프의 남은 시간이다.
+    /// 소진된 5시간 또는 주간 윈도우는 리셋될 때까지 모든 요청을 거절하므로 그 전에는 아무것도 바뀔 수
+    /// 없고, 폴링은 소진된 윈도우들의 리셋 중 늦은 쪽까지 멈춘다. 수동 탭은 여전히 가져온다.
     private func nextInterval() -> TimeInterval {
         let spentUntil = [usageData.fiveHour, usageData.sevenDay]
             .compactMap { $0 }
@@ -442,8 +436,8 @@ final class ClaudeUsageManager: ObservableObject {
         if let spentUntil, spentUntil > Date() {
             return spentUntil.timeIntervalSinceNow + 60
         }
-        // +1s so the timer lands past the deadline; on the deadline itself the guard in
-        // fetchUsage still saw "limited" and pushed the retry out another minute.
+        // 타이머가 마감을 넘겨 착지하도록 +1초. 마감 시각 그 자체에서는 fetchUsage의 guard가
+        // 여전히 "limited"로 보고 재시도를 1분 더 미뤘다.
         if let until = rateLimitedUntil, until > Date() { return max(60, until.timeIntervalSinceNow + 1) }
         let settings = AppSettings.shared
         let base = settings.claudeUsageRefreshMode == "smart"
@@ -465,9 +459,8 @@ final class ClaudeUsageManager: ObservableObject {
     }
 
     private func parseLimitDataOptional(_ limit: ClaudeUsageResponse.LimitUsage?) -> ClaudeUsageData.LimitData? {
-        // Hide a limit only when the field is absent (null) — e.g. Opus/Sonnet you haven't
-        // used. A present limit is always shown, including 0% (an idle 5-hour session),
-        // so the 5시간 row doesn't vanish between sessions.
+        // 필드가 없을(null) 때만 한도를 숨긴다. 예: 쓰지 않은 Opus/Sonnet. 있는 한도는
+        // 0%(놀고 있는 5시간 세션)여도 항상 보여 주므로 5시간 행이 세션 사이에 사라지지 않는다.
         guard let limit else { return nil }
         return ClaudeUsageData.LimitData(percentage: limit.utilization, resetsAt: parseResetDate(limit.resetsAt))
     }
@@ -489,21 +482,20 @@ final class ClaudeUsageManager: ObservableObject {
     }
 }
 
-// MARK: - OAuth Token
+// MARK: - OAuth 토큰
 
-/// Reads the OAuth access token that Claude Code stored on this machine.
-/// Order: `~/.claude/.credentials.json`, then the `Claude Code-credentials` Keychain item.
-/// Runs off the main actor (Keychain reads can block on an access prompt).
+/// Claude Code가 이 머신에 저장한 OAuth 액세스 토큰을 읽는다.
+/// 순서: `~/.claude/.credentials.json`, 그다음 `Claude Code-credentials` Keychain 항목.
+/// 메인 액터 밖에서 실행한다(Keychain 읽기는 접근 프롬프트에 막힐 수 있다).
 enum ClaudeOAuthToken {
-    /// Prefer the plaintext file (no Keychain prompt) when it's still valid. The file is a
-    /// cache Claude Code doesn't always refresh — and on many machines doesn't exist at all
-    /// — so when it's stale or absent we fall back to the Keychain item, which the CLI
-    /// keeps current. The credential comes back with its expiry (epoch ms, 0 if unknown) so
-    /// the caller can cache it and avoid re-reading the Keychain on every poll.
+    /// 유효하면 평문 파일을 우선한다(Keychain 프롬프트 없음). 이 파일은 Claude Code가 항상 갱신하지는
+    /// 않는 캐시이고 — 많은 머신에는 아예 없다 — 오래됐거나 없으면 CLI가 최신으로 유지하는 Keychain
+    /// 항목으로 대체한다. 자격 증명은 만료 시각(epoch ms, 모르면 0)과 함께 돌아오므로 호출자가 캐시해
+    /// 폴링마다 Keychain을 다시 읽지 않을 수 있다.
     ///
-    /// The result may itself be expired, when every source is stale — check `isExpired`
-    /// before using it. Only Claude Code can renew the token (it holds the refresh token),
-    /// so "expired" is a distinct, actionable state, not a failure to find credentials.
+    /// 모든 소스가 오래됐으면 결과 자체가 만료됐을 수 있다 — 쓰기 전에 `isExpired`를 확인한다.
+    /// 토큰은 Claude Code만 갱신할 수 있으므로(refresh token을 쥐고 있다), "만료"는 자격 증명을
+    /// 못 찾은 실패가 아니라 조치할 수 있는 별개의 상태다.
     fileprivate static func read() -> Creds? {
         if let creds = readFromFile(), !creds.isExpired { return creds }
         if let creds = readFromKeychain() { return creds }
@@ -512,14 +504,14 @@ enum ClaudeOAuthToken {
 
     fileprivate struct Creds {
         let token: String
-        let expiresAt: Double  // epoch milliseconds, 0 if unknown
+        let expiresAt: Double  // epoch 밀리초, 모르면 0
         let refreshToken: String
-        /// Plan the CLI logged in with ("pro", "max", "max_5x"…); nil on older blobs.
+        /// CLI가 로그인한 플랜("pro", "max", "max_5x"…). 오래된 blob이면 nil.
         let subscriptionType: String?
-        /// "default_claude_max_5x" and the like; nil on older blobs.
+        /// "default_claude_max_5x" 같은 값. 오래된 blob이면 nil.
         let rateLimitTier: String?
-        /// The whole stored blob, so a refresh can rewrite it without dropping fields we
-        /// don't model (subscriptionType, rateLimitTier, scopes…).
+        /// 저장된 blob 전체. 갱신 시 모델링하지 않는 필드(subscriptionType, rateLimitTier, scopes…)를
+        /// 잃지 않고 다시 쓸 수 있게 한다.
         let rawJSON: String
         var isExpired: Bool { expiresAt > 0 && expiresAt < Date().timeIntervalSince1970 * 1000 }
     }
@@ -547,15 +539,14 @@ enum ClaudeOAuthToken {
         return parse(data)
     }
 
-    /// Read via `/usr/bin/security` rather than SecItemCopyMatching.
+    /// SecItemCopyMatching 대신 `/usr/bin/security`로 읽는다.
     ///
-    /// Claude Code stores the item by shelling out to `security add-generic-password -U`,
-    /// so the item's access list trusts `/usr/bin/security` — and `-U` rewrites that list
-    /// on every token refresh, which is why any grant we get for *our own* binary is wiped
-    /// every few hours. Going through `security` makes it the accessing app, so the read
-    /// is always allowed and never shows the password prompt.
+    /// Claude Code는 `security add-generic-password -U`를 셸로 실행해 항목을 저장하므로 항목의 접근 목록이
+    /// `/usr/bin/security`를 신뢰하고, `-U`는 토큰을 갱신할 때마다 그 목록을 다시 쓴다. 그래서 *우리 자신의*
+    /// 바이너리에 준 권한은 몇 시간마다 사라진다. `security`를 거치면 그것이 접근 앱이 되므로 읽기는
+    /// 항상 허용되고 비밀번호 프롬프트가 뜨지 않는다.
     ///
-    /// Blocking (spawns a process) — call off the main actor.
+    /// 블로킹(프로세스를 띄운다) — 메인 액터 밖에서 호출한다.
     private static func readFromKeychain() -> Creds? {
         let account = ProcessInfo.processInfo.environment["USER"] ?? NSUserName()
         let task = Process()
@@ -579,24 +570,23 @@ enum ClaudeOAuthToken {
         }
     }
 
-    // MARK: - Refresh
+    // MARK: - 갱신
 
-    // Lifted from the Claude Code 2.1.220 binary's OAuth config so the request we send is
-    // the same one the CLI sends.
+    // Claude Code 2.1.220 바이너리의 OAuth 설정에서 가져왔다. 우리가 보내는 요청이
+    // CLI가 보내는 것과 같도록.
     private static let tokenURL = URL(string: "https://platform.claude.com/v1/oauth/token")!
     private static let clientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
     private static let scopes = "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
     private static let backupKey = "claudeCredentialsBackup"
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClangNotch", category: "ClaudeOAuth")
 
-    /// Trade the refresh token for a fresh access token, then write the result back to the
-    /// Keychain item Claude Code reads.
+    /// refresh token을 새 액세스 토큰으로 교환한 뒤, 결과를 Claude Code가 읽는 Keychain 항목에
+    /// 다시 쓴다.
     ///
-    /// The write-back is the important half: the server may rotate the refresh token, and if
-    /// we kept the new one to ourselves the CLI would be left holding a dead one. Writing
-    /// through the same `security add-generic-password -U` path the CLI uses keeps both
-    /// clients on the same credential. The original blob is backed up to our own Keychain
-    /// item once, before the first write.
+    /// 다시 쓰기가 더 중요한 절반이다: 서버가 refresh token을 교체할 수 있고, 우리가 새 것을 혼자
+    /// 갖고 있으면 CLI는 죽은 것을 쥐게 된다. CLI와 같은 `security add-generic-password -U` 경로로
+    /// 쓰면 두 클라이언트가 같은 자격 증명을 유지한다. 원본 blob은 첫 쓰기 전에 한 번 우리 Keychain
+    /// 항목에 백업한다.
     fileprivate static func refresh(_ creds: Creds) async -> Creds? {
         guard !creds.refreshToken.isEmpty, !creds.rawJSON.isEmpty else { return nil }
 
@@ -620,7 +610,7 @@ enum ClaudeOAuthToken {
         }
 
         let nowMillis = Date().timeIntervalSince1970 * 1000
-        // A rotating server returns a new refresh token; a non-rotating one omits it.
+        // 교체하는 서버는 새 refresh token을 돌려주고, 교체하지 않는 서버는 생략한다.
         let refreshToken = (json["refresh_token"] as? String) ?? creds.refreshToken
         let expiresAt = seconds(json["expires_in"]).map { nowMillis + $0 * 1000 } ?? 0
         let refreshExpiresAt = seconds(json["refresh_token_expires_in"]).map { nowMillis + $0 * 1000 }
@@ -642,8 +632,8 @@ enum ClaudeOAuthToken {
         }.value
 
         if !wroteBack, refreshToken != creds.refreshToken {
-            // The server rotated the refresh token but we failed to persist it, so Claude
-            // Code is now holding a dead one. Loud, because only a re-login fixes it.
+            // 서버가 refresh token을 교체했는데 우리가 저장하지 못해 Claude Code가 이제 죽은 토큰을 쥐고 있다.
+            // 다시 로그인해야만 고쳐지므로 시끄럽게 알린다.
             logger.error("Refreshed the token but could not write it back — Claude Code may need `claude /login`")
         }
 
@@ -663,7 +653,7 @@ enum ClaudeOAuthToken {
         return nil
     }
 
-    /// Rewrite the credential blob in place, leaving every field we don't own untouched.
+    /// 우리 소유가 아닌 필드는 건드리지 않고 자격 증명 blob을 제자리에서 다시 쓴다.
     private static func merge(
         into rawJSON: String,
         accessToken: String,
@@ -682,7 +672,7 @@ enum ClaudeOAuthToken {
         return String(data: data, encoding: .utf8)
     }
 
-    /// Blocking (spawns a process) — call off the main actor.
+    /// 블로킹(프로세스를 띄운다) — 메인 액터 밖에서 호출한다.
     private static func writeToKeychain(_ json: String) -> Bool {
         let account = ProcessInfo.processInfo.environment["USER"] ?? NSUserName()
         let hex = Data(json.utf8).map { String(format: "%02X", $0) }.joined()
@@ -701,10 +691,10 @@ enum ClaudeOAuthToken {
     }
 }
 
-// MARK: - Demo
+// MARK: - 데모
 
 extension ClaudeUsageManager {
-    /// `--demo`: made-up quota numbers, so the card shows without a network call.
+    /// `--demo`: 지어낸 할당량 수치로, 네트워크 호출 없이 카드를 보여 준다.
     func demoApply(_ usage: ClaudeUsageData) {
         usageData = usage
         isConfigured = true

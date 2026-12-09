@@ -1,21 +1,21 @@
 import Foundation
 
-/// The Codex app's own IPC socket (`~/.codex/ipc/ipc.sock`): the channel its windows use to act
-/// on a thread another window owns. Undocumented; read from the app's `app.asar` and tried live
-/// on 2026-11-11. Frames are a 4-byte length (host order) and a JSON object. Each method carries
-/// a version the app checks, so an app update that bumps it ends in `.refused`.
+/// Codex 앱 자체의 IPC 소켓(`~/.codex/ipc/ipc.sock`): 앱 창들이 다른 창이 소유한 스레드에서
+/// 동작할 때 쓰는 채널이다. 문서화되지 않았으며, 앱의 `app.asar`에서 읽어 2026-11-11에 실제로
+/// 시험했다. 프레임은 4바이트 길이(호스트 바이트 순서)와 JSON 객체로 이루어진다. 각 메서드는
+/// 앱이 확인하는 버전을 담고 있어, 앱 업데이트로 그 버전이 바뀌면 `.refused`로 끝난다.
 enum CodexAppIPC {
     enum Outcome {
-        /// The app took the request.
+        /// 앱이 요청을 받았다.
         case accepted
-        /// Nothing was started: the app isn't running, doesn't hold the thread, or said no.
+        /// 아무것도 시작되지 않았다: 앱이 실행 중이 아니거나, 스레드를 갖고 있지 않거나, 거절했다.
         case refused
-        /// The request went out and no answer came back. It may have started a turn.
+        /// 요청은 나갔지만 응답이 오지 않았다. 턴이 시작됐을 수도 있다.
         case unknown
     }
 
-    /// The message the app itself sends for answered `request_user_input_async` questions.
-    /// `questionItemId` is the app's `JSON.stringify(["request_user_input_async", callId, index])`.
+    /// 답변된 `request_user_input_async` 질문에 대해 앱이 직접 보내는 메시지.
+    /// `questionItemId`는 앱의 `JSON.stringify(["request_user_input_async", callId, index])`이다.
     static func questionReply(callId: String, answers: [(index: Int, question: String, answer: String)]) -> String? {
         let items: [[String: String]] = answers.compactMap { answer in
             guard let id = json(["request_user_input_async", callId, answer.index] as [Any]) else { return nil }
@@ -25,15 +25,15 @@ enum CodexAppIPC {
         return "<send_user_message_question_reply>\n\(body)\n</send_user_message_question_reply>"
     }
 
-    /// Sends `text` as the user's message in a thread the app holds: into the turn that is
-    /// running, or as a new turn when none is. Blocks; call off the main thread.
+    /// 앱이 보유한 스레드에 `text`를 사용자 메시지로 보낸다: 진행 중인 턴에 넣고,
+    /// 진행 중인 턴이 없으면 새 턴으로 보낸다. 블로킹이므로 메인 스레드 밖에서 호출한다.
     ///
-    /// The running turn is tried first. Codex can ask and keep working, and a message sent as a
-    /// new turn while it works is folded into that turn by the app-server, but the app's window
-    /// has already drawn a turn of its own for it, which then never ends: the answer shows a
-    /// second time under Codex's reply with "생각 중" below it and the composer stuck on Stop
-    /// (GitHub issue #1; reproduced 2026-11-15 on the app 26.1106). The window answers a steer
-    /// for a thread whose turn has ended with an error at once, sending nothing.
+    /// 진행 중인 턴을 먼저 시도한다. Codex는 질문을 하면서 계속 작업할 수 있는데, 작업 중에
+    /// 새 턴으로 보낸 메시지는 app-server가 그 턴에 합쳐 버리지만, 앱 창은 이미 그 메시지를 위한
+    /// 별도 턴을 그려 놓은 상태라 그 턴이 끝나지 않는다: 답변이 Codex의 응답 아래에 한 번 더
+    /// 나타나고 그 밑에 "생각 중"이 뜨며 입력창이 Stop에 걸린 채 남는다
+    /// (GitHub issue #1; 2026-11-15 앱 26.1106에서 재현). 턴이 이미 오류로 끝난 스레드에 대한
+    /// steer는 창이 즉시 오류로 응답하며 아무것도 보내지 않는다.
     static func sendMessage(threadId: String, text: String,
                             socketPath: String = NSHomeDirectory() + "/.codex/ipc/ipc.sock") -> Outcome {
         let fd = connect(to: socketPath)
@@ -55,8 +55,8 @@ enum CodexAppIPC {
             return (true, response(to: id, from: fd))
         }
 
-        // `restoreMessage` is what the window would put back in its composer if the steer failed;
-        // it reads `context` from it, so that has to be there.
+        // `restoreMessage`는 steer가 실패하면 창이 입력창에 되돌려 놓을 내용이다.
+        // 창은 거기서 `context`를 읽으므로 반드시 있어야 한다.
         let steer = request("thread-follower-steer-turn", version: 1, [
             "conversationId": threadId, "clientUserMessageId": messageId, "input": input,
             "attachments": [Any](),
@@ -65,10 +65,10 @@ enum CodexAppIPC {
         guard steer.sent else { return .refused }
         guard let steered = steer.answer else { return .unknown }
         if steered["resultType"] as? String == "success" { return .accepted }
-        // No window holds the thread: a new turn would be refused the same way, 10s later.
+        // 스레드를 가진 창이 없다: 새 턴도 같은 식으로, 10초 뒤에 거절된다.
         if (steered["error"] as? String)?.contains("no-client-found") == true { return .refused }
 
-        // No turn is running (or the app no longer takes this steer): a turn of its own.
+        // 진행 중인 턴이 없다(또는 앱이 더 이상 이 steer를 받지 않는다): 별도의 새 턴으로 보낸다.
         let start = request("thread-follower-start-turn", version: 2, [
             "conversationId": threadId,
             "turnStart": ["request": ["threadId": threadId, "input": input, "clientUserMessageId": messageId],
@@ -84,7 +84,7 @@ enum CodexAppIPC {
         return String(data: data, encoding: .utf8)
     }
 
-    /// A connected Unix socket, or -1. `timeout` bounds each read and write, in seconds.
+    /// 연결된 Unix 소켓, 또는 -1. `timeout`은 각 읽기·쓰기를 초 단위로 제한한다.
     static func connect(to path: String, timeout seconds: Int = 12) -> Int32 {
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -94,8 +94,8 @@ enum CodexAppIPC {
 
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return -1 }
-        // The default is for the app's socket: it answers for a thread it holds in well under a
-        // second, but its router waits 10s before saying that no window holds the thread
+        // 기본값은 앱 소켓에 맞춘 것이다: 앱은 자신이 가진 스레드에는 1초도 안 되어 응답하지만,
+        // 라우터는 어떤 창도 그 스레드를 갖고 있지 않다고 알려 주기까지 10초를 기다린다
         // ("no-client-found").
         var timeout = timeval(tv_sec: seconds, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
@@ -130,10 +130,10 @@ enum CodexAppIPC {
         }
     }
 
-    /// Reads frames until the response to `requestId`. The app's router also asks every client
-    /// whether it can handle other clients' requests; this one never can.
+    /// `requestId`에 대한 응답이 올 때까지 프레임을 읽는다. 앱의 라우터는 다른 클라이언트의 요청을
+    /// 처리할 수 있는지 모든 클라이언트에게도 묻는데, 이 클라이언트는 절대 처리할 수 없다.
     private static func response(to requestId: String, from fd: Int32) -> [String: Any]? {
-        // Broadcasts for other clients pass by here; a few are enough to tell a busy socket from a dead one.
+        // 다른 클라이언트용 브로드캐스트는 여기서 지나간다. 몇 개면 바쁜 소켓과 죽은 소켓을 구분하기에 충분하다.
         for _ in 0..<64 {
             guard let header = read(4, from: fd) else { return nil }
             let length = header.withUnsafeBytes { Int($0.loadUnaligned(as: UInt32.self)) }

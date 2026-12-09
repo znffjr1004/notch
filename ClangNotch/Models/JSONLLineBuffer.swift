@@ -1,6 +1,6 @@
 import Foundation
 
-/// A file-system event can stop in the middle of JSON or a UTF-8 character.
+/// 파일 시스템 이벤트는 JSON이나 UTF-8 문자 중간에서 멈출 수 있다.
 struct JSONLLineBuffer {
     private var pending = Data()
 

@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// The 조절창: a BetterDisplay-style pill with the device name, a value badge, and a bar
-/// between a small and a large icon with 16 step ticks underneath.
+/// 조절창: BetterDisplay 스타일의 알약 모양으로, 기기 이름과 값 배지, 작은 아이콘과 큰
+/// 아이콘 사이의 바, 그 아래 16개 단계 눈금을 담는다.
 ///
-/// Matches BetterDisplay's GlassOSD (read off its binary, 2026-10-14): clear Liquid Glass with
-/// a 40% black tint on a 24pt continuous rounded rectangle, a blur-in/blur-out entrance,
-/// rolling digits and a springy bar, and the end icon bouncing when a key is pressed again at
-/// the limit. The glass only stays clear because `ActiveLookingPanel` draws as active.
+/// BetterDisplay의 GlassOSD를 따른다(바이너리에서 읽어냄, 2026-10-14): 24pt 연속 둥근
+/// 사각형 위에 40% 검정 틴트를 입힌 투명 Liquid Glass, 블러 인/아웃 등장, 굴러가는 숫자와
+/// 탄성 있는 바, 한계에서 키를 다시 누르면 튕기는 끝 아이콘. 유리는 `ActiveLookingPanel`이
+/// 활성 상태처럼 그리는 덕에만 투명하게 유지된다.
 struct SystemControlOSDView: View {
     @ObservedObject var osd: SystemControlOSD
 
@@ -21,8 +21,7 @@ struct SystemControlOSDView: View {
     private var content: some View {
         if #available(macOS 26, *) {
             if osd.shown, let reading = osd.reading {
-                // Glass behind the content; a GlassEffectContainer would fold the content into
-                // the glass and blur it.
+                // 콘텐츠 뒤의 유리. GlassEffectContainer를 쓰면 콘텐츠가 유리에 접혀 들어가 흐려진다.
                 pill(reading)
                     .background {
                         Self.shape.fill(.clear).glassEffect(.clear.tint(.black.opacity(0.4)), in: Self.shape)
@@ -38,8 +37,8 @@ struct SystemControlOSDView: View {
 
     private static let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
 
-    // Sizes measured off BetterDisplay's OSD at 2x (2026-10-14): title cap height 8.5pt,
-    // badge digits 6.5pt in a 16pt capsule 9pt below the top, 5pt bar centered 40.5pt down.
+    // 2x에서 BetterDisplay OSD로부터 측정한 크기(2026-10-14): 제목 대문자 높이 8.5pt,
+    // 배지 숫자 6.5pt(맨 위에서 9pt 아래의 16pt 캡슐 안), 5pt 바는 40.5pt 아래 중앙.
     private func pill(_ reading: SystemControlReading) -> some View {
         let icons = icons(for: reading.kind)
         return VStack(spacing: 0) {
@@ -52,7 +51,7 @@ struct SystemControlOSDView: View {
             .frame(height: 16)
             .frame(maxWidth: .infinity)
             .overlay(alignment: .leading) {
-                // 출력 기기 아이콘, over the bar's small icon.
+                // 출력 기기 아이콘. 바의 작은 아이콘 위에 놓인다.
                 if let symbol = reading.device {
                     Image(systemName: symbol)
                         .font(.system(size: 13, weight: .medium))
@@ -86,8 +85,7 @@ struct SystemControlOSDView: View {
         .frame(width: SystemControlOSD.pillSize.width, height: SystemControlOSD.pillSize.height, alignment: .top)
     }
 
-    /// Fixed to the widest value of its kind, so the capsule never changes size while the
-    /// digits roll.
+    /// 해당 종류에서 가장 넓은 값에 맞춰 고정해, 숫자가 굴러가는 동안 캡슐 크기가 변하지 않는다.
     private func badge(_ reading: SystemControlReading) -> some View {
         ZStack {
             ForEach(widestBadges(for: reading), id: \.self) { Text($0).hidden() }
@@ -103,7 +101,7 @@ struct SystemControlOSDView: View {
         .fixedSize()
     }
 
-    /// 기기 배터리: slightly dimmed so it reads as a side note to the volume.
+    /// 기기 배터리: 볼륨에 곁들이는 참고 정보처럼 읽히도록 약간 흐리게 한다.
     private func battery(_ level: Int) -> some View {
         HStack(spacing: 3) {
             Image(systemName: Self.batterySymbol(level))
@@ -144,7 +142,7 @@ struct SystemControlOSDView: View {
             }
         }
         .frame(height: 5)
-        // The 16 step ticks hang just below the bar without moving it off the icons' center.
+        // 16개 단계 눈금은 바를 아이콘 중심에서 벗어나게 하지 않고 바로 아래에 걸린다.
         .overlay(alignment: .top) {
             HStack(spacing: 0) {
                 ForEach(0..<17, id: \.self) { index in
@@ -166,7 +164,7 @@ struct SystemControlOSDView: View {
     }
 }
 
-/// Stand-in for the glass materialize animation: comes in blurred, slightly small and clear.
+/// 유리 materialize 애니메이션의 대체: 흐릿하고 약간 작으며 투명한 상태로 들어온다.
 private struct Materialize: ViewModifier {
     let progress: Double
 

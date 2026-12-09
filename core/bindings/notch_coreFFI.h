@@ -243,11 +243,6 @@ typedef void (*UniffiForeignFutureCompleteVoid)(uint64_t, UniffiForeignFutureRes
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_FN_FUNC_CORE_GREETING
-#define UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_FN_FUNC_CORE_GREETING
-RustBuffer uniffi_notch_core_fn_func_core_greeting(RustBuffer name, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_FN_FUNC_SHELF_ADD
 #define UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_FN_FUNC_SHELF_ADD
 RustBuffer uniffi_notch_core_fn_func_shelf_add(RustBuffer store, RustBuffer paths, RustCallStatus *_Nonnull out_status
@@ -526,12 +521,6 @@ void ffi_notch_core_rust_future_free_void(uint64_t handle
 #ifndef UNIFFI_FFIDEF_FFI_NOTCH_CORE_RUST_FUTURE_COMPLETE_VOID
 #define UNIFFI_FFIDEF_FFI_NOTCH_CORE_RUST_FUTURE_COMPLETE_VOID
 void ffi_notch_core_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_CHECKSUM_FUNC_CORE_GREETING
-#define UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_CHECKSUM_FUNC_CORE_GREETING
-uint16_t uniffi_notch_core_checksum_func_core_greeting(void
-    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_NOTCH_CORE_CHECKSUM_FUNC_SHELF_ADD

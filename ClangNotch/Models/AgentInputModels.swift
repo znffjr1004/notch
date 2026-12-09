@@ -13,15 +13,15 @@ struct AgentInputQuestion: Equatable {
 }
 
 
-/// A turn that just finished normally; the 완료 드롭다운 shows it and the Done wing opens its session.
+/// 방금 정상적으로 끝난 턴; 완료 드롭다운이 이를 보여 주고 Done 날개가 그 세션을 연다.
 struct CompletedTurn: Equatable {
     let id = UUID()
     let sessionId: String
-    /// The final answer text as written; `headline` is what the dropdown shows.
+    /// 쓰인 그대로의 최종 답변 텍스트; `headline`은 드롭다운이 보여 주는 것.
     let answer: String
     let elapsed: TimeInterval?
 
-    /// First line of the answer that has words in it, with Markdown markers stripped.
+    /// 답변에서 글자가 있는 첫 줄, Markdown 표시는 제거.
     var headline: String? {
         for line in answer.split(whereSeparator: \.isNewline) {
             let text = line.trimmingCharacters(in: CharacterSet(charactersIn: "#*>-`_ \t"))
@@ -31,8 +31,8 @@ struct CompletedTurn: Equatable {
     }
 }
 
-/// What an editing tool changed, for the 세션 화면's diff: the removed and added lines,
-/// taken from the tool's own input (no file is read), capped so history stays small.
+/// 편집 도구가 바꾼 것, 세션 화면의 diff용: 삭제한 줄과 추가한 줄,
+/// 도구 자체의 입력에서 가져오며(파일을 읽지 않음) 기록이 작게 유지되도록 상한을 둔다.
 struct ToolChange: Equatable {
     enum Kind { case removed, added }
 
@@ -47,7 +47,7 @@ struct ToolChange: Equatable {
     static let maxLines = 60
     private static let maxLineLength = 200
 
-    /// Claude's Edit, MultiEdit and Write.
+    /// Claude의 Edit, MultiEdit, Write.
     static func claude(toolName: String, input: Any?) -> ToolChange? {
         guard let input = input as? [String: Any], let path = input["file_path"] as? String else { return nil }
         var lines: [Line] = []
@@ -66,9 +66,9 @@ struct ToolChange: Equatable {
         return make(file: path, lines: lines)
     }
 
-    /// Codex's patch: `*** Update File:` headers and +/- lines. Newer Codex calls it from
-    /// inside an `exec` script (`tools.apply_patch("*** Begin Patch\\n…")`), escaped as a
-    /// string literal, so the patch is cut out and unescaped first.
+    /// Codex의 패치: `*** Update File:` 헤더와 +/- 줄. 최신 Codex는
+    /// `exec` 스크립트 안에서(`tools.apply_patch("*** Begin Patch\\n…")`) 호출하며, 문자열 리터럴로 이스케이프되므로
+    /// 패치를 잘라내어 먼저 이스케이프를 푼다.
     static func patch(_ text: String) -> ToolChange? {
         guard let start = text.range(of: "*** Begin Patch") else { return nil }
         var body = String(text[start.lowerBound...])

@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-/// Only sign-in uses WebKit. Its private persistent profile never accesses Safari's cookies.
+/// 로그인에만 WebKit 을 쓴다. 비공개 영구 프로필은 Safari 의 쿠키에 접근하지 않는다.
 @MainActor
 final class TWorldLoginWindow: NSObject, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate {
     static let profileID = UUID(uuidString: "CF39EEA1-589E-47C6-944B-74DAD045D923")!

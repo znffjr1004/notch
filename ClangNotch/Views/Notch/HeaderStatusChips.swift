@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// Right side of the open-notch header, before the buttons: the tethering warning and the
-/// pinned devices' battery levels, each a small capsule. When they don't fit beside the
-/// 요약 줄 they shrink step by step: the warning drops its words, earbuds show only their
-/// lower side, then devices from the end fold into a "+N" capsule.
+/// 열린 노치 헤더의 오른쪽, 버튼 앞: 테더링 경고와 고정한 기기의 배터리 잔량이며 각각 작은
+/// 캡슐이다. 요약 줄 옆에 다 들어가지 않으면 단계적으로 줄어든다: 경고는 글자를 떼고,
+/// 이어폰은 낮은 쪽만 보여 주고, 그다음 끝에서부터 기기들이 "+N" 캡슐로 접힌다.
 struct HeaderStatusChips: View {
     @ObservedObject private var battery = BatteryManager.shared
     @ObservedObject private var settings = AppSettings.shared
@@ -15,7 +14,7 @@ struct HeaderStatusChips: View {
         var shown: Int
     }
 
-    /// The pinned devices that are connected, in the order the user set.
+    /// 연결된 고정 기기로, 사용자가 정한 순서다.
     private var devices: [BatteryDevice] {
         settings.headerBatteryDeviceIDs.split(separator: "\n").compactMap { id in
             battery.devices.first { $0.id == id && $0.isConnected }
@@ -37,8 +36,8 @@ struct HeaderStatusChips: View {
                 }
             }
         } else {
-            // Something must stay here: an empty body drops the caller's flexible frame
-            // with it, and the header buttons slid to the middle.
+            // 무언가는 여기에 남아야 한다: 비어 있는 body는 호출한 쪽의 flexible 프레임까지
+            // 함께 떨어뜨려서 헤더 버튼이 가운데로 밀렸다.
             Color.clear.frame(height: 0)
         }
     }
@@ -56,7 +55,7 @@ struct HeaderStatusChips: View {
                     .modifier(HeaderChip())
                     .help(hidden.map { "\($0.name) \($0.displayLevel)%" }.joined(separator: "\n"))
             }
-            // Sets the chips apart from the header buttons.
+            // 칩을 헤더 버튼에서 떼어 놓는다.
             Rectangle()
                 .fill(NotchPalette.ink.opacity(0.14))
                 .frame(width: 1, height: 14)
@@ -85,8 +84,8 @@ struct HeaderStatusChips: View {
             Image(systemName: device.compactSymbol)
                 .font(.system(size: 11))
                 .foregroundColor(NotchPalette.ink.opacity(0.6))
-            // Earbuds caught separately show L and R, so one running down first is visible.
-            // One side caught: the icon already says which, so just the level.
+            // 따로 잡힌 이어폰은 L과 R을 보여 주므로 먼저 떨어지는 쪽이 보인다.
+            // 한쪽만 잡힘: 아이콘이 이미 어느 쪽인지 알려 주므로 잔량만 보인다.
             let earbuds = device.parts.filter { $0.label == "L" || $0.label == "R" }
             if splitEarbuds && earbuds.count == 2 {
                 ForEach(earbuds, id: \.label) { part in

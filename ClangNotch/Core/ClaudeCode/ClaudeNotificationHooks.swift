@@ -1,16 +1,16 @@
 import Foundation
 
-/// Adds the `Notification` hook that tells the notch a session is waiting for an approval or
-/// for input (`ClaudeCodeManager.handleNotificationHook`): the "Needs OK" wing and the
-/// NEEDS YOU 카드. Everything else in `~/.claude/settings.json` stays as it was.
+/// 세션이 승인이나 입력을 기다린다고 notch에 알리는 `Notification` 훅을 추가한다
+/// (`ClaudeCodeManager.handleNotificationHook`): "Needs OK" 윙과 NEEDS YOU 카드가 이것으로 뜬다.
+/// `~/.claude/settings.json`의 나머지는 그대로 둔다.
 ///
-/// Until 2026-11-13 this hook was only ever put there by hand, so a fresh install showed
-/// neither for an approval.
+/// 2026-11-13까지 이 훅은 사람이 직접 넣어야만 들어갔기 때문에, 새로 설치하면 승인 시 둘 다
+/// 표시되지 않았다.
 enum ClaudeNotificationHooks {
     static let marker = "# ClangNotch Notification"
 
-    /// `types` are the notification kinds the notch acts on; they become the matcher, so
-    /// Claude Code runs the hook for those only.
+    /// `types`는 notch가 반응하는 알림 종류이며 matcher가 된다. 그래서 Claude Code는 이 종류에
+    /// 대해서만 훅을 실행한다.
     static func install(in file: URL, port: UInt16, types: [String]) throws {
         let existing = FileManager.default.fileExists(atPath: file.path) ? try Data(contentsOf: file) : nil
         var settings: [String: Any] = [:]
@@ -38,8 +38,8 @@ enum ClaudeNotificationHooks {
                         changed = true
                     }
                 } else if current.contains("/claude-hook") {
-                    // A hook set up by hand already posts here: a second one would report
-                    // every prompt twice. It is the user's, so it is left as it is.
+                    // 직접 만든 훅이 이미 여기로 보내고 있다. 두 번째 훅을 넣으면 프롬프트마다 두 번 보고된다.
+                    // 사용자의 것이므로 그대로 둔다.
                     installed = true
                 }
             }

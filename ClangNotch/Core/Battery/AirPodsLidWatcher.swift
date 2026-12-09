@@ -1,37 +1,37 @@
 import CoreBluetooth
 import IOBluetooth
 
-/// Drops the 에어팟 드롭다운 the moment an AirPods case opens, as an iPhone does, and folds it
-/// when the case closes. A case broadcasts a BLE "proximity" advertisement (Apple type 0x07)
-/// while it is open; its plain part carries the model, battery tenths and a lid byte.
+/// 에어팟 케이스가 열리는 순간 iPhone처럼 에어팟 드롭다운을 내리고, 케이스가
+/// 닫히면 접는다. 케이스는 열려 있는 동안 BLE "proximity" 광고(Apple 타입 0x07)를
+/// 송출하며, 평문 부분에 모델, 배터리 십 단위, 뚜껑 바이트가 담겨 있다.
 ///
-/// Whose case it is shows in the frame's last 16 bytes. They are encrypted with a key the
-/// AirPods give their owner's devices, and the Mac hands our own pairs' frames over already
-/// decrypted, a stranger's as sent (2026-11-14: 482 frames of our Pro and Max all read, none of
-/// 2,652 from other people's; none of the MobileBluetooth keychain keys decrypted them on
-/// 2026-11-09, which was tried on bytes that may have been plain already). A frame whose tail
-/// reads is ours (`claim`), and from then on only such frames count for that pair.
+/// 누구의 케이스인지는 프레임의 마지막 16바이트에 드러난다. 이 부분은 AirPods가 주인의
+/// 기기에 주는 키로 암호화되어 있는데, Mac은 우리 쪽 페어의 프레임은 이미 복호화된 상태로,
+/// 타인의 프레임은 전송된 그대로 넘겨준다(2026-11-14: 우리 Pro와 Max의 프레임 482개는 모두
+/// 읽혔고 타인의 2,652개는 하나도 읽히지 않았다. 2026-11-09에는 MobileBluetooth 키체인의
+/// 키 중 어느 것으로도 복호화되지 않았는데, 이미 평문이었을지 모르는 바이트로 시험한 것이다).
+/// 꼬리가 읽히는 프레임은 우리 것(`claim`)이며, 이후 그 페어에는 그런 프레임만 인정한다.
 ///
-/// A pair whose tail has never read here (another model, another macOS, AirPods of another
-/// account) is told the old way, by fingerprint: the model of one of our paired AirPods, its
-/// left/right/case tenths matching what BatteryManager last saw for it, and close range.
-/// Other people's AirPods pass that too, so each peripheral keeps its own lid and ear state, and
-/// once the Mac has connected to a pair right after a peripheral showed an opening, only that
-/// peripheral counts as the pair (`owners`).
+/// 여기서 꼬리가 한 번도 읽힌 적 없는 페어(다른 모델, 다른 macOS, 다른 계정의 AirPods)는
+/// 예전 방식, 즉 지문으로 판별한다: 페어링된 우리 AirPods 중 하나의 모델이고, 왼쪽/오른쪽/케이스
+/// 십 단위가 BatteryManager가 마지막으로 본 값과 일치하며, 가까운 거리여야 한다.
+/// 타인의 AirPods도 이를 통과하므로 각 주변기기가 자기 뚜껑·귀 상태를 따로 유지하고,
+/// 어떤 주변기기가 열림을 보인 직후 Mac이 한 페어에 연결되면 그 주변기기만
+/// 그 페어로 인정한다(`owners`).
 ///
-/// Scanning runs 1 s in every 3 (nonstop measured about 4.5% of a core; 2 s in 10 missed
-/// openings) while one of our AirPods is paired but not connected or not fully worn, and 1 s
-/// in 10 once every pair is connected and fully worn. Closing is read from the lid byte, and from the disconnection.
+/// 스캔은 우리 AirPods 중 하나가 페어링되었으나 연결되지 않았거나 완전히 착용되지 않은 동안
+/// 3초 중 1초 동안 실행하고(논스톱은 코어의 약 4.5%로 측정되었고, 10초 중 2초는 열림을
+/// 놓쳤다), 모든 페어가 연결되어 완전히 착용되면 10초 중 1초로 줄인다. 닫힘은 뚜껑 바이트와 연결 해제로 읽는다.
 @MainActor
 final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
     static let shared = AirPodsLidWatcher()
 
     private override init() {
         super.init()
-        // A pair proven before this launch is taken to be around until an hour shows otherwise.
+        // 이번 실행 이전에 입증된 페어는 한 시간이 지나 달라지기 전까지 근처에 있다고 본다.
         heard = owners.mapValues { _ in Date() }
-        // 설정 › 기능 › 에어팟 연결 알림 (or 배터리 잔량) switched: start or stop scanning now,
-        // not at the next Bluetooth change.
+        // 설정 › 기능 › 에어팟 연결 알림(또는 배터리 잔량)이 바뀌었다: 다음 Bluetooth 변경을 기다리지 않고
+        // 지금 스캔을 시작하거나 멈춘다.
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 let settings = AppSettings.shared
@@ -53,65 +53,65 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
     private var cycleWork: DispatchWorkItem?
     private static let scanSeconds: TimeInterval = 1
     private static let pauseSeconds: TimeInterval = 2
-    /// Advertisements arrive here and only AirPods frames in range go on to the main thread.
+    /// 광고가 여기로 들어오며, 범위 안의 AirPods 프레임만 메인 스레드로 넘어간다.
     private let queue = DispatchQueue(label: "AirPodsLidWatcher", qos: .utility)
 
-    /// What one peripheral last said. Kept per peripheral, not per pair: where many people carry
-    /// AirPods, another pair of our model passes the fingerprint, and its frames mixed into ours
-    /// turned a lid we had just shut back into an open one, dropping the card again (2026-11-10:
-    /// 40 other pairs heard in half an hour, several nearer than `nearRSSI`).
+    /// 한 주변기기가 마지막으로 말한 것. 페어별이 아니라 주변기기별로 보관한다: 사람이 많아
+    /// AirPods를 들고 다니는 곳에서는 우리와 같은 모델의 다른 페어가 지문을 통과하고, 그 프레임이
+    /// 우리 것에 섞이면 방금 닫은 뚜껑이 다시 열린 것으로 바뀌어 카드가 또 내려왔다(2026-11-10:
+    /// 반 시간 동안 다른 페어 40개가 들렸고, 그중 여럿은 `nearRSSI`보다 가까웠다).
     private struct Sighting {
         let address: String
         var at: Date
         var lidShut = false
-        /// Buds in an ear; 1 for a Max on a head.
+        /// 귀에 있는 버드 수. Max를 머리에 썼으면 1.
         var inEar: Int
-        /// Buds out of the case.
+        /// 케이스 밖에 있는 버드.
         var out = 0
-        /// Which buds sit in the case, where they charge.
+        /// 케이스 안에 있어 충전 중인 버드.
         var leftIn = false
         var rightIn = false
-        /// The last frame that said the lid is open.
+        /// 뚜껑이 열렸다고 알린 마지막 프레임.
         var openSeenAt: Date?
-        /// Most buds in the ears since the lid last moved or a bud left or went back into the case.
+        /// 뚜껑이 마지막으로 움직이거나 버드가 빠지거나 케이스에 다시 들어간 뒤로 귀에 있던 버드의 최대 수.
         var wornPeak = 0
     }
     private var sightings: [UUID: Sighting] = [:]
 
-    /// The peripheral proven to be each pair, by address. Our AirPods come under the identifier
-    /// the Mac keeps for the paired device (the Pro's proof is the one bluetoothd logs with its
-    /// serial numbers, 2026-11-10). A stranger's identifier changes with its address.
+    /// 각 페어로 입증된 주변기기를 주소별로 보관한다. 우리 AirPods는 Mac이 페어링된 기기에
+    /// 부여하는 식별자로 나타난다(Pro의 증거는 bluetoothd가 시리얼 번호와 함께
+    /// 로그에 남기는 것, 2026-11-10). 타인의 식별자는 주소가 바뀌면 함께 바뀐다.
     private var owners: [String: UUID] = (UserDefaults.standard.dictionary(forKey: AirPodsLidWatcher.ownersKey)
         as? [String: String] ?? [:]).compactMapValues(UUID.init)
     private static let ownersKey = "airPodsPeripheralIDs"
-    /// When each pair's tail last read as ours, by address. Kept across launches, so a stranger
-    /// can't pass by fingerprint before our pair first speaks.
+    /// 각 페어의 꼬리가 마지막으로 우리 것으로 읽힌 시각을 주소별로 보관한다. 실행 간에 유지되므로
+    /// 우리 페어가 처음 말하기 전에 타인이 지문으로 통과할 수 없다.
     private var readAt: [String: Date] = UserDefaults.standard.dictionary(forKey: AirPodsLidWatcher.readAtKey)
         as? [String: Date] ?? [:]
     private static let readAtKey = "airPodsTailReadAt"
     private var readSavedAt = Date.distantPast
-    /// A pair that hasn't read for this long is told by fingerprint again: should the Mac stop
-    /// decrypting its frames, the card would otherwise never drop for it.
+    /// 이 시간 동안 읽히지 않은 페어는 다시 지문으로 판별한다: Mac이 그 프레임을
+    /// 복호화하지 않게 되면 그 페어에 대해 카드가 영영 내려오지 않기 때문이다.
     private static let readLapse: TimeInterval = 7 * 86400
-    /// When each proven pair last gave a sign of being here: a frame from its peripheral, or
-    /// the Mac losing it after a spell of not listening.
+    /// 입증된 각 페어가 여기에 있다는 신호를 마지막으로 보인 시각: 그 주변기기의 프레임, 또는
+    /// 한동안 듣지 않은 뒤 Mac이 그것을 놓친 때.
     private var heard: [String: Date] = [:]
-    /// When a peripheral last showed an opening (lid open, bud in, Max on), and when the Mac last
-    /// connected to each pair. An opening with the connection right behind it proves the peripheral.
+    /// 주변기기가 열림을 마지막으로 보인 시각(뚜껑 열림, 버드 착용, Max 착용)과 Mac이 각 페어에
+    /// 마지막으로 연결한 시각. 열림 직후 연결이 이어지면 그 주변기기가 입증된다.
     private var openings: [UUID: (address: String, at: Date)] = [:]
     private var connections: [String: Date] = [:]
-    /// Max last known off the head, for a frame from a peripheral with no sighting of its own.
+    /// Max가 머리에서 벗겨진 것으로 마지막에 알려진 상태. 자체 관측이 없는 주변기기의 프레임에 쓴다.
     private var takenOff: Set<String> = []
 
-    /// Ours read -51…-78 at the desk, often -67…-75 for the first frames after opening; another
-    /// Pro 2 in the room read -92…-104 (2026-11-09).
+    /// 우리 것은 책상에서 -51…-78, 열린 직후 첫 프레임들은 흔히 -67…-75로 읽혔다. 방 안의 다른
+    /// Pro 2는 -92…-104로 읽혔다 (2026-11-09).
     private static let nearRSSI = -82
 
-    /// Every pair connected and fully worn: nothing to drop for, so the scan only checks in.
+    /// 모든 페어가 연결되어 완전히 착용됨: 내릴 카드가 없으므로 스캔은 확인만 한다.
     private var slow = false
     private static let slowPauseSeconds: TimeInterval = 9
 
-    /// Called once IOBluetooth is up, and on every connect / disconnect.
+    /// IOBluetooth가 올라온 뒤, 그리고 연결/해제 때마다 호출된다.
     func reevaluate() {
         let settings = AppSettings.shared
         let paired = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []).compactMap { device -> Paired? in
@@ -121,25 +121,25 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
         }
         let enabled = settings.enableAirPodsDropdown && settings.enableBattery && !DemoMode.isActive
         candidates = enabled ? paired : []
-        // Keep listening until every one of our AirPods is connected and fully worn: both buds in
-        // (the second bud and a case reopened while still connected show up only here), or the Max on.
-        // Only a proven peripheral's word counts: a stranger's worn pair would stop the scan for ours.
+        // 우리 AirPods가 모두 연결되어 완전히 착용될 때까지 계속 듣는다: 버드 둘 다 귀에
+        // (두 번째 버드가 들어가는 것과, 연결된 채 다시 열린 케이스는 여기서만 보인다), 또는 Max를 썼을 때.
+        // 입증된 주변기기의 말만 인정한다: 타인이 착용한 페어 때문에 우리 스캔이 멈출 수 있기 때문이다.
         let connected = Set((IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? [])
             .filter { $0.isConnected() }.compactMap(\.addressString))
         let needsScan = enabled && paired.contains { p in
             guard connected.contains(p.address) else { return true }
             guard AirPodsArt.kind(for: p.productID) == .headphones else { return said(p.address)?.inEar != 2 }
-            // A Max coming off folds its card, and only the scan sees that. It matters while the
-            // card stays up (자동으로 접기 off); otherwise the card is long gone by then.
+            // Max를 벗으면 카드가 접히는데, 이는 스캔만 알 수 있다. 카드가
+            // 떠 있는 동안(자동으로 접기 off) 중요하며, 그렇지 않으면 그때는 카드가 이미 사라진 뒤다.
             return said(p.address)?.inEar != 1 || !settings.airPodsDropdownAutoHide
         }
         if candidates.isEmpty {
             stop()
             return
         }
-        // Fully worn the scan used to stop, and a bud going back into the case went unseen: the
-        // pair stayed "both worn", nothing scanned, and the next opening dropped no card
-        // (2026-11-12). It goes on at 1 s in 10 instead.
+        // 완전히 착용되면 스캔이 멈추곤 했고, 버드가 케이스에 다시 들어가도 보이지 않았다:
+        // 페어는 "둘 다 착용" 상태로 남고 아무것도 스캔하지 않아 다음 열림에 카드가 내려오지
+        // 않았다(2026-11-12). 대신 10초 중 1초로 계속한다.
         let wasSlow = slow
         slow = !needsScan
         if wasSlow, !slow, !scanning {
@@ -160,9 +160,9 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
         scanning = false
     }
 
-    /// While a case of ours stands open (up to a minute from its opening), and for 15 s after one
-    /// of ours connects, the scan runs nonstop, so the lid shutting or a Max going on shows
-    /// within a frame instead of the next 1 s window.
+    /// 우리 케이스가 열려 있는 동안(열린 시점부터 최대 1분), 그리고 우리 기기가 연결된 뒤 15초 동안
+    /// 스캔을 논스톱으로 실행하므로, 뚜껑이 닫히거나 Max를 쓰는 것이 다음 1초 창이 아니라
+    /// 한 프레임 안에 보인다.
     private var listensNonstop: Bool {
         if Self.traceAll { return true }
         if let at = lastConnection, Date().timeIntervalSince(at) < 15 { return true }
@@ -171,12 +171,12 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
     }
     private var lastOpening: Date?
 
-    /// 1 s on, 2 s off. An opening case sends frames fast for several seconds, so a 2 s gap
-    /// still catches it (2 s on / 8 s off missed openings, 2026-11-09).
+    /// 1초 켜고 2초 끈다. 열리는 케이스는 몇 초 동안 프레임을 빠르게 보내므로 2초 공백이
+    /// 있어도 잡힌다(2초 켜고 8초 끄면 열림을 놓쳤다, 2026-11-09).
     private func cycle() {
         guard let central, central.state == .poweredOn, !candidates.isEmpty, cycleWork == nil else { return }
-        // Without duplicates a scan reports our pair once (both buds share one peripheral), so
-        // a nonstop scan has to allow them.
+        // 중복 허용 없이는 스캔이 우리 페어를 한 번만 보고한다(두 버드가 한 주변기기를 공유하므로),
+        // 그래서 논스톱 스캔은 중복을 허용해야 한다.
         let nonstop = listensNonstop
         central.scanForPeripherals(withServices: nil,
                                    options: nonstop ? [CBCentralManagerScanOptionAllowDuplicatesKey: true] : nil)
@@ -216,7 +216,7 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
         DispatchQueue.main.async { MainActor.assumeIsolated { self.handle(bytes, from: id) } }
     }
 
-    // MARK: - Matching
+    // MARK: - 매칭
 
     private func handle(_ b: [UInt8], from id: UUID) {
         let model = UInt16(b[5]) | UInt16(b[6]) << 8
@@ -225,9 +225,9 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
             return
         }
         let left = Int(b[8] >> 4), right = Int(b[8] & 0x0F), caseTenths = Int(b[9] & 0x0F)
-        // The proven peripheral needs no fingerprint: its levels may have moved since
-        // BatteryManager last read them (used with the iPhone for an afternoon). Anyone else
-        // passes by fingerprint, for a pair still unproven before one that has its peripheral.
+        // 입증된 주변기기는 지문이 필요 없다: 마지막으로 BatteryManager가 읽은 뒤 잔량이
+        // 바뀌었을 수 있다(오후 내내 iPhone과 함께 썼을 때). 그 외에는 모두
+        // 지문으로 통과시킨다. 주변기기가 입증된 페어보다 앞서는, 아직 입증되지 않은 페어를 위해서다.
         let fits: (Paired) -> Bool = { $0.productID == model && self.matches($0.address, left, right, caseTenths) }
         let (read, guessed) = claim(b, model: model, from: id)
         guard let ours = read
@@ -236,54 +236,54 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
                 ?? guessed.first(where: fits)
         else { return }
 
-        // Lid byte bit 3 is set while the lid is shut (32/33 open → 3B/3C shut → 34 open, measured
-        // 2026-11-09). Status bit 1 is set while a bud is in an ear (51 → 53). Both buds advertise
-        // in turn with their own counters, but these bits agree.
+        // 뚜껑 바이트의 비트 3은 뚜껑이 닫혀 있는 동안 켜진다(32/33 열림 → 3B/3C 닫힘 → 34 열림,
+        // 2026-11-09 측정). 상태 비트 1은 버드가 귀에 있는 동안 켜진다(51 → 53). 두 버드는
+        // 각자의 카운터로 번갈아 광고하지만 이 비트들은 서로 일치한다.
         let address = ours.address
-        // Each bud says whether it (0x02) and the other bud (0x08) are in an ear. Frames with 0x20
-        // clear come from the left bud, whose level is the high battery nibble (right bud in
-        // alone showed as left with the opposite reading, 2026-11-09).
+        // 각 버드는 자신(0x02)과 다른 버드(0x08)가 귀에 있는지 알려 준다. 0x20이
+        // 꺼진 프레임은 왼쪽 버드에서 온 것이며, 그 잔량은 배터리 상위 니블이다(오른쪽 버드만
+        // 귀에 있을 때 반대 값의 왼쪽으로 보였다, 2026-11-09).
         let leftSpeaking = b[7] & 0x20 == 0
-        // Status 0x02 means some bud is in an ear (both buds set it with one in: 53 and 33). Which
-        // buds are out of the case comes from the charging flags in the case byte's high nibble,
-        // from the sender's side: 0x2 it is charging, 0x1 the other is (B = both in the case,
-        // 9 / A = one out; 2026-11-09). A bud out of the case while some bud is in counts as in.
-        // With a bud out and the lid shut, the case is out of the buds' reach: the case level
-        // nibble reads 0xF and the charging flags say nothing (8F). The lid bit stays clear then,
-        // so this is how a lid shut on a bud in an ear shows (traced 2026-11-12: 98 / A8 with the
-        // lid open, 8F once shut, with one bud or both in the ears). Each bud's own ear bits are
-        // still right then: 0x02 it is in an ear, 0x08 the other is.
+        // 상태 0x02는 어느 한 버드가 귀에 있다는 뜻이다(한 버드만 들어도 둘 다 이 비트를 켠다: 53과 33). 어느
+        // 버드가 케이스 밖에 있는지는 케이스 바이트 상위 니블의 충전 플래그로 알 수 있으며,
+        // 보내는 쪽 기준이다: 0x2는 자신이 충전 중, 0x1은 다른 쪽이 충전 중이다(B = 둘 다 케이스 안,
+        // 9 / A = 하나가 밖, 2026-11-09). 어느 한 버드가 귀에 있는 동안 케이스 밖의 버드는 귀에 있는 것으로 센다.
+        // 버드가 밖에 나와 있고 뚜껑이 닫히면 케이스가 버드의 도달 범위를 벗어난다: 케이스 잔량
+        // 니블이 0xF로 읽히고 충전 플래그는 아무것도 말하지 않는다(8F). 이때 뚜껑 비트는 계속 꺼져 있으므로
+        // 귀에 있는 버드 위로 뚜껑이 닫힌 것은 이렇게 드러난다(2026-11-12 추적: 뚜껑이 열렸을 때 98 / A8,
+        // 닫히면 8F. 버드가 하나든 둘 다든 귀에 있을 때). 그때도 각 버드 자신의 귀 비트는
+        // 여전히 맞다: 0x02는 자신이 귀에 있고, 0x08은 다른 쪽이 귀에 있다는 뜻이다.
         let caseOutOfReach = b[9] & 0x0F == 0x0F
         let anyInEar = b[7] & 0x02 != 0
         let flags = b[9] >> 4
-        // A bud speaking while the case is out of reach is out of it; the other is out if it is
-        // in an ear, else taken to be in the case.
+        // 케이스가 범위 밖인데 말하는 버드는 케이스 밖에 있다. 다른 버드는 귀에 있으면
+        // 밖에 있고, 아니면 케이스 안에 있는 것으로 본다.
         let thisOut = caseOutOfReach ? true : flags & 0x2 == 0
         let otherOut = caseOutOfReach ? b[7] & 0x08 != 0 : flags & 0x1 == 0
         let leftTenths = leftSpeaking ? Int(b[8] >> 4) : Int(b[8] & 0x0F)
         let rightTenths = leftSpeaking ? Int(b[8] & 0x0F) : Int(b[8] >> 4)
-        // With the case out of reach a bud left in it can't be heard: its level reads F. 0x20 still
-        // orders the levels then, but doesn't say which bud sends: the worn left bud sent 22 F8
-        // with the right bud in the shut case, its 8 matching the left's 82 % (2026-11-14; the
-        // 2026-11-12 trace read the same way), and the card showed the right bud with no level.
-        // So a lone F names the bud in the case.
+        // 케이스가 범위 밖이면 그 안에 남은 버드는 들리지 않는다: 잔량이 F로 읽힌다. 이때도 0x20이
+        // 잔량의 순서는 정하지만 어느 버드가 보내는지는 알려 주지 않는다: 착용한 왼쪽 버드가
+        // 오른쪽 버드가 닫힌 케이스에 있는 상태로 22 F8을 보냈고, 그 8이 왼쪽의 82 %와 일치했다(2026-11-14;
+        // 2026-11-12 추적도 같게 읽혔다). 카드는 잔량 없이 오른쪽 버드를 보여 줬다.
+        // 그래서 혼자 있는 F는 케이스 안에 있는 버드를 가리킨다.
         let unheard = caseOutOfReach && (leftTenths == 0xF) != (rightTenths == 0xF)
         let leftOut = unheard ? leftTenths != 0xF : leftSpeaking ? thisOut : otherOut
         let rightOut = unheard ? rightTenths != 0xF : leftSpeaking ? otherOut : thisOut
         let now = Date()
         let before = sightings[id]
-        // A frame after 10 s of silence is a fresh opening even if the closing frames were missed.
+        // 10초 동안 조용하다가 온 프레임은 닫힘 프레임을 놓쳤더라도 새로운 열림이다.
         let silent = before.map { now.timeIntervalSince($0.at) > 10 } ?? true
         let wasShut = silent ? true : before?.lidShut ?? true
         let outNow = (leftOut ? 1 : 0) + (rightOut ? 1 : 0)
-        // The lid bit (32/33 open, 3A/3B shut). With a bud out, only frames whose lid byte reads
-        // 3x/5x carry it: the bud in the case sends 1x, with no lid in it, and keeps sending for a
-        // few seconds after the lid shuts. The worn bud's frame turns 31 → 39 as the lid shuts, 4 s
-        // before the case drops out of its reach (8F); nonstop trace 2026-11-12, opened, a bud
-        // put in and shut 3 s apart. 8F also lingers 1–2 s after an opening (the card dropped,
-        // folded and dropped again), so it only means shut 3 s past the last open frame. With
-        // both buds out no bud is in the case to reach it: 8F with the lid open (2026-11-12), so
-        // the lid stays as last known.
+        // 뚜껑 비트(32/33 열림, 3A/3B 닫힘). 버드가 밖에 있을 때는 뚜껑 바이트가
+        // 3x/5x로 읽히는 프레임만 이를 담는다: 케이스 안의 버드는 뚜껑이 없는 1x를 보내며
+        // 뚜껑이 닫힌 뒤에도 몇 초 동안 계속 보낸다. 착용한 버드의 프레임은 뚜껑이 닫히면 31 → 39로 바뀌며,
+        // 이는 케이스가 버드의 도달 범위를 벗어나기(8F) 4초 전이다. 2026-11-12 논스톱 추적: 열고,
+        // 버드를 넣고, 3초 간격으로 닫았다. 8F는 열림 뒤에도 1–2초 남아 있어서(카드가 내려왔다가
+        // 접히고 다시 내려왔다), 마지막 열림 프레임 이후 3초가 지나야 닫힘을 뜻한다.
+        // 두 버드가 모두 밖에 있으면 케이스에 도달할 버드가 없다: 뚜껑이 열린 채 8F(2026-11-12)이므로
+        // 뚜껑은 마지막으로 알려진 상태로 둔다.
         let carriesLid = outNow == 0 || b[10] & 0x60 != 0
         let openSeenAt = carriesLid && b[10] & 0x08 == 0 ? now : silent ? nil : before?.openSeenAt
         let lidShut: Bool
@@ -292,20 +292,20 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
         } else if caseOutOfReach && outNow < 2 {
             lidShut = openSeenAt.map { now.timeIntervalSince($0) >= 3 } ?? true || wasShut
         } else {
-            // No word on the lid: as it was, and after a silence taken as shut, so the next frame
-            // that carries the lid open counts as an opening.
+            // 뚜껑 정보가 없다: 그대로 두고, 침묵 뒤에는 닫힌 것으로 본다. 그래서 뚜껑이 열렸다고
+            // 알리는 다음 프레임이 열림으로 인정된다.
             lidShut = wasShut
         }
         let inEarCount = caseOutOfReach ? (b[7] & 0x02 != 0 ? 1 : 0) + (b[7] & 0x08 != 0 ? 1 : 0)
             : anyInEar ? outNow : 0
-        // The first frame after a silence (app launch, scan resumed while worn) only tells us how
-        // they're worn now; only later frames can show a bud going in.
+        // 침묵 뒤의 첫 프레임(앱 실행, 착용 중 스캔 재개)은 지금 착용 상태만 알려 줄 뿐이며,
+        // 버드가 들어가는 것은 이후 프레임에서만 알 수 있다.
         let wasInEar = silent ? inEarCount : before?.inEar ?? 0
         let moved = !silent && before?.out != outNow
-        // Only more buds in the ears than at any time since the lid last moved, or since a bud left
-        // or went back into the case, count as one going in. A bud taken out of an ear and put back
-        // is the bud that was worn: with the lid shut it dropped the card each time (user,
-        // 2026-11-14). Out of the case and into an ear with the lid shut still drops it (acbf41c).
+        // 뚜껑이 마지막으로 움직인 뒤, 또는 버드가 빠지거나 케이스에 다시 들어간 뒤의 어느 때보다
+        // 귀에 있는 버드가 더 많을 때만 버드가 들어간 것으로 센다. 귀에서 뺐다가 다시 넣은 버드는
+        // 이미 착용 중이던 버드다: 뚜껑이 닫힌 상태에서는 그때마다 카드가 내려왔다(사용자,
+        // 2026-11-14). 뚜껑이 닫힌 채 케이스에서 꺼내 귀에 넣는 것은 여전히 카드를 내린다(acbf41c).
         let wornBefore = silent || moved || lidShut != wasShut ? wasInEar : before?.wornPeak ?? wasInEar
         remember(id, Sighting(address: address, at: now, lidShut: lidShut, inEar: inEarCount, out: outNow,
                               leftIn: !leftOut, rightIn: !rightOut, openSeenAt: openSeenAt,
@@ -313,42 +313,42 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
 
         trace(b, id: id, leftSpeaking: leftSpeaking, out: outNow, inEar: inEarCount, lidShut: lidShut)
         let closing = lidShut && !wasShut
-        // The lid opening (worn or not: shut on a bud in an ear and opened again, the card comes
-        // back until the lid shuts, user 2026-11-12), one bud in, the second bud in. After a
-        // silence only a frame that carries the lid says it is open: worn, the scan had stopped,
-        // and a lid opened minutes later on one bud in an ear dropped nothing (2026-11-12).
+        // 뚜껑 열림(착용 여부와 무관: 귀에 있는 버드 위로 닫았다가 다시 열면 뚜껑이 닫힐 때까지
+        // 카드가 돌아온다, 사용자 2026-11-12), 버드 하나 삽입, 두 번째 버드 삽입. 침묵 뒤에는
+        // 뚜껑 정보를 담은 프레임만 열림을 알린다: 착용 중에 스캔이 멈췄고, 몇 분 뒤 버드 하나가 귀에 있는 채
+        // 열린 뚜껑은 아무것도 내리지 못했다(2026-11-12).
         let lidOpened = !lidShut && wasShut && (inEarCount == 0 || !silent || carriesLid)
         let signal = !closing && (inEarCount > wornBefore || lidOpened)
         if signal { opened(id, address, at: now) }
-        // The second bud going in drops nothing: the card that's up folds soon (`setBothWorn`).
+        // 두 번째 버드가 들어가도 카드는 내려오지 않는다: 떠 있는 카드는 곧 접힌다(`setBothWorn`).
         let opening = signal && inEarCount < 2
         if closing || opening { traceNote(closing ? "→ fold (lid shut)" : "→ drop") }
         guard acts(id, for: address) else { return }
 
         if moved { AirPodsDropdown.shared.keepAlive(address: address) }
         let wornChanged = (inEarCount == 2) != (wasInEar == 2)
-        // While checking in slowly a frame can come after a silence, which hides the change.
+        // 천천히 확인하는 동안에는 침묵 뒤에 프레임이 올 수 있어서 변화가 가려진다.
         if wornChanged || (slow && inEarCount < 2) { reevaluate() }
         if wornChanged { AirPodsDropdown.shared.setBothWorn(inEarCount == 2, address: address) }
         if closing {
             AirPodsDropdown.shared.caseClosed(address: address)
             return
         }
-        // A bud back in the case, or the last one out of an ear, or a worn bud put back: the card
-        // that's up follows, and nothing drops for it.
+        // 버드가 케이스에 다시 들어가거나, 마지막 버드가 귀에서 빠지거나, 착용한 버드가 되돌려졌다: 떠 있는 카드가
+        // 이를 따르며, 그 때문에 카드가 내려오지는 않는다.
         let earsChanged = !silent && inEarCount != wasInEar
-        // A bud leaving or going back into the case changes what's charging: the card follows.
-        // A card the connection alone dropped (worn with the iPhone and walked up to the Mac: no
-        // opening to see) was drawn as the pair; this frame says how it is worn (user,
-        // 2026-11-14: one bud in an ear, and the card showed the pair turning).
+        // 버드가 빠지거나 케이스에 다시 들어가면 충전 상태가 바뀐다: 카드가 이를 따른다.
+        // 연결만으로 내려온 카드(iPhone과 함께 착용하고 Mac으로 걸어온 경우: 볼 수 있는
+        // 열림이 없다)는 페어로 그려졌다. 이 프레임이 착용 상태를 알려 준다(사용자,
+        // 2026-11-14: 버드 하나가 귀에 있는데 카드는 페어가 돌아가는 모습을 보여 줬다).
         let awaited = AirPodsDropdown.shared.awaitsFrame(address: address)
         guard opening || earsChanged || moved || awaited else { return }
         if awaited { traceNote("→ the connection's card follows") }
-        // One bud in shows that bud; both, or neither, the pair.
+        // 버드 하나가 들어가면 그 버드를, 둘 다이거나 하나도 없으면 페어를 보여 준다.
         let side = inEarCount == 1 ? (leftOut ? "L" : "R") : nil
         let level = side == nil ? min(left, right) : side == "L" ? leftTenths : rightTenths
-        // A bud in the case is charging (its flag above). The case's own charging is flag 0x4:
-        // B7 off the charger, F7 on it (2026-11-11).
+        // 케이스 안의 버드는 충전 중이다(위의 플래그). 케이스 자체의 충전은 플래그 0x4다:
+        // 충전기에서 떼면 B7, 꽂으면 F7(2026-11-11).
         let caseCharging = flags & 0x4 != 0
         AirPodsDropdown.shared.caseOpened(address: address, productID: model, level: tenths(level),
                                           caseLevel: tenths(caseTenths), side: side,
@@ -356,19 +356,19 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
                                           charging: (!leftOut, !rightOut, caseCharging), drops: opening)
     }
 
-    // MARK: - Frame trace
+    // MARK: - 프레임 추적
 
-    /// `defaults write com.clangerror.ClangNotch airPodsFrameTrace -bool true`: each new frame of
-    /// our pair, and how it was read, to ~/Library/Logs/ClangNotch/airpods-frames.log. Only the
-    /// installed app hears the advertisements, so this is how a case is studied. Off by default.
+    /// `defaults write com.clangerror.ClangNotch airPodsFrameTrace -bool true`: 우리 페어의 새 프레임마다,
+    /// 그리고 그것을 어떻게 읽었는지를 ~/Library/Logs/ClangNotch/airpods-frames.log 에 남긴다. 설치된
+    /// 앱만 광고를 들을 수 있으므로 케이스를 연구하는 방법이 이것이다. 기본값은 꺼짐.
     private var lastTraced: [Bool: [UInt8]] = [:]
-    /// `airPodsFrameTraceAll` as well: every frame, with the peripheral, and the scan runs
-    /// nonstop with duplicates so the log shows how often each bud speaks. For a study only.
+    /// `airPodsFrameTraceAll`도 함께 켜면: 모든 프레임을 주변기기와 함께 남기고, 스캔이
+    /// 중복 허용으로 논스톱 실행되어 각 버드가 얼마나 자주 말하는지 로그에 드러난다. 연구 전용.
     private static var traceAll: Bool { UserDefaults.standard.bool(forKey: "airPodsFrameTraceAll") }
 
     private func trace(_ b: [UInt8], id: UUID, leftSpeaking: Bool, out: Int, inEar: Int, lidShut: Bool) {
         guard UserDefaults.standard.bool(forKey: "airPodsFrameTrace") else { return }
-        // The counter bytes past 11 change every frame; the state is in 7…10.
+        // 11 이후의 카운터 바이트는 프레임마다 바뀐다. 상태는 7…10에 있다.
         let state = Array(b.prefix(11))
         if !Self.traceAll {
             guard lastTraced[leftSpeaking] != state else { return }
@@ -380,7 +380,7 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
         appendTrace("\(peripheral)\(leftSpeaking ? "L" : "R") b7=\(String(format: "%02X", b[7])) b8=\(String(format: "%02X", b[8])) b9=\(String(format: "%02X", b[9])) b10=\(String(format: "%02X", b[10])) \(read) | \(hex)")
     }
 
-    /// What the card was told, between the frames.
+    /// 프레임 사이에 카드가 전달받은 내용.
     private func traceNote(_ text: String) {
         guard UserDefaults.standard.bool(forKey: "airPodsFrameTrace") else { return }
         appendTrace(text)
@@ -402,17 +402,17 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
         }
     }
 
-    // MARK: - Whose frames
+    // MARK: - 누구의 프레임인가
 
-    /// Whose frame this is: `read`, our pair, when its tail reads; otherwise `guessed`, the pairs
-    /// of its model still told by fingerprint, which are those whose tail hasn't read lately.
+    /// 이 프레임이 누구 것인가: 꼬리가 읽히면 우리 페어인 `read`, 그렇지 않으면 아직 지문으로 판별하는
+    /// 해당 모델의 페어, 즉 꼬리가 최근에 읽히지 않은 페어인 `guessed`.
     private func claim(_ b: [UInt8], model: UInt16, from id: UUID) -> (read: Paired?, guessed: [Paired]) {
         let now = Date()
         let mine = candidates.filter { $0.productID == model }
         if Self.levelsRead(b) {
-            // Bytes 20…22 are the end of the pair's Bluetooth address (mostly in frames that
-            // carry the lid) or zeros. Zeros don't say which of two pairs of one model it is:
-            // then the pair this peripheral was already bound to.
+            // 20…22바이트는 페어의 Bluetooth 주소 끝부분이거나(주로 뚜껑 정보를 담은 프레임에서)
+            // 0이다. 0은 같은 모델의 두 페어 중 어느 쪽인지 알려 주지 않는다:
+            // 그때는 이 주변기기가 이미 묶여 있던 페어다.
             let ending = Array(b[20...22])
             let ours = mine.first { Self.ending(of: $0.address) == ending }
                 ?? (ending == [0, 0, 0] ? (mine.count == 1 ? mine.first : mine.first { owners[$0.address] == id }) : nil)
@@ -424,9 +424,9 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
         return (nil, mine.filter { readAt[$0.address].map { now.timeIntervalSince($0) > Self.readLapse } ?? true })
     }
 
-    /// The tail's bytes 14…16 are the two buds' and the case's levels in percent (0x80 while
-    /// charging, FF for one that isn't there), so their tens are the plain tenths of bytes 8 and
-    /// 9. A stranger's tail is ciphertext: with the address bytes as well, none passes by chance.
+    /// 꼬리의 14…16바이트는 두 버드와 케이스의 잔량(퍼센트)이다(충전 중이면 0x80,
+    /// 없는 쪽은 FF). 따라서 그 십의 자리가 8, 9바이트의 평문 십 단위와 같다.
+    /// 타인의 꼬리는 암호문이므로 주소 바이트까지 함께 보면 우연히 통과하는 일은 없다.
     private static func levelsRead(_ b: [UInt8]) -> Bool {
         guard b.count >= 23 else { return false }
         let fine = b[14...16].map { $0 == 0xFF ? 0xFF : $0 & 0x7F }
@@ -440,9 +440,9 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
         address.split(whereSeparator: { $0 == "-" || $0 == ":" }).suffix(3).compactMap { UInt8($0, radix: 16) }
     }
 
-    /// A frame of the pair read: its peripheral is the pair's, with no connection to wait for.
+    /// 페어의 프레임이 읽혔다: 그 주변기기가 페어의 것이며, 기다릴 연결이 필요 없다.
     private func tailRead(_ address: String, from id: UUID, at now: Date) {
-        // Written when a pair first reads, and hourly after: frames come several a second.
+        // 페어가 처음 읽힐 때 기록하고, 이후에는 매시간 기록한다: 프레임은 초당 여러 개 온다.
         let first = readAt[address] == nil
         readAt[address] = now
         if first || now.timeIntervalSince(readSavedAt) > 3600 {
@@ -457,7 +457,7 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
 
     private func remember(_ id: UUID, _ sighting: Sighting) {
         if sightings[id] == nil {
-            // New peripherals pass by all day; one gone ten minutes has nothing left to say.
+            // 새 주변기기는 하루 종일 지나간다. 10분 지난 것은 더 할 말이 없다.
             let proven = Set(owners.values)
             sightings = sightings.filter { proven.contains($0.key) || sighting.at.timeIntervalSince($0.value.at) < 600 }
         }
@@ -465,20 +465,20 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
         if owners[sighting.address] == id { heard[sighting.address] = sighting.at }
     }
 
-    /// The pair's proven peripheral, while the pair has given a sign within the hour (a shut case
-    /// by the Mac speaks every few minutes). Longer than that and the pair is elsewhere, or the
-    /// proof was a stranger's after all and went with its address: the fingerprint decides again.
+    /// 페어의 입증된 주변기기. 페어가 한 시간 안에 신호를 보인 동안에만 유효하다(Mac 옆의 닫힌 케이스는
+    /// 몇 분마다 말한다). 그보다 길면 페어는 다른 곳에 있거나, 증거가
+    /// 알고 보니 타인의 것이어서 주소와 함께 사라진 것이다: 지문이 다시 결정한다.
     private func proven(_ address: String) -> UUID? {
         guard let id = owners[address], let at = heard[address], Date().timeIntervalSince(at) < 3600 else { return nil }
         return id
     }
 
-    /// What a pair's proven peripheral last said. Nobody else's word is taken for the pair itself.
+    /// 페어의 입증된 주변기기가 마지막으로 말한 것. 페어 자체에 대해서는 다른 누구의 말도 받아들이지 않는다.
     private func said(_ address: String) -> Sighting? {
         proven(address).flatMap { sightings[$0] }
     }
 
-    /// Before a pair's peripheral is proven the fingerprint decides; after, only that peripheral.
+    /// 페어의 주변기기가 입증되기 전에는 지문이 결정하고, 입증된 뒤에는 그 주변기기만 결정한다.
     private func acts(_ id: UUID, for address: String) -> Bool {
         proven(address).map { $0 == id } ?? true
     }
@@ -490,12 +490,12 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
         prove(address)
     }
 
-    /// The Mac connected to one of our AirPods, which an opening brings about within seconds.
+    /// Mac이 우리 AirPods 중 하나에 연결되었다. 열림이 몇 초 안에 이를 일으킨다.
     func connected(address: String) {
         connections[address] = Date()
         prove(address)
-        // A Max put on connects at once, and its "on" frame was then up to a scan window late
-        // (user, 2026-11-12): listen nonstop for a while, starting now.
+        // Max를 쓰면 곧바로 연결되는데, 그 "착용" 프레임은 스캔 창보다 최대 한 번 늦었다
+        // (사용자, 2026-11-12): 지금부터 한동안 논스톱으로 듣는다.
         lastConnection = Date()
         traceNote("connected")
         if !scanning {
@@ -508,69 +508,69 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
 
     private func prove(_ address: String) {
         guard let connection = connections[address] else { return }
-        // The opening comes first and the connection a few seconds behind (2.5 s measured); the
-        // scan can hand the opening over up to 3 s late.
+        // 열림이 먼저 오고 연결이 몇 초 뒤에 온다(2.5초 측정). 스캔은
+        // 열림을 최대 3초 늦게 넘길 수 있다.
         let near = openings.filter {
             $0.value.address == address && (-10.0...3.0).contains($0.value.at.timeIntervalSince(connection))
         }
-        // The one already proven opened too, or gave a sign just now: it stays, and the opening
-        // was a stranger's that happened to fall in these seconds.
+        // 이미 입증된 주변기기도 열렸거나 방금 신호를 보냈다: 그것을 유지하며, 열림은
+        // 마침 이 몇 초에 걸린 타인의 것이었다.
         if let current = owners[address],
            near[current] != nil || heard[address].map({ Date().timeIntervalSince($0) <= 10 }) == true { return }
-        // Two openings in the same seconds: no telling which was ours. A later connection will.
+        // 같은 몇 초 안에 열림이 두 번 있었다: 어느 것이 우리 것인지 알 수 없다. 이후의 연결이 알려 줄 것이다.
         guard near.count == 1, let id = near.keys.first else { return }
         owners[address] = id
         heard[address] = Date()
         UserDefaults.standard.set(owners.mapValues(\.uuidString), forKey: Self.ownersKey)
     }
 
-    /// Whether the pair just said its lid is shut with both buds inside.
+    /// 페어가 방금 두 버드가 안에 든 채 뚜껑이 닫혔다고 말했는지 여부.
     func caseShut(_ address: String) -> Bool {
         guard let last = said(address), Date().timeIntervalSince(last.at) <= 10 else { return false }
         return last.lidShut && last.out == 0
     }
 
-    /// Buds out of a case last known shut, as when they lay on the desk and went into the ears:
-    /// nothing will close the lid on the card, so it folds by itself (`AirPodsDropdown`).
+    /// 케이스에서 나온 버드가 마지막으로 알려진 닫힘 상태: 책상에 놓여 있다가 귀에 들어간 경우처럼,
+    /// 카드 위로 뚜껑을 닫아 줄 것이 없으므로 스스로 접힌다(`AirPodsDropdown`).
     func wornWithLidShut(_ address: String) -> Bool {
         guard let last = said(address), Date().timeIntervalSince(last.at) <= 30 else { return false }
         return last.lidShut && last.out > 0
     }
 
-    /// What is charging, by the pair's own peripheral's last word: a bud in the case, a Max on
-    /// its cable (both sides alike). Bluetooth's battery levels don't tell. nil without a word in
-    /// the last 30 s, so silence is never taken for "not charging" or "charging": a worn Max
-    /// stops the scan, and its cable going in or out after that goes unheard.
+    /// 페어 자신의 주변기기가 마지막으로 한 말을 기준으로 한 충전 상태: 케이스 안의 버드, 케이블이 꽂힌
+    /// Max(양쪽 모두 같다). Bluetooth의 배터리 잔량으로는 알 수 없다. 최근 30초 동안 말이
+    /// 없으면 nil이다. 침묵을 "충전 안 함"이나 "충전 중"으로 보지 않기 위해서다. 착용한 Max는
+    /// 스캔을 멈추고, 그 뒤에 케이블이 꽂히거나 빠지는 것은 들리지 않는다.
     func charging(_ address: String) -> (left: Bool, right: Bool)? {
         guard let last = said(address), Date().timeIntervalSince(last.at) <= 30 else { return nil }
         if let cable = maxCharging[address] { return (cable, cable) }
         return (last.leftIn, last.rightIn)
     }
 
-    /// The buds disconnected (lid closed on them): the next opening counts again. Only a lid
-    /// just seen shut on both buds is kept, so a connection that comes straight back drops nothing.
+    /// 버드의 연결이 끊겼다(뚜껑이 닫혔다): 다음 열림이 다시 인정된다. 두 버드 위로 뚜껑이
+    /// 닫히는 것이 방금 보인 경우만 유지하므로, 곧바로 다시 연결되어도 아무것도 내려오지 않는다.
     func forget(address: String) {
         let now = Date()
         sightings = sightings.filter {
             $0.value.address != address
                 || ($0.value.lidShut && $0.value.out == 0 && now.timeIntervalSince($0.value.at) <= 10)
         }
-        // The scan was off while they were worn, so the pair went unheard without having left.
+        // 착용 중에는 스캔이 꺼져 있었으므로, 페어는 떠나지 않았는데도 들리지 않게 되었다.
         if owners[address] != nil, !scanning, cycleWork == nil { heard[address] = now }
-        // Max disconnect once taken off and put down; the next frame is a putting-on.
+        // Max는 한 번 벗어서 내려놓으면 연결이 끊긴다. 다음 프레임은 착용이다.
         if candidates.contains(where: { $0.address == address && AirPodsArt.kind(for: $0.productID) == .headphones }) {
             takenOff.insert(address)
         }
     }
 
-    /// AirPods Max have no lid but advertise whenever they're out of the Smart Case. Status bit
-    /// 0x02 is on while they're on the head, as for buds in an ear: 0x20 → 0x23 / 0x2B on, 0x29 /
-    /// 0x21 off, 0x20 put down (2026-11-10). The low bit, read as worn before, stays on for
-    /// seconds after they come off (0x29), so the card didn't fold and putting them back on in
-    /// that time dropped nothing. A 0 → 1 edge of 0x02 drops the card. Byte 11 is the colour code.
+    /// AirPods Max에는 뚜껑이 없지만 Smart Case 밖에 있을 때마다 광고한다. 상태 비트
+    /// 0x02는 이어버드가 귀에 있을 때와 마찬가지로 머리에 쓰고 있는 동안 켜진다: 0x20 → 0x23 / 0x2B 착용, 0x29 /
+    /// 0x21 해제, 0x20 내려놓음(2026-11-10). 예전에 착용으로 읽던 낮은 비트는 벗은 뒤에도
+    /// 몇 초 동안 켜져 있어서(0x29) 카드가 접히지 않았고, 그 사이에 다시 쓰면 아무것도 내려오지
+    /// 않았다. 0x02가 0 → 1로 바뀌는 에지가 카드를 내린다. 11번 바이트는 색상 코드다.
     private func handleHeadphones(_ b: [UInt8], model: UInt16, from id: UUID) {
-        // A Max whose tail has never read: one of a model is ours, and a second one nearby is
-        // told apart only by range, until the Mac has connected to ours.
+        // 꼬리가 한 번도 읽힌 적 없는 Max: 한 모델 중 하나가 우리 것이고, 근처의 두 번째 것은
+        // Mac이 우리 것에 연결하기 전까지는 거리로만 구분된다.
         let (read, guessed) = claim(b, model: model, from: id)
         guard b.count > 11, let ours = read ?? guessed.first else { return }
         let address = ours.address
@@ -590,11 +590,11 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
 
         AirPodsDropdown.shared.knownColors[address] = b[11]
         if was != worn { reevaluate() }
-        // Taken off. Out of the Smart Case a Max stays awake and connected, so no disconnection
-        // comes to fold the card.
+        // 벗었다. Smart Case 밖에서는 Max가 깨어 있고 연결된 채라서 카드를 접어 줄
+        // 연결 해제가 오지 않는다.
         if was == true, !worn { AirPodsDropdown.shared.caseClosed(address: address) }
-        // On the cable the case byte's high nibble drops its 0x8 (8F → 0F, back to 8F unplugged;
-        // 2026-11-11). A card that's up follows the cable; plugging in drops nothing by itself.
+        // 케이블이 꽂히면 케이스 바이트의 상위 니블에서 0x8이 빠진다(8F → 0F, 뽑으면 다시 8F;
+        // 2026-11-11). 떠 있는 카드는 케이블을 따르며, 꽂는 것만으로는 아무것도 내려오지 않는다.
         let charging = (b[9] >> 4) & 0x8 == 0
         let chargingChanged = maxCharging[address].map { $0 != charging } ?? false
         maxCharging[address] = charging
@@ -608,7 +608,7 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
 
     private var maxCharging: [String: Bool] = [:]
 
-    /// Plain tenths against BatteryManager's last levels, a tenth either way. 0xF means unknown.
+    /// 평문 십 단위를 BatteryManager의 마지막 잔량과 비교한다. 위아래 한 단계까지 허용한다. 0xF는 알 수 없음.
     private func matches(_ address: String, _ left: Int, _ right: Int, _ caseTenths: Int) -> Bool {
         guard let device = BatteryManager.shared.devices.first(where: { $0.id == address }) else { return true }
         let known = Dictionary(device.parts.map { ($0.label, $0.percent) }, uniquingKeysWith: { a, _ in a })
@@ -616,7 +616,7 @@ final class AirPodsLidWatcher: NSObject, CBCentralManagerDelegate {
             guard tenthsValue != 0xF, let percent else { return true }
             return abs(min(tenthsValue, 10) - min(percent / 10, 10)) <= 1
         }
-        // Left and right swap places depending on which bud is primary.
+        // 좌우는 어느 버드가 주(primary)인지에 따라 자리를 바꾼다.
         let sides = (close(left, known["L"]) && close(right, known["R"])) || (close(left, known["R"]) && close(right, known["L"]))
         return sides && close(caseTenths, known["케이스"])
     }

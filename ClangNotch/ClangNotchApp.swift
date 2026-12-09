@@ -4,8 +4,8 @@ import SwiftUI
 struct ClangNotchApp: App {
     @NSApplicationDelegateAdaptor(ClangNotchAppDelegate.self) var appDelegate
 
-    // Everything lives in the notch panel and the menu bar item; the settings window is
-    // `ClangNotchAppDelegate.showSettingsWindow`. An accessory app has no ⌘, to open this.
+    // 모든 것이 노치 패널과 메뉴 막대 항목 안에 있다. 설정 창은
+    // `ClangNotchAppDelegate.showSettingsWindow`다. 액세서리 앱에는 이것을 여는 ⌘,가 없다.
     var body: some Scene {
         Settings { EmptyView() }
     }

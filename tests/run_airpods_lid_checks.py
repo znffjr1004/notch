@@ -19,7 +19,7 @@ def block(start):
     return source[begin:end]
 
 
-# `private` dropped: the harness calls them from outside the class.
+# `private`를 뗐다: 하네스가 클래스 밖에서 호출한다.
 sighting = block("    private struct Sighting {").replace("private struct", "struct", 1)
 handle = (block("    private func handle(_ b: [UInt8], from id: UUID) {").replace("private func", "func", 1)
           .replace("let now = Date()", "let now = clock", 1))

@@ -1,7 +1,7 @@
 import Foundation
 import Network
 
-/// Plain HTTP on 127.0.0.1 for the hook curls: one request per connection, `Content-Length` bodies.
+/// 훅 curl을 위한 127.0.0.1의 평범한 HTTP: 연결당 요청 하나, `Content-Length` 본문.
 final class HookHTTPServer {
     enum Route {
         case claudeHook
@@ -13,7 +13,7 @@ final class HookHTTPServer {
     struct Request {
         let route: Route
         let body: Data
-        /// Set for `.permissionHook` and `.nextStepHook`: the hook's curl waits on it for an answer.
+        /// `.permissionHook`과 `.nextStepHook`에 설정된다: 훅의 curl이 답을 얻으려고 이것을 기다린다.
         var reply: HookReply? = nil
     }
 
@@ -126,7 +126,7 @@ private final class HTTPConnectionHandler {
         let body = Data(buffer.prefix(contentLength))
         buffer.removeSubrange(0..<contentLength)
         if route == .permissionHook || route == .nextStepHook {
-            // Held open: the answer comes from the notch, or nothing after its time limit.
+            // 열어 둔다: 답은 노치에서 오며, 제한 시간이 지나면 아무것도 오지 않는다.
             let reply = HookReply { [weak self] body in self?.sendResponseAndFinish(status: 200, body: body) }
             heldReply = reply
             onRequest(.init(route: route, body: body, reply: reply))
@@ -140,7 +140,7 @@ private final class HTTPConnectionHandler {
         guard !didFinish else { return }
         didFinish = true
         connection.cancel()
-        // The hook gave up first (agent timeout, interrupted turn): drop the request.
+        // 훅이 먼저 포기했다(에이전트 타임아웃, 중단된 턴): 요청을 버린다.
         heldReply?.connectionClosed()
         onComplete(self)
     }
@@ -194,8 +194,8 @@ private final class HTTPConnectionHandler {
     }
 }
 
-/// One held `/permission-hook` or `/next-step-hook` request. Exactly one of `send` (a decision body, or nil for
-/// "no decision") and the connection closing wins; the other becomes a no-op.
+/// 열려 있는 `/permission-hook` 또는 `/next-step-hook` 요청 하나. `send`(결정 본문, 또는
+/// "결정 없음"이면 nil)와 연결 종료 중 정확히 하나가 이기고, 다른 쪽은 아무 일도 하지 않게 된다.
 final class HookReply: @unchecked Sendable {
     private let lock = NSLock()
     private let deliver: (Data?) -> Void
@@ -211,13 +211,13 @@ final class HookReply: @unchecked Sendable {
         lock.lock()
         guard !isDone else { lock.unlock(); return }
         isDone = true
-        // The handler captures this reply; dropping it breaks the cycle once answered.
+        // 핸들러가 이 응답을 캡처한다. 답이 나가면 버려서 순환을 끊는다.
         onClose = nil
         lock.unlock()
         deliver(body)
     }
 
-    /// Runs `handler` once if the hook disconnects before an answer, even if it already has.
+    /// 답이 오기 전에 훅의 연결이 끊어지면 `handler`를 한 번 실행한다. 이미 끊어졌어도 실행한다.
     func setOnClose(_ handler: @escaping () -> Void) {
         lock.lock()
         if closedEarly {

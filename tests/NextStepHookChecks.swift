@@ -28,14 +28,14 @@ struct NextStepHookChecks {
         let restored = try json()
         precondition(stop.count == 1 && NSDictionary(dictionary: restored).isEqual(to: before), "turning it off leaves the file as it was")
 
-        // Only ours in Stop: turning it off removes the key again.
+        // Stop에는 우리 것만: 끄면 키가 다시 제거된다.
         let bare = dir.appendingPathComponent("bare.json")
         try Data(#"{"keep":"me"}"#.utf8).write(to: bare)
         try NextStepHooks.sync(in: bare, port: 4318, maxTime: 600, enabled: true)
         try NextStepHooks.sync(in: bare, port: 4318, maxTime: 600, enabled: false)
         let after = try JSONSerialization.jsonObject(with: Data(contentsOf: bare)) as! [String: Any]
         precondition(after["hooks"] == nil && after["keep"] as? String == "me")
-        // No file and off: nothing is created.
+        // 파일 없음, 꺼짐: 아무것도 만들지 않는다.
         let none = dir.appendingPathComponent("none.json")
         try NextStepHooks.sync(in: none, port: 4318, maxTime: 600, enabled: false)
         precondition(!FileManager.default.fileExists(atPath: none.path))

@@ -2,7 +2,7 @@ import CoreAudio
 import AppKit
 import Combine
 
-/// Thread-safe gain holder read by the realtime IOProc.
+/// realtime IOProc이 읽는 스레드 안전 게인 보관소.
 final class GainBox: @unchecked Sendable {
     private var _v: Float
     private let lock = NSLock()
@@ -23,7 +23,7 @@ struct AudioApp: Identifiable {
     var id: pid_t { pid }
 }
 
-/// Icons are looked up again on every refresh; compare what the row shows instead.
+/// 아이콘은 갱신할 때마다 다시 조회된다; 대신 행이 보여 주는 것을 비교한다.
 extension AudioApp: Equatable {
     static func == (lhs: AudioApp, rhs: AudioApp) -> Bool {
         lhs.pid == rhs.pid && lhs.processObjectID == rhs.processObjectID
@@ -31,11 +31,11 @@ extension AudioApp: Equatable {
     }
 }
 
-/// One active per-app volume session: taps a process (muting it at the source) and plays
-/// a gain-adjusted copy to the default output. Only alive while gain < 1.0.
+/// 활성 앱별 볼륨 세션 하나: 프로세스를 탭해(소스에서 음소거) 게인을 조정한
+/// 사본을 기본 출력으로 재생한다. 게인 < 1.0인 동안에만 살아 있다.
 final class TapSession {
     let gainBox: GainBox
-    /// The output the copy plays to; it doesn't follow a switch to another device.
+    /// 사본이 재생되는 출력; 다른 기기로 전환해도 따라가지 않는다.
     let outputUID: String
     private var tapID = AudioObjectID(0)
     private var aggID = AudioObjectID(0)
@@ -110,20 +110,20 @@ final class AudioMixerManager: ObservableObject {
     static let shared = AudioMixerManager()
 
     @Published private(set) var apps: [AudioApp] = []
-    /// Name of an app currently capturing the mic *while output is Bluetooth* — that's when
-    /// tapping the BT output can stutter the call. We only warn (never lock); the user decides.
-    /// nil when output isn't Bluetooth or nothing holds the mic.
+    /// *출력이 블루투스인 동안* 마이크를 캡처 중인 앱의 이름 — 그때 BT 출력을 탭하면
+    /// 통화가 끊길 수 있다. 경고만 한다(잠그지 않음); 판단은 사용자가 한다.
+    /// 출력이 블루투스가 아니거나 마이크를 잡은 앱이 없으면 nil.
     @Published private(set) var micHolder: String?
 
     private var sessions: [pid_t: TapSession] = [:]
-    /// pids with a TapSession creation in flight on a background thread (see `applyGain`).
+    /// 백그라운드 스레드에서 TapSession 생성이 진행 중인 pid (`applyGain` 참고).
     private var pendingCreations: Set<pid_t> = []
     private var timer: Timer?
 
     private static let gainsKey = "audioMixerGains"
-    /// Per-app volume keyed by bundleID, persisted so it survives app restarts.
-    /// (pid changes every relaunch — of ClangNotch *and* the target app — so it can't be
-    /// the key.) 100% isn't stored; it's the default and absence means full volume.
+    /// 번들 ID별 앱별 볼륨, 앱을 재시작해도 살아남도록 저장.
+    /// (pid는 ClangNotch와 대상 앱 *모두* 재실행할 때마다 바뀌므로 키가 될 수 없다.)
+    /// 100%는 저장하지 않는다; 기본값이며 없으면 전체 볼륨이라는 뜻이다.
     private var savedGains: [String: Float] {
         get { (UserDefaults.standard.dictionary(forKey: Self.gainsKey) as? [String: Float]) ?? [:] }
         set { UserDefaults.standard.set(newValue, forKey: Self.gainsKey) }
@@ -131,7 +131,7 @@ final class AudioMixerManager: ObservableObject {
 
     private init() {}
 
-    /// The Volume tab is on screen (set by the notch view).
+    /// 볼륨 탭이 화면에 있다 (노치 뷰가 설정).
     private var tabVisible = false
     private var running = false
 
@@ -150,9 +150,9 @@ final class AudioMixerManager: ObservableObject {
         scheduleRefresh()
     }
 
-    /// Every 2 s while the Volume tab shows; every 10 s while a saved volume below 100% may
-    /// need a new tap (an app starting to play) or taps are running; not at all otherwise.
-    /// It looked up every audio process every 2 s for good, tab or not (2026-11-12).
+    /// 볼륨 탭이 보이는 동안 2초마다; 100% 미만 저장 볼륨이 있어 새 탭이 필요할 수 있거나(앱이 재생을 시작함)
+    /// 탭이 돌고 있는 동안 10초마다; 그 외에는 전혀 하지 않는다.
+    /// 예전에는 탭이 있든 없든 2초마다 모든 오디오 프로세스를 계속 조회했다 (2026-11-12).
     private func scheduleRefresh() {
         timer?.invalidate()
         timer = nil
@@ -175,29 +175,29 @@ final class AudioMixerManager: ObservableObject {
         SoftwareVolume.shared.apply()
     }
 
-    /// Processes with their own session. A second tap still hears a process another tap
-    /// muted (measured 2026-10-14), so `SoftwareVolume`'s global tap must leave these out.
+    /// 자체 세션이 있는 프로세스. 두 번째 탭도 다른 탭이 음소거한 프로세스를 여전히 듣는다
+    /// (2026-10-14 측정)이므로 `SoftwareVolume`의 전역 탭은 이들을 빼야 한다.
     var tappedProcessObjects: [AudioObjectID] {
         apps.filter { sessions[$0.pid] != nil }.map(\.processObjectID)
     }
 
-    /// The software main volume moved; per-app copies bypass its global tap, so scale them too.
+    /// 소프트웨어 메인 볼륨이 움직였다; 앱별 사본은 그 전역 탭을 우회하므로 이들도 같이 조정한다.
     func mainVolumeChanged() {
         for app in apps { sessions[app.pid]?.gainBox.value = app.gain * SoftwareVolume.shared.multiplier }
     }
 
-    /// Warn (don't lock) when an app holds the mic while output is Bluetooth — that's when a
-    /// tap can stutter the call. Speakers/wired output → no warning (tap can't touch the mic).
+    /// 출력이 블루투스인 동안 앱이 마이크를 잡고 있으면 경고(잠그지 않음) — 그때 탭이
+    /// 통화를 끊을 수 있다. 스피커/유선 출력 → 경고 없음 (탭이 마이크를 건드릴 수 없다).
     private func updateMicWarning() {
         let outBT = Self.defaultDevice(kAudioHardwarePropertyDefaultOutputDevice)
             .map { Self.transportType($0) == kAudioDeviceTransportTypeBluetooth } ?? false
         let holder = outBT ? Self.micCapturingAppName() : nil
-        // Unchanged values still publish and rebuild the whole notch every 2s.
+        // 바뀌지 않은 값도 계속 publish되어 2초마다 노치 전체를 다시 만든다.
         if micHolder != holder { micHolder = holder }
     }
 
     func setGain(_ gain: Float, for app: AudioApp) {
-        // Demo apps aren't real processes: only the slider moves.
+        // 데모 앱은 실제 프로세스가 아니다: 슬라이더만 움직인다.
         if DemoMode.isActive {
             if let i = apps.firstIndex(where: { $0.pid == app.pid }) { apps[i].gain = gain }
             return
@@ -205,17 +205,17 @@ final class AudioMixerManager: ObservableObject {
         var g = savedGains
         if gain >= 0.99 { g[app.bundleID] = nil } else { g[app.bundleID] = gain }
         savedGains = g
-        // A first saved volume needs the slow check while the tab is closed; the last one gone, none.
+        // 첫 저장 볼륨이 생기면 탭이 닫혀 있는 동안에도 느린 확인이 필요하다; 마지막 것이 사라지면 필요 없다.
         if !tabVisible { scheduleRefresh() }
         applyGain(gain, pid: app.pid, processObjectID: app.processObjectID)
         if let i = apps.firstIndex(where: { $0.pid == app.pid }) { apps[i].gain = gain }
     }
 
-    /// `TapSession` creation/teardown calls blocking CoreAudio HAL APIs (process tap +
-    /// aggregate device creation, which can also wait on the audio-capture TCC prompt on
-    /// first use). Running that on the main thread froze the whole app whenever a volume
-    /// slider was touched, so both paths are dispatched to a background task; only the
-    /// `sessions`/`pendingCreations` bookkeeping happens back on the main actor.
+    /// `TapSession` 생성/해제는 블로킹 CoreAudio HAL API(프로세스 탭 +
+    /// 집합 기기 생성, 처음 쓸 때는 오디오 캡처 TCC 프롬프트를 기다릴 수도 있음)를 호출한다.
+    /// 이를 메인 스레드에서 돌리면 볼륨 슬라이더를 만질 때마다 앱 전체가 멈췄으므로
+    /// 두 경로 모두 백그라운드 작업으로 보내고, 메인 액터로 돌아와서는
+    /// `sessions`/`pendingCreations` 장부 갱신만 한다.
     private func applyGain(_ gain: Float, pid: pid_t, processObjectID: AudioObjectID) {
         if let s = sessions[pid] {
             if gain >= 0.99 {
@@ -238,7 +238,7 @@ final class AudioMixerManager: ObservableObject {
                     session?.stop()
                     return
                 }
-                // The user may have moved the slider back to 100% while creation was in flight.
+                // 생성이 진행되는 동안 사용자가 슬라이더를 100%로 되돌렸을 수 있다.
                 if app.gain >= 0.99 {
                     Task.detached(priority: .userInitiated) { session.stop() }
                 } else {
@@ -252,8 +252,8 @@ final class AudioMixerManager: ObservableObject {
 
     private func refresh() {
         updateMicWarning()
-        // After an output switch, drop sessions still playing to the old device; the loop
-        // below rebuilds them for the new one.
+        // 출력을 전환한 뒤에는 이전 기기로 계속 재생하는 세션을 버린다;
+        // 아래 루프가 새 기기용으로 다시 만든다.
         let outputUID = Self.defaultOutputUID()
         for (pid, s) in sessions where s.outputUID != outputUID {
             sessions[pid] = nil
@@ -272,12 +272,12 @@ final class AudioMixerManager: ObservableObject {
             let gain = saved[bundleID] ?? 1.0
             list.append(AudioApp(pid: pid, processObjectID: obj, bundleID: bundleID,
                                  name: name, icon: icon, gain: gain))
-            // Restore a saved <100% gain once the app starts outputting again.
+            // 저장된 100% 미만 게인은 앱이 다시 출력하기 시작하면 복원한다.
             if gain < 0.99 && sessions[pid] == nil {
                 applyGain(gain, pid: pid, processObjectID: obj)
             }
         }
-        // Tear down sessions for apps that stopped outputting / quit (keep the saved gain).
+        // 출력을 멈췄거나 종료된 앱의 세션을 해제한다 (저장된 게인은 유지).
         for (pid, s) in sessions where !livePids.contains(pid) {
             s.stop(); sessions[pid] = nil
             SoftwareVolume.shared.apply()
@@ -290,15 +290,15 @@ final class AudioMixerManager: ObservableObject {
         bundleID.split(separator: ".").last.map(String.init) ?? bundleID
     }
 
-    /// Audio comes from helper processes (e.g. com.hnc.Discord.helper.Renderer,
-    /// com.apple.WebKit.GPU). Resolve the parent/main app so we can show its real name
-    /// and icon instead of the bare helper.
+    /// 오디오는 헬퍼 프로세스(예: com.hnc.Discord.helper.Renderer,
+    /// com.apple.WebKit.GPU)에서 나온다. 부모/메인 앱을 찾아 헬퍼 대신
+    /// 실제 이름과 아이콘을 보여 줄 수 있게 한다.
     private static func appInfo(bundleID: String, helper: NSRunningApplication?) -> (String, NSImage?) {
         var mainID = bundleID
         for marker in [".helper", ".Helper"] {
             if let r = bundleID.range(of: marker) { mainID = String(bundleID[..<r.lowerBound]); break }
         }
-        if bundleID.contains("WebKit") { mainID = "com.apple.Safari" }  // WebKit GPU → Safari (best guess)
+        if bundleID.contains("WebKit") { mainID = "com.apple.Safari" }  // WebKit GPU → Safari (최선의 추정)
 
         let mainApp = NSRunningApplication.runningApplications(withBundleIdentifier: mainID).first
         let name = mainApp?.localizedName ?? helper?.localizedName ?? shortName(mainID)
@@ -306,7 +306,7 @@ final class AudioMixerManager: ObservableObject {
         return (name, icon)
     }
 
-    // MARK: - Core Audio helpers (nonisolated so TapSession's init can use them)
+    // MARK: - Core Audio 헬퍼 (TapSession의 init이 쓸 수 있도록 nonisolated)
 
     nonisolated static func outputtingProcesses() -> [(AudioObjectID, pid_t)] {
         let sys = AudioObjectID(kAudioObjectSystemObject)
@@ -321,7 +321,7 @@ final class AudioMixerManager: ObservableObject {
         return ids.compactMap { obj in
             guard boolProp(obj, kAudioProcessPropertyIsRunningOutput), let pid = pidProp(obj),
                   pid != selfPID else { return nil }
-            // Exclude ClangNotch itself (its own tap playback shows up as audio output).
+            // ClangNotch 자신은 제외한다 (자체 탭 재생이 오디오 출력으로 나타난다).
             if let b = strProp(obj, kAudioProcessPropertyBundleID), b == selfBundle { return nil }
             return (obj, pid)
         }
@@ -349,8 +349,8 @@ final class AudioMixerManager: ObservableObject {
         return cf.takeRetainedValue() as String
     }
 
-    /// Name of the first app capturing mic input (excluding ourselves). Resolves helper
-    /// processes to their parent app (e.g. Discord renderer → "Discord").
+    /// 마이크 입력을 캡처 중인 첫 앱의 이름 (우리 자신 제외). 헬퍼
+    /// 프로세스는 부모 앱으로 해석한다 (예: Discord renderer → "Discord").
     static func micCapturingAppName() -> String? {
         let sys = AudioObjectID(kAudioObjectSystemObject)
         let selfPID = ProcessInfo.processInfo.processIdentifier
@@ -397,10 +397,10 @@ final class AudioMixerManager: ObservableObject {
     }
 }
 
-// MARK: - Demo
+// MARK: - 데모
 
 extension AudioMixerManager {
-    /// `--demo`: made-up apps with no audio taps behind them.
+    /// `--demo`: 뒤에 오디오 탭이 없는 지어낸 앱들.
     func demoApply(_ apps: [AudioApp]) {
         self.apps = apps
     }

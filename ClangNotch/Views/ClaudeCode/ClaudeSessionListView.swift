@@ -6,21 +6,21 @@ private struct UnifiedWorkspaceGroup: Identifiable {
     var codex: [CodexSession] = []
 
     var id: String { path }
-    /// One row per session (a folder can hold several).
+    /// 세션마다 한 행(폴더 하나에 여러 개가 있을 수 있다).
     var rowID: String { (claude.first?.id ?? codex.first.map { "codex-\($0.id)" }) ?? path }
 }
 
 struct ClaudeSessionListView: View {
     @ObservedObject var manager: ClaudeCodeManager
     @ObservedObject var codexManager: CodexManager
-    /// A row opens its 세션 화면.
+    /// 행은 자기 세션 화면을 연다.
     let onSelect: (SessionDetailTarget) -> Void
-    /// "세션 종료" in a Claude row's context menu.
+    /// Claude 행의 컨텍스트 메뉴 "세션 종료".
     let onTerminate: (ClaudeSession) -> Void
     @State private var listAppearedAt = Date()
-    /// Row order captured while the cursor is over the list, so a row never moves under it.
+    /// 커서가 목록 위에 있는 동안 고정해 둔 행 순서. 행이 커서 밑에서 움직이지 않도록.
     @State private var frozenOrder: [String]?
-    /// 프로젝트 줄 folded by the user, kept across openings of the notch.
+    /// 사용자가 접은 프로젝트 줄. 노치를 여닫아도 유지된다.
     @AppStorage("collapsedSessionProjects") private var collapsedProjects = ""
 
     var body: some View {
@@ -48,13 +48,13 @@ struct ClaudeSessionListView: View {
                 })
                 let position = Dictionary(rows.enumerated().map { ($1.rowID, $0) }, uniquingKeysWith: { first, _ in first })
                 let collapsed = collapsedFolders(collapsedProjects)
-                // 프로젝트 줄 with its sessions hung under it, one block per repository.
+                // 프로젝트 줄 아래에 세션들이 매달린 형태, 저장소마다 한 블록.
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(sectionedByFolder(rows, folder: \.path), id: \.folder) { section in
                         let expanded = !collapsed.contains(section.folder)
                         VStack(alignment: .leading, spacing: 6) {
                             ProjectHeader(path: section.folder, count: section.rows.count, expanded: expanded) {
-                                // Rows coming back into view aren't new sessions: no swell for them.
+                                // 화면에 다시 들어오는 행은 새 세션이 아니다: 부풀리는 효과를 주지 않는다.
                                 listAppearedAt = Date()
                                 withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                                     collapsedProjects = togglingFolder(section.folder, in: collapsedProjects)
@@ -70,9 +70,8 @@ struct ClaudeSessionListView: View {
                                         )
                                         SubagentRows(subagents: row.claude.first.flatMap { manager.sessionStates[$0.id]?.subagents } ?? [])
                                     }
-                                    // Rows rise in one after another as the list opens (the first eight;
-                                    // past that the wait would be noticeable). A session that shows up
-                                    // later, with the list already open, swells once to say it's new.
+                                    // 목록이 열릴 때 행이 차례로 올라온다(처음 여덟 개만: 그 뒤로는 기다림이 눈에 띈다). 목록이 이미 열려 있는 상태에서
+                                    // 나중에 나타난 세션은 새 세션임을 알리려고 한 번 부풀어 오른다.
                                     .popIn(.rise, delay: Double(min(position[row.rowID] ?? 0, 8)) * 0.035)
                                     .newHighlight(cornerRadius: 9, active: Date().timeIntervalSince(listAppearedAt) > 0.6)
                                 }
@@ -82,7 +81,7 @@ struct ClaudeSessionListView: View {
                     }
                 }
                 .onAppear { listAppearedAt = Date() }
-                // Opening a 세션 화면 removes the list without a hover-exit.
+                // 세션 화면을 열면 hover-exit 없이 목록이 제거된다.
                 .onDisappear { frozenOrder = nil }
                 .onHover { inside in
                     if inside {
@@ -110,11 +109,10 @@ struct ClaudeSessionListView: View {
             }
         }
 
-        // Working folders first, in name order: sorting them by last activity swapped two
-        // busy rows every time either wrote a line. Idle ones keep most recent first, which
-        // holds still because they write nothing. The path breaks ties.
+        // 작업 중인 폴더가 먼저, 이름순: 마지막 활동순으로 정렬하면 바쁜 두 행이 어느 쪽이든 한 줄 쓸 때마다 서로 자리를
+        // 바꿨다. 유휴 폴더는 가장 최근 것이 먼저이며, 아무것도 쓰지 않으니 가만히 있는다. 동순위는 경로로 가른다.
         return grouped.values.sorted { lhs, rhs in
-            // Folders with a session waiting on you come first, then working ones.
+            // 사용자를 기다리는 세션이 있는 폴더가 먼저, 그다음 작업 중인 폴더.
             let lhsWaiting = needsYou(lhs), rhsWaiting = needsYou(rhs)
             if lhsWaiting != rhsWaiting { return lhsWaiting }
             let lhsActive = isActive(lhs), rhsActive = isActive(rhs)
@@ -130,11 +128,11 @@ struct ClaudeSessionListView: View {
 
     private func normalizedPath(_ path: String) -> String {
         guard !path.isEmpty else { return L("알 수 없음", "Unknown") }
-        // A worktree's sessions sit with their repository's; the row says which branch.
+        // 워크트리의 세션은 그 저장소의 세션과 함께 놓이고, 행에 어느 브랜치인지 나온다.
         return repositoryPath(URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path)
     }
 
-    /// Keeps the captured order while hovering; rows that appeared since go last.
+    /// 호버 중에는 고정한 순서를 유지한다. 그 뒤에 나타난 행은 맨 뒤로.
     private func frozen(_ rows: [UnifiedWorkspaceGroup]) -> [UnifiedWorkspaceGroup] {
         guard let frozenOrder else { return rows }
         let rank = Dictionary(frozenOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
@@ -143,7 +141,7 @@ struct ClaudeSessionListView: View {
             .map(\.element)
     }
 
-    /// A permission or a real question waiting (a lingering next-step box doesn't count).
+    /// 권한 요청이나 진짜 질문이 기다리는 중(남아 있는 다음 단계 박스는 세지 않는다).
     private func needsYou(_ group: UnifiedWorkspaceGroup) -> Bool {
         group.claude.contains { session in
             manager.sessionsNeedingPermission.contains { $0.id == session.id }
@@ -163,8 +161,7 @@ struct ClaudeSessionListView: View {
             if let date = manager.sessionStates[session.id]?.lastUpdateTime {
                 latest = max(latest, date)
             } else if let index = manager.availableSessions.firstIndex(of: session) {
-                // Claude's discovery list is already newest-first, including
-                // sessions whose state has not emitted an event in this launch.
+                // Claude 의 발견 목록은 이미 최신순이며, 이번 실행에서 상태가 이벤트를 내지 않은 세션도 포함한다.
                 latest = max(latest, Date.distantPast.addingTimeInterval(
                     Double(manager.availableSessions.count - index)
                 ))
@@ -187,15 +184,14 @@ private struct UnifiedWorkspaceSessionRow: View {
     @ObservedObject var codexManager: CodexManager
     @ObservedObject private var settings = AppSettings.shared
     @State private var hovering = false
-    /// Bumped when the session reaches the hard hat (아이콘 모자), to redraw the row.
+    /// 세션이 안전모(아이콘 모자)에 이르면 값을 올려 행을 다시 그린다.
     @State private var hatClock = 0
 
     private var claudeActive: Bool {
         group.claude.contains { manager.sessionStates[$0.id]?.isActive == true }
     }
 
-    /// 설정 › 실험 기능 › "Claude 아이콘에 모자 씌우기": the working session's hat, as on its
-    /// icon in the closed wing.
+    /// 설정 › 실험 기능 › "Claude 아이콘에 모자 씌우기": 작업 중인 세션의 모자. 닫힌 윙의 아이콘에서와 같다.
     private var claudeHat: ClaudeIconHat? {
         guard settings.experimentalClaudeIconHats else { return nil }
         _ = hatClock
@@ -227,7 +223,7 @@ private struct UnifiedWorkspaceSessionRow: View {
         group.claude.contains { manager.sessionStates[$0.id]?.isAwaitingInput == true }
     }
 
-    /// Subagents the session is running now; each also has its own 서브에이전트 줄 below.
+    /// 세션이 지금 실행 중인 서브에이전트. 각각 아래에 자기 서브에이전트 줄도 있다.
     private var subagentCount: Int {
         group.claude.reduce(0) { $0 + (manager.sessionStates[$1.id]?.subagents.count ?? 0) }
     }
@@ -238,7 +234,7 @@ private struct UnifiedWorkspaceSessionRow: View {
         if let tool = group.claude.compactMap({ manager.sessionStates[$0.id]?.currentToolName }).first {
             return "Claude: \(tool)"
         }
-        // Nothing of its own running: the session is waiting on the subagents it started.
+        // 자체로 실행 중인 것이 없다: 세션은 자기가 시작한 서브에이전트를 기다리고 있다.
         if subagentCount > 0 {
             return L("Claude: 서브에이전트 \(subagentCount)개 실행 중",
                      subagentCount == 1 ? "Claude: running 1 subagent" : "Claude: running \(subagentCount) subagents")
@@ -252,8 +248,8 @@ private struct UnifiedWorkspaceSessionRow: View {
         return nil
     }
 
-    /// 곧 압축될 수 있음: one of the row's sessions is close to its automatic compaction. The
-    /// 미리보기 줄 then ends with it, in orange (`ContextCompaction`).
+    /// 곧 압축될 수 있음: 행의 세션 중 하나가 자동 압축에 가깝다. 그러면 미리보기 줄이 이것으로 끝나며, 주황색이다
+    /// (`ContextCompaction`).
     private var compactionNote: (agent: String, text: String)? {
         for session in group.claude {
             if let use = manager.contextUse(for: session.id),
@@ -270,19 +266,19 @@ private struct UnifiedWorkspaceSessionRow: View {
         return nil
     }
 
-    /// The 미리보기 줄: what runs, or the hint when the title above isn't already it; near a
-    /// compaction, the note after it (or in place of the hint when nothing runs).
+    /// 미리보기 줄: 실행 중인 것, 또는 위 제목이 이미 그것이 아닐 때의 힌트. 압축이 가까우면 그 뒤에 이어지는 안내
+    /// (실행 중인 것이 없으면 힌트 대신).
     private var subtitle: (text: String, warns: Bool)? {
         if let note = compactionNote {
             if let preview { return ("\(preview) · \(note.text)", true) }
             return ("\(note.agent): \(note.text)", true)
         }
-        // Without a title the hint is already the row's name.
+        // 제목이 없으면 힌트가 이미 행의 이름이다.
         return (preview ?? (sessionTitle == nil ? nil : sessionHint)).map { ($0, needsPermission || awaitingAnswer) }
     }
 
-    /// Tells rows of one folder apart when nothing is running: the session's last prompt,
-    /// or its id when the replayed history holds no prompt.
+    /// 아무것도 실행 중이 아닐 때 한 폴더의 행들을 구분한다: 세션의 마지막 프롬프트, 다시 재생한 기록에 프롬프트가
+    /// 없으면 그 id.
     private var sessionHint: String? {
         if let session = group.claude.first {
             if let prompt = manager.sessionStates[session.id]?.recentMessages.last(where: { $0.role == .user })?.text {
@@ -296,15 +292,15 @@ private struct UnifiedWorkspaceSessionRow: View {
         return nil
     }
 
-    /// A working session is outlined in its agent's notch glow color.
+    /// 작업 중인 세션은 에이전트의 노치 글로우 색으로 윤곽이 그려진다.
     private var activeOutline: Color? {
         if claudeActive { return Color(red: 0.9, green: 0.4, blue: 0.1) }
         if codexActive { return Color(red: 0.2, green: 0.5, blue: 1.0) }
         return nil
     }
 
-    /// When the row's work began (its earliest working session's turn), where its outline's
-    /// lap counts from, so working rows don't all go round in step.
+    /// 행의 작업이 시작된 때(가장 먼저 작업을 시작한 세션의 턴). 윤곽의 한 바퀴가 여기서부터 세므로, 작업 중인 행들이
+    /// 다 같이 한 박자로 돌지 않는다.
     private var workStart: Date? {
         let claude = group.claude.compactMap { manager.sessionStates[$0.id] }.filter(\.isActive)
             .compactMap { $0.turnStartTime ?? $0.activeTools.first?.startTime }
@@ -317,7 +313,7 @@ private struct UnifiedWorkspaceSessionRow: View {
         (group.claude.map(\.id) + group.codex.map(\.id)).contains(where: NotchSounds.isMuted)
     }
 
-    /// The session whose todos, context and tokens the open notch shows.
+    /// 열린 노치가 할 일, 컨텍스트, 토큰을 보여 주는 세션.
     private var isSelected: Bool {
         group.claude.contains { $0.id == manager.selectedSession?.id }
     }
@@ -343,8 +339,7 @@ private struct UnifiedWorkspaceSessionRow: View {
                                 }
                             }
                             .animation(.spring(response: 0.3, dampingFraction: 0.6), value: claudeHat)
-                            // A turn that only thinks changes nothing for minutes: sleep
-                            // once until it reaches the hard hat.
+                            // 생각만 하는 턴은 몇 분 동안 아무것도 바꾸지 않는다: 안전모에 이를 때까지 한 번만 잔다.
                             .task(id: claudeHardhatDue) {
                                 guard let due = claudeHardhatDue else { return }
                                 try? await Task.sleep(for: .seconds(due.timeIntervalSinceNow + 0.2))
@@ -357,7 +352,7 @@ private struct UnifiedWorkspaceSessionRow: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        // The 프로젝트 줄 above names the folder: the row names the session.
+                        // 위의 프로젝트 줄이 폴더 이름을 말하므로: 행은 세션 이름을 말한다.
                         Text(sessionTitle ?? sessionHint ?? displayName)
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(.primary)
@@ -369,7 +364,7 @@ private struct UnifiedWorkspaceSessionRow: View {
                             SourceBadge(label: "Codex", color: .blue, active: codexActive)
                         }
                         if subagentCount > 0 {
-                            // 서브에이전트 배지: this session started subagents and they are at work.
+                            // 서브에이전트 배지: 이 세션이 서브에이전트를 시작했고 그것들이 작업 중이다.
                             HStack(spacing: 2) {
                                 Image(systemName: "arrow.triangle.branch")
                                     .accessibilityHidden(true)
@@ -401,7 +396,7 @@ private struct UnifiedWorkspaceSessionRow: View {
                             FolderElbow()
                                 .stroke(Color.secondary.opacity(0.7), style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
                                 .frame(width: 7, height: 6)
-                                // The foot sits at the text's middle, not the row's.
+                                // 받침(발)은 행이 아니라 글자의 한가운데에 놓인다.
                                 .offset(y: -2.5)
                                 .padding(.leading, 3)
                             Text(placeLabel)
@@ -466,7 +461,7 @@ private struct UnifiedWorkspaceSessionRow: View {
     }
 
     private func muteButton(_ sessionId: String) -> some View {
-        // `settings` is observed so the label flips right after a toggle.
+        // `settings` 를 관찰해서 토글 직후 라벨이 바로 바뀐다.
         Button(NotchSounds.isMuted(sessionId) ? L("이 세션 소리 켜기", "Unmute This Session") : L("이 세션 소리 끄기", "Mute This Session")) {
             NotchSounds.toggleMute(sessionId)
         }
@@ -492,7 +487,7 @@ private struct UnifiedWorkspaceSessionRow: View {
         return destination?.label ?? group.claude.first?.ideName ?? "app"
     }
 
-    /// The session's name, the row's title when it has one (the 프로젝트 줄 above names the folder).
+    /// 세션의 이름, 있으면 행의 제목(위의 프로젝트 줄이 폴더를 말한다).
     private var sessionTitle: String? {
         if let session = group.claude.first { return manager.sessionStates[session.id]?.title }
         if let session = group.codex.first { return codexManager.threadNames[session.id] }
@@ -504,8 +499,8 @@ private struct UnifiedWorkspaceSessionRow: View {
         return name.isEmpty ? group.path : name
     }
 
-    /// Where in the repository the session works: its branch, else its worktree's folder name
-    /// (an SSH session or a Codex one without git info has no branch).
+    /// 세션이 저장소 어디에서 작업하는지: 브랜치, 없으면 워크트리의 폴더 이름(SSH 세션이나 git 정보가 없는 Codex
+    /// 세션에는 브랜치가 없다).
     private var placeLabel: String? {
         if let session = group.claude.first {
             return manager.sessionStates[session.id]?.gitBranch ?? worktreeName(session.workspacePath ?? "")
@@ -526,19 +521,19 @@ private struct UnifiedWorkspaceSessionRow: View {
     }
 }
 
-/// 서브에이전트 줄: the subagents a Claude session is running, hung under its 세션 줄. They
-/// only show; going anywhere is the session's row.
+/// 서브에이전트 줄: Claude 세션이 실행 중인 서브에이전트들. 세션 줄 아래에 매달린다. 보여 주기만 한다.
+/// 어디로 가는 것은 세션의 행이 맡는다.
 private struct SubagentRows: View {
     let subagents: [ClaudeSubagent]
-    /// As many as the Current Tasks 카드 lists before "+N개 더".
+    /// Current Tasks 카드가 "+N개 더" 앞에 나열하는 만큼.
     private let limit = 4
 
     var body: some View {
         if !subagents.isEmpty {
             VStack(spacing: 3) {
                 ForEach(subagents.prefix(limit)) { subagent in
-                    // A working 세션 줄 in small: the lit Claude icon, the name over what it is
-                    // doing, and the tracing outline (a row only shows while its subagent works).
+                    // 작은 크기의 작업 중 세션 줄: 켜진 Claude 아이콘, 하는 일 위에 이름, 그리고 윤곽이 도는 효과(서브에이전트가
+                    // 작업하는 동안만 행이 보인다).
                     HStack(spacing: 6) {
                         FolderElbow()
                             .stroke(Color.secondary.opacity(0.7), style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
@@ -585,28 +580,28 @@ private struct SubagentRows: View {
                         .font(.system(size: 10))
                         .foregroundColor(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        // Under the names: row padding, elbow, icon and their spacing.
+                        // 이름 아래: 행 패딩, 꺾임, 아이콘, 그리고 그 간격.
                         .padding(.leading, 39)
                 }
             }
-            // Indented under the session's own text.
+            // 세션 자신의 텍스트 아래로 들여쓴다.
             .padding(.leading, 18)
         }
     }
 
-    /// The tool the subagent is running and what on, or that it is thinking.
+    /// 서브에이전트가 실행 중인 도구와 대상, 또는 생각 중이라는 것.
     private func activity(of subagent: ClaudeSubagent) -> String {
         guard let tool = subagent.tool else { return L("생각 중", "Thinking") }
         return [tool.displayName, tool.description ?? tool.argument].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
-/// 프로젝트 줄: the repository a block of 세션 줄 works in, and how many there are.
+/// 프로젝트 줄: 세션 줄 블록이 작업하는 저장소, 그리고 세션이 몇 개인지.
 private struct ProjectHeader: View {
     let path: String
     let count: Int
     let expanded: Bool
-    /// Folds or opens the sessions under it.
+    /// 아래 세션을 접거나 연다.
     let onToggle: () -> Void
 
     var body: some View {
@@ -646,7 +641,7 @@ private struct ProjectHeader: View {
     }
 }
 
-/// The └ that hangs the branch or worktree line under the session's title.
+/// 세션 제목 아래에 브랜치나 워크트리 줄을 매다는 └.
 private struct FolderElbow: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()

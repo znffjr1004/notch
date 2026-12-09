@@ -534,7 +534,7 @@ fileprivate struct FfiConverterString: FfiConverter {
 
 
 /**
- * One path on the file shelf, and whether a file is still there.
+ * 파일 선반의 경로 하나와, 파일이 아직 있는지 여부.
  */
 public struct ShelfEntry: Equatable, Hashable {
     public var path: String
@@ -713,14 +713,6 @@ fileprivate struct FfiConverterSequenceTypeShelfEntry: FfiConverterRustBuffer {
         return seq
     }
 }
-public func coreGreeting(name: String) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_notch_core_fn_func_core_greeting(
-        FfiConverterString.lower(name),uniffiCallStatus
-    )
-})
-}
 public func shelfAdd(store: String, paths: [String])throws  -> [ShelfEntry]  {
     return try  FfiConverterSequenceTypeShelfEntry.lift(try rustCallWithError(FfiConverterTypeShelfError_lift) {
         uniffiCallStatus in
@@ -739,8 +731,8 @@ public func shelfClear(store: String)throws  -> [ShelfEntry]  {
 })
 }
 /**
- * The shelf saved at `store` (one path per line), newest first. Each lookup touches the disk:
- * ponytail: a path on an unreachable network volume can stall this; move it off the main thread if that bites.
+ * `store`에 저장된 선반(한 줄에 경로 하나), 최신순. 조회할 때마다 디스크에 닿는다:
+ * ponytail: 연결할 수 없는 네트워크 볼륨의 경로는 이를 멈추게 할 수 있다. 문제가 되면 메인 스레드 밖으로 옮긴다.
  */
 public func shelfList(store: String) -> [ShelfEntry]  {
     return try!  FfiConverterSequenceTypeShelfEntry.lift(try! rustCall() {
@@ -775,16 +767,13 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_notch_core_checksum_func_core_greeting() != 10834) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_notch_core_checksum_func_shelf_add() != 24254) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notch_core_checksum_func_shelf_clear() != 55456) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_notch_core_checksum_func_shelf_list() != 19969) {
+    if (uniffi_notch_core_checksum_func_shelf_list() != 28977) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_notch_core_checksum_func_shelf_remove() != 64568) {

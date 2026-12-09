@@ -1,14 +1,14 @@
 import AppKit
 
-/// A terminal session's own terminal app and, where that terminal can reach it, its tab or
-/// pane. Empty when the session runs in a terminal but which one is unknown.
+/// 터미널 세션 자신의 터미널 앱과, 그 터미널이 지원하면 탭이나 패널. 세션이 터미널에서 실행되지만 어느 터미널인지
+/// 모르면 비어 있다.
 struct TerminalLocation: Equatable, Sendable {
-    /// How the terminal is told to show the tab or pane. The launcher knows no terminal by
-    /// name: `SessionAppResolver` picks the way from what the terminal left in the process.
+    /// 터미널에 탭이나 패널을 보이라고 하는 방법. 런처는 이름으로 터미널을 알지 못한다: `SessionAppResolver` 가 터미널이
+    /// 프로세스에 남긴 것에서 방법을 고른다.
     enum Tab: Equatable, Sendable {
-        /// An address the terminal opens itself.
+        /// 터미널이 스스로 여는 주소.
         case url(URL)
-        /// The terminal's own CLI: executable and arguments, one command after another.
+        /// 터미널 자신의 CLI: 실행 파일과 인자, 명령을 차례로 하나씩.
         case commands([[String]])
     }
 
@@ -16,7 +16,7 @@ struct TerminalLocation: Equatable, Sendable {
     var tab: Tab?
 }
 
-/// The input host takes precedence over the agent's transport (Desktop also reports vscode).
+/// 입력 호스트가 에이전트의 전송 방식보다 우선한다(Desktop 은 vscode 도 보고한다).
 enum SessionAppDestination: Equatable, Sendable {
     case codex, claude, terminal, ssh, vscode, antigravity, cursor, windsurf, zed
 
@@ -61,9 +61,8 @@ enum SessionAppDestination: Equatable, Sendable {
 
     var isTerminal: Bool { self == .terminal || self == .ssh }
 
-    /// The notch's go-to-session button: a terminal, or a GUI app (desktop app or editor).
-    /// A session on an SSH host has nowhere to go: which terminal on this Mac holds that
-    /// connection, if any, isn't known. Its button says 확인 and only clears the notice
+    /// 노치의 세션으로 이동 버튼: 터미널 또는 GUI 앱(데스크톱 앱이나 에디터). SSH 호스트의 세션은 갈 곳이 없다: 이 Mac 의
+    /// 어느 터미널이 그 연결을 쥐고 있는지, 있다면, 알 수 없다. 그 버튼은 확인 이라고 쓰여 있고 알림만 지운다
     /// (`acknowledgesOnly`).
     var openTitle: String {
         if acknowledgesOnly { return L("확인", "OK") }
@@ -105,20 +104,19 @@ enum SessionAppDestination: Equatable, Sendable {
 
 @MainActor
 enum SessionAppLauncher {
-    /// The Claude desktop app shows one of its sessions (`local_…`) at this address, the one
-    /// behind its Dock menu's "Continue". Undocumented: read from 4.23118.0 and tried on
-    /// 2026-11-10. An archived session lands on the app's Code page instead.
+    /// Claude 데스크톱 앱은 이 주소에서 자기 세션(`local_…`) 하나를 보여 준다. Dock 메뉴의 "Continue" 뒤에 있는 그 세션이다.
+    /// 문서화되지 않았다: 4.23118.0 에서 읽어 2026-11-10 에 시도했다. 보관된 세션은 앱의 Code 페이지로 간다.
     static func claudeLink(session: String) -> URL? {
         session.hasPrefix("local_") ? URL(string: "claude://code/continue?session=\(session)") : nil
     }
 
-    /// The Codex app's own address for a thread, as it writes them itself.
+    /// Codex 앱이 스레드에 대해 쓰는 자기 주소, 앱이 직접 쓰는 그대로.
     static func codexLink(thread: String) -> URL? {
         UUID(uuidString: thread) == nil ? nil : URL(string: "codex://threads/\(thread)")
     }
 
-    /// `link` is a desktop app's address for the session: the app comes forward on it.
-    /// Without a known `terminal`, an app of `destination` comes forward.
+    /// `link` 는 세션에 대한 데스크톱 앱의 주소: 앱이 그 주소로 앞으로 나온다.
+    /// 알려진 `terminal` 이 없으면 `destination` 의 앱이 앞으로 나온다.
     static func open(_ destination: SessionAppDestination, in terminal: TerminalLocation? = nil, at link: URL? = nil) {
         if let link, NSWorkspace.shared.open(link) { return }
         switch terminal?.tab {
@@ -130,8 +128,8 @@ enum SessionAppLauncher {
             break
         }
         if let identifier = terminal?.bundleIdentifier, activate(identifier) { return }
-        // Which terminal is unknown: one that is open, or none. Launching the first installed
-        // one only put an empty Warp window in front (2026-11-10).
+        // 어느 터미널인지 모른다: 열려 있는 것 하나, 아니면 없음. 처음 설치된 것을 실행하면 빈 Warp 창만 앞에 나왔다
+        // (2026-11-10).
         for identifier in destination.bundleIdentifiers where activate(identifier, launching: !destination.isTerminal) { return }
         debugLog("[SessionApp] No application to open for \(destination.label)")
     }
@@ -152,17 +150,16 @@ enum SessionAppLauncher {
         return true
     }
 
-    /// `activate` brings an app forward but not a window put in the Dock or hidden with ⌘H:
-    /// the app came forward with nothing of it on screen. Only when none of its windows shows,
-    /// so a window the user put away beside a showing one stays put.
+    /// `activate` 는 앱을 앞으로 가져오지만, Dock 에 넣거나 ⌘H 로 숨긴 창은 가져오지 못한다: 앱은 앞으로 왔는데 화면에는
+    /// 아무것도 없었다. 창이 하나도 보이지 않을 때만 처리하므로, 보이는 창 옆에 사용자가 치워 둔 창은 그대로 있다.
     private static func bringWindowBack(_ app: NSRunningApplication) {
         if app.isHidden { app.unhide() }
-        // ponytail: needs Accessibility (the keyboard lock and banner already ask for it); without it a minimized window stays in the Dock
+        // ponytail: 손쉬운 사용 권한이 필요하다(키보드 잠금과 배너가 이미 요구한다). 없으면 최소화한 창이 Dock 에 남는다
         guard AXIsProcessTrusted() else {
             debugLog("[SessionApp] No Accessibility: a minimized \(app.localizedName ?? "app") window stays in the Dock")
             return
         }
-        // On the main thread: an app that doesn't answer may hold it this long, not the default 6 s.
+        // 메인 스레드에서: 응답하지 않는 앱이 메인 스레드를 붙잡아도 기본 6초가 아니라 이 시간까지만이다.
         let element = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(element, 0.5)
         var value: CFTypeRef?
@@ -179,8 +176,8 @@ enum SessionAppLauncher {
         AXUIElementPerformAction(window, kAXRaiseAction as CFString)
     }
 
-    /// A terminal's commands, in order and off the main thread. One that fails doesn't stop
-    /// the rest: the app has come forward either way, only the tab is not found.
+    /// 터미널의 명령들, 순서대로 메인 스레드 밖에서. 하나가 실패해도 나머지를 막지 않는다: 앱은 어느 쪽이든 앞으로
+    /// 나왔고, 탭만 못 찾은 것이다.
     private static func run(_ commands: [[String]]) {
         Task.detached(priority: .userInitiated) {
             for command in commands {

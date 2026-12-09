@@ -1,8 +1,8 @@
 import Foundation
 import IOKit.ps
 
-/// Whether the Mac runs on the adapter, for battery saver. IOKit calls back on every
-/// power source change, so nothing polls.
+/// 절전을 위해 Mac이 어댑터로 동작하는지 여부. IOKit이 전원 소스가 바뀔 때마다 콜백하므로
+/// 폴링하지 않는다.
 @MainActor
 public final class PowerStateMonitor: ObservableObject {
     public static let shared = PowerStateMonitor()
@@ -24,7 +24,7 @@ public final class PowerStateMonitor: ObservableObject {
         }
     }
 
-    /// A desktop Mac reports AC power too, so it never counts as on battery.
+    /// 데스크탑 Mac도 AC 전원으로 보고하므로, 배터리로 집계되는 일이 없다.
     private func refresh() {
         let snapshot = IOPSCopyPowerSourcesInfo().takeRetainedValue()
         let source = IOPSGetProvidingPowerSourceType(snapshot)?.takeUnretainedValue() as String?

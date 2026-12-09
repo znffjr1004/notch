@@ -3,7 +3,7 @@ import Foundation
 @main
 struct WingFadeChecks {
     static func main() {
-        let notch: CGFloat = 185, width: CGFloat = 400   // wings of 107.5 a side
+        let notch: CGFloat = 185, width: CGFloat = 400   // 좌우 날개 각 107.5
         func at(_ stops: [(location: CGFloat, opacity: Double)], _ x: CGFloat) -> Double {
             let u = x / width
             guard let i = stops.firstIndex(where: { $0.location >= u }) else { return stops.last!.opacity }
@@ -28,11 +28,11 @@ struct WingFadeChecks {
         let left = WingFade(notchWidth: notch, left: 1).stops(width: width)
         precondition(abs(at(left, 0) - WingFade.floor) < 1e-9 && at(left, width) == 1, "Mirrored on the left")
 
-        // Halfway through stepping aside, halfway faded.
+        // 비켜 서는 도중의 절반: 절반만큼 흐려졌다.
         let half = WingFade(notchWidth: notch, right: 0.5).stops(width: width)
         precondition(abs(at(half, width) - (1 - 0.5 * (1 - WingFade.floor))) < 1e-9)
 
-        // Wings narrower than the ramp keep every stop on the span, in order.
+        // 램프보다 좁은 날개는 모든 정지점을 구간 안에 순서대로 유지한다.
         let narrow = WingFade(notchWidth: notch, left: 1, right: 1).stops(width: notch + 20)
         precondition(narrow.allSatisfy { (0...1).contains($0.location) })
         precondition(zip(narrow, narrow.dropFirst()).allSatisfy { $0.location <= $1.location })

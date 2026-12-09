@@ -7,7 +7,7 @@ public final class UICoordinator: ObservableObject {
     public static let shared = UICoordinator()
 
     @Published private(set) var isVisible: Bool = true
-    /// The closed wing under the cursor, which steps aside (`WingFade`) and lets clicks through.
+    /// 커서 아래의 닫힌 윙. 비켜 주고(`WingFade`) 클릭을 통과시킨다.
     @Published private(set) var hoveredWing: NotchWing?
 
     private var notchPanel: NotchPanel?
@@ -19,21 +19,20 @@ public final class UICoordinator: ObservableObject {
         observeMouse()
     }
 
-    // MARK: - Click pass-through
+    // MARK: - 클릭 통과
 
     private var mouseTimer: Timer?
     private var mouseMonitors: [Any] = []
     private(set) var cursorOverNotch = false
-    /// Where a left press in another app went down, until it comes back up.
+    /// 다른 앱에서 왼쪽 버튼이 눌린 곳. 다시 올라올 때까지.
     private var outsidePressStart: CGPoint?
-    /// The physical notch's width while the closed notch shows wings, or nil. Only that middle
-    /// part opens the notch; the wings beyond it step aside for the menu bar underneath.
+    /// 닫힌 노치가 윙을 보여 주는 동안 물리 노치의 너비. 아니면 nil. 그 가운데 부분만 노치를 열고, 그 너머의 윙은
+    /// 아래 메뉴 막대를 위해 비켜 준다.
     private var wingsBeyond: CGFloat?
 
-    /// The notch window covers a large transparent area. A window only lets clicks fall
-    /// through to apps below when `ignoresMouseEvents == true` (returning nil from
-    /// hitTest is NOT enough). So we track the cursor and only capture events while it's
-    /// over the interactive notch region.
+    /// 노치 창은 크고 투명한 영역을 덮는다. 창이 아래 앱으로 클릭을 흘려보내려면 `ignoresMouseEvents == true` 여야 한다
+    /// (hitTest 에서 nil 을 반환하는 것만으로는 충분하지 않다). 그래서 커서를 추적하다가 상호작용하는 노치 영역 위에
+    /// 있을 때만 이벤트를 받는다.
     private func observeMouse() {
         let global = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
             self?.updateCursorState()
@@ -42,8 +41,8 @@ public final class UICoordinator: ObservableObject {
             self?.updateCursorState()
             return event
         }
-        // A left press closes the open notch only if it comes back up where it went down: one
-        // that turns into a drag (a file on its way to the shelf) leaves the notch open.
+        // 왼쪽 클릭은 눌린 곳에서 다시 올라올 때만 열린 노치를 닫는다: 드래그로 바뀐 클릭(선반으로 가는 파일)은 노치를
+        // 열어 둔다.
         let clicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown]) { [weak self] event in
             switch event.type {
             case .leftMouseDown:
@@ -58,20 +57,20 @@ public final class UICoordinator: ObservableObject {
                 NotificationCenter.default.post(name: .notchClickedOutside, object: nil)
             }
         }
-        // A file dragged from another app sends no mouseMoved: follow the drag so the notch
-        // takes it as soon as the cursor is over it (the file shelf).
+        // 다른 앱에서 끌어 온 파일은 mouseMoved 를 보내지 않는다: 드래그를 따라가서 커서가 노치 위에 오자마자
+        // 노치가 파일을 받게 한다(파일 선반).
         let drags = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] _ in
             self?.updateCursorState()
         }
         mouseMonitors = [global, local, clicks, drags].compactMap { $0 }
-        // Fallback for when the cursor rests without generating move events.
+        // 이동 이벤트 없이 커서가 멈춰 있을 때를 위한 대체 경로.
         mouseTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.updateCursorState() }
         }
     }
 
-    /// Re-evaluates click pass-through right away. The 0.2 s poll doesn't fire while a
-    /// modal alert runs its own run loop, so callers that open one release the mouse first.
+    /// 클릭 통과를 즉시 다시 평가한다. 모달 경고창이 자체 run loop 를 돌리는 동안에는 0.2초 폴링이 실행되지 않으므로,
+    /// 경고창을 여는 호출자는 먼저 마우스를 놓아 준다.
     func refreshClickThrough() {
         updateCursorState()
     }
@@ -82,16 +81,15 @@ public final class UICoordinator: ObservableObject {
         let f = panel.frame
         let w = panel.notchInteractiveSize.width
         let h = panel.notchInteractiveSize.height
-        // Interactive region: top-centered within the panel (screen coords, bottom-left).
-        // Extend above the screen top (+20) so a cursor flicked to the very top edge still
-        // counts — contains() treats maxY as exclusive and the cursor clamps to screen top.
+        // 상호작용 영역: 패널 안 상단 중앙(화면 좌표, 좌하단 원점).
+        // 화면 상단 위로 확장(+20)해서, 맨 위 가장자리로 휙 올린 커서도 포함되게 한다 — contains() 는 maxY 를 제외하고
+        // 커서는 화면 상단에 고정되기 때문이다.
         let region = CGRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h + 20)
-        // The 1s visibility poll can lag Mission Control appearing by up to a second, and
-        // that's exactly when the cursor is racing to the top. `&&` short-circuits, so the
-        // window-list check only runs while the cursor is actually over the notch.
+        // 1초 가시성 폴링은 Mission Control 이 나타나는 것보다 최대 1초 늦을 수 있고, 그때가 바로 커서가 맨 위로 달려가는
+        // 때다. `&&` 는 단락 평가하므로 창 목록 확인은 커서가 실제로 노치 위에 있을 때만 실행된다.
         let mouse = NSEvent.mouseLocation
-        // Every mouse move anywhere on screen comes here: outside the notch's box, done
-        // without building its shape (that path was most of this function's cost).
+        // 화면 어디서든 마우스를 움직일 때마다 여기로 온다: 노치 상자 밖이면 모양을 만들지 않고 끝낸다(이 경로가 이 함수
+        // 비용의 대부분이었다).
         var over = false
         var wing: NotchWing?
         if region.contains(mouse) {
@@ -99,7 +97,7 @@ public final class UICoordinator: ObservableObject {
             let insideShape = panel.notchInteractiveShape?.path(in: CGRect(origin: .zero, size: panel.notchInteractiveSize))
                 .contains(localPoint) ?? true
             if insideShape, let notchWidth = wingsBeyond, abs(mouse.x - region.midX) > notchWidth / 2 {
-                // On a closed wing: it steps aside, and clicks go to the menu bar under it.
+                // 닫힌 윙 위: 윙이 비켜 주고, 클릭은 그 아래 메뉴 막대로 간다.
                 wing = mouse.x < region.midX ? .left : .right
             } else {
                 over = insideShape && !MissionControlDetector.isActive()
@@ -115,16 +113,15 @@ public final class UICoordinator: ObservableObject {
         }
     }
 
-    // MARK: - Display changes
+    // MARK: - 디스플레이 변경
 
-    /// Reposition the notch onto the built-in notched display when monitors are
-    /// connected/disconnected (otherwise it ends up off-screen or misaligned).
+    /// 모니터가 연결/해제될 때 노치를 내장 노치 디스플레이로 다시 옮긴다(안 그러면 화면 밖에 있거나 어긋난다).
     private func observeScreenChanges() {
-        // A display coming or going, or another display picked in 설정 › 노치 › 표시.
+        // 디스플레이가 생기거나 없어지는 경우, 또는 설정 › 노치 › 표시에서 다른 디스플레이를 고른 경우.
         for name in [NSApplication.didChangeScreenParametersNotification, .notchDisplayDidChange] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(400))  // let the screen list settle
+                    try? await Task.sleep(for: .milliseconds(400))  // 화면 목록이 안정되길 기다린다
                     self?.handleScreenChange()
                 }
             }
@@ -137,11 +134,11 @@ public final class UICoordinator: ObservableObject {
         } else {
             repositionNotchPanel()
         }
-        // Re-assert visibility unless a full-screen app or Mission Control is active.
+        // 전체 화면 앱이나 Mission Control 이 활성이 아니면 가시성을 다시 보장한다.
         if !shouldHideNotch { show() }
     }
 
-    /// Mission Control always hides the notch; a full-screen app does unless the user keeps it.
+    /// Mission Control 은 항상 노치를 숨기고, 전체 화면 앱은 사용자가 유지하도록 설정하지 않은 한 숨긴다.
     private var shouldHideNotch: Bool {
         (FullScreenDetector.isFullScreenActive() && !AppSettings.shared.keepNotchInFullScreen)
             || missionControlMatters && MissionControlDetector.isActive()
@@ -149,9 +146,8 @@ public final class UICoordinator: ObservableObject {
 
     private var hiddenForMissionControl = false
 
-    /// Reading the window list for Mission Control every second was the steadiest cost of an
-    /// idle notch (2026-11-12). It matters when the cursor is near the top, reaching for the
-    /// Spaces strip the notch would cover, or to bring the notch back after Mission Control.
+    /// Mission Control 때문에 창 목록을 매초 읽는 것이 유휴 노치에서 가장 꾸준한 비용이었다(2026-11-12). 커서가 맨 위 가까이
+    /// 있을 때 중요하다: 노치가 가릴 Spaces 줄에 손을 뻗을 때, 또는 Mission Control 뒤에 노치를 되살릴 때.
     private var missionControlMatters: Bool {
         guard !hiddenForMissionControl else { return true }
         guard let screen = NotchDetector.notchScreen else { return true }
@@ -172,13 +168,13 @@ public final class UICoordinator: ObservableObject {
         NotchOverlaySpace.pin(panel)
     }
 
-    // MARK: - Full-screen detection
+    // MARK: - 전체 화면 감지
 
     private var fullScreenPollTimer: Timer?
     private var lastFullScreen: Bool?
 
-    /// Poll the active-Space type (cheap CGS call) and hide the notch in full-screen.
-    /// Space-change notifications are unreliable on recent macOS, so polling is primary.
+    /// 활성 Space 종류를 폴링하고(가벼운 CGS 호출) 전체 화면이면 노치를 숨긴다.
+    /// Space 변경 알림은 최근 macOS 에서 믿을 수 없어서 폴링이 주 경로다.
     private func observeFullScreen() {
         fullScreenPollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.applyFullScreenVisibility() }
@@ -186,25 +182,23 @@ public final class UICoordinator: ObservableObject {
     }
 
     private func applyFullScreenVisibility() {
-        // Mission Control puts its Spaces strip right where the notch lives, so hide there
-        // too — otherwise reaching for a Space opens the notch and it eats the clicks.
-        // The setting is read on each poll, so turning it on or off applies within a second.
+        // Mission Control 은 Spaces 줄을 노치가 있는 바로 그 자리에 두므로 거기서도 숨긴다 — 안 그러면 Space 에 손을 뻗을 때
+        // 노치가 열려 클릭을 먹는다. 설정은 폴링마다 읽으므로 켜고 끄는 것이 1초 안에 적용된다.
         let fullScreen = FullScreenDetector.isFullScreenActive() && !AppSettings.shared.keepNotchInFullScreen
         let shouldHide = fullScreen || (missionControlMatters && MissionControlDetector.isActive())
-        // Only a full-screen app: Mission Control comes and goes in a second or two, and making
-        // the audio tap again each time would leave the bars bouncing by themselves.
+        // 전체 화면 앱만: Mission Control 은 1~2초 만에 오가는데, 그때마다 오디오 탭을 다시 만들면 막대가 저 혼자 튀게 된다.
         NowPlayingLevels.shared.setNotchHidden(fullScreen)
         hiddenForMissionControl = shouldHide && !fullScreen
-        guard shouldHide != lastFullScreen else { return }  // only act on change
+        guard shouldHide != lastFullScreen else { return }  // 바뀔 때만 동작
         lastFullScreen = shouldHide
         if shouldHide { hide() } else { show() }
     }
 
     public func setupUI() {
-        // Macs without a notch get the same bar at the top centre of the screen.
+        // 노치 없는 Mac 은 화면 상단 중앙에 같은 막대를 갖는다.
         setupNotchPanel()
 
-        // Always setup menu bar as fallback/additional control
+        // 메뉴 막대는 대체/추가 제어로 항상 설정한다
         setupMenuBar()
     }
 
@@ -213,7 +207,7 @@ public final class UICoordinator: ObservableObject {
 
         let screenFrame = screen.frame
 
-        // Window is fixed size, positioned at top center
+        // 창은 고정 크기이고 상단 중앙에 둔다
         let windowX = screenFrame.origin.x + (screenFrame.width - windowSize.width) / 2
         let windowY = screenFrame.origin.y + screenFrame.height - windowSize.height
 
@@ -229,7 +223,7 @@ public final class UICoordinator: ObservableObject {
             ClangNotchContentView()
         }
 
-        // Show the panel
+        // 패널을 보여 준다
         panel.orderFrontRegardless()
         NotchOverlaySpace.pin(panel)
 
@@ -241,9 +235,8 @@ public final class UICoordinator: ObservableObject {
         menuBarController?.setup()
     }
 
-    /// Update the click-through region: only the visible notch accepts clicks,
-    /// the rest of the (large, transparent) window passes through.
-    /// `wingsBeyond`: the physical notch's width when the closed notch shows wings.
+    /// 클릭 통과 영역을 갱신한다: 보이는 노치만 클릭을 받고, 나머지(크고 투명한) 창은 통과시킨다.
+    /// `wingsBeyond`: 닫힌 노치가 윙을 보여 줄 때 물리 노치의 너비.
     func setInteractiveSize(_ size: CGSize, shape: NotchShape? = nil, wingsBeyond: CGFloat? = nil) {
         notchPanel?.notchInteractiveSize = size
         notchPanel?.notchInteractiveShape = shape
@@ -254,7 +247,7 @@ public final class UICoordinator: ObservableObject {
     public func show() {
         isVisible = true
         notchPanel?.alphaValue = 1
-        notchPanel?.ignoresMouseEvents = true  // pass-through by default; monitor enables over notch
+        notchPanel?.ignoresMouseEvents = true  // 기본은 통과. 노치 위에서는 모니터가 켠다
         updateCursorState()
     }
 
@@ -271,6 +264,6 @@ enum NotchWing { case left, right }
 extension Notification.Name {
     static let notchCursorEntered = Notification.Name("notchCursorEntered")
     static let notchCursorExited = Notification.Name("notchCursorExited")
-    /// A mouse-down that went to another app (ClangNotch's own windows never report one).
+    /// 다른 앱으로 간 마우스 다운(ClangNotch 자신의 창은 이런 것을 보고하지 않는다).
     static let notchClickedOutside = Notification.Name("notchClickedOutside")
 }

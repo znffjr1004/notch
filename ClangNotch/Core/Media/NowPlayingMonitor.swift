@@ -1,15 +1,15 @@
 import AppKit
 import Foundation
 
-/// 지금 재생 표시: what plays, for the closed notch's wings and the 미디어 드롭다운.
+/// 지금 재생 표시: 재생 중인 것, 닫힌 노치의 날개와 미디어 드롭다운용.
 ///
-/// Since macOS 15.4 MediaRemote answers only Apple-signed processes, so ours reads it from inside
-/// `/usr/bin/perl`: perl loads `libClangNotchNowPlaying.dylib` (built from `NowPlayingBridge/`)
-/// and calls its `cn_stream`, which prints a JSON line whenever what plays changes. One process,
-/// woken by MediaRemote's own notifications and, while something plays, by a 5 s timer that
-/// reads again (a stop some apps never announce); it exits by itself when this app is gone.
-/// Checked on macOS 27.2.1 (2026-11-12): a direct call from our own process returns nothing,
-/// the same calls inside perl return the title, artist, app and artwork.
+/// macOS 15.4부터 MediaRemote는 Apple 서명 프로세스에만 답하므로, 우리는 `/usr/bin/perl` 안에서 읽는다:
+/// perl이 `libClangNotchNowPlaying.dylib`(`NowPlayingBridge/`에서 빌드)를 로드하고
+/// 그 `cn_stream`을 호출하며, 이는 재생 중인 것이 바뀔 때마다 JSON 한 줄을 출력한다. 프로세스 하나가,
+/// MediaRemote 자체 알림으로, 그리고 무언가 재생되는 동안에는 5초 타이머로 깨어나
+/// 다시 읽고(일부 앱이 알리지 않는 정지를 잡기 위해), 이 앱이 사라지면 스스로 종료한다.
+/// macOS 27.2.1에서 확인 (2026-11-12): 우리 프로세스에서 직접 호출하면 아무것도 돌아오지 않고,
+/// perl 안에서 같은 호출은 제목, 아티스트, 앱, 아트워크를 돌려준다.
 @MainActor
 final class NowPlayingMonitor: ObservableObject {
     static let shared = NowPlayingMonitor()
@@ -25,8 +25,8 @@ final class NowPlayingMonitor: ObservableObject {
         }
     }
 
-    /// Paused for 3 minutes: the 노치 띠 lets it go too. An app such as Music keeps a paused
-    /// track as "now playing" until it quits, and it stayed there all day (user, 2026-11-12).
+    /// 3분간 일시정지: 노치 띠도 놓아 준다. Music 같은 앱은 일시정지한
+    /// 트랙을 종료할 때까지 "now playing"으로 유지하고, 하루 종일 거기 남아 있었다 (사용자, 2026-11-12).
     @Published private(set) var pausedLong = false
     private var pausedWork: DispatchWorkItem?
     private static let pausedLimit: TimeInterval = 3 * 60
@@ -40,29 +40,29 @@ final class NowPlayingMonitor: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.pausedLimit, execute: work)
     }
 
-    /// The 미디어 드롭다운 is down. The wings step aside meanwhile, or the same artwork and bars
-    /// would show twice, and spring back as it goes up (user, 2026-11-12).
+    /// 미디어 드롭다운이 내려와 있다. 그동안 날개는 비켜서고, 안 그러면 같은 아트워크와 막대가
+    /// 두 번 보이며, 드롭다운이 올라가면 다시 튀어 돌아온다 (사용자, 2026-11-12).
     @Published private(set) var cardIsDown = false
 
-    /// A track just changed and its card will drop once the change has held: the wings step
-    /// aside already, or the new track showed in them for that moment first (user, 2026-11-12).
+    /// 트랙이 방금 바뀌었고 변경이 유지되면 카드가 내려온다: 날개는 이미 비켜서고,
+    /// 안 그러면 새 트랙이 그 순간 먼저 날개에 보인다 (사용자, 2026-11-12).
     @Published private(set) var cardIsComing = false
 
-    /// Playback just stopped and the wings stay a moment (설정 › 기능 › 멈추면 숨기기 "잠시 뒤"),
-    /// the bars resting. It also covers the instant some apps report "paused" between tracks.
+    /// 재생이 방금 멈췄고 날개가 잠시 남는다 (설정 › 기능 › 멈추면 숨기기 "잠시 뒤"),
+    /// 그동안 막대는 쉰다. 일부 앱이 트랙 사이에 "paused"를 보고하는 순간도 덮는다.
     @Published private(set) var lingers = false
     private var lingerWork: DispatchWorkItem?
     private static let lingerTime: TimeInterval = 1.5
 
-    /// Shown in the closed notch: something plays (or just stopped and lingers), the feature is
-    /// on (it is stopped, and `nowPlaying` nil, when off), and its card is neither down nor
-    /// about to drop.
+    /// 닫힌 노치에 표시: 무언가 재생 중이고(또는 방금 멈춰 머무는 중), 기능이
+    /// 켜져 있고(꺼져 있으면 멈추고 `nowPlaying`은 nil), 카드가 내려와 있지도
+    /// 내려오려는 중도 아니다.
     var isShowing: Bool {
         guard let nowPlaying else { return false }
         return (nowPlaying.isPlaying || lingers) && !cardIsDown && !cardIsComing
     }
 
-    /// Playing to stopped: linger, or not. Anything else ends a linger.
+    /// 재생 → 정지: 머무르거나 아니거나. 그 외의 것은 모두 머무름을 끝낸다.
     private func updateLinger(from old: NowPlaying?, to new: NowPlaying?) {
         lingerWork?.cancel()
         guard old?.isPlaying == true, let new, !new.isPlaying,
@@ -84,8 +84,8 @@ final class NowPlayingMonitor: ObservableObject {
     private var process: Process?
     private var startedAt = Date.distantPast
     private var buffer = Data()
-    /// Exits within a few seconds of starting; after three the feature stays off until relaunch,
-    /// rather than starting perl over and over on a macOS that refuses it.
+    /// 시작 후 몇 초 안에 종료한다; 세 번 그러면 다시 실행할 때까지 기능이 꺼진 채로 있어,
+    /// 이를 거부하는 macOS에서 perl을 계속 다시 시작하지 않는다.
     private var quickExits = 0
     private var retryWork: DispatchWorkItem?
     private var policy = NowPlayingCardPolicy()
@@ -94,8 +94,8 @@ final class NowPlayingMonitor: ObservableObject {
 
     private var commands: FileHandle?
 
-    /// A change has to hold this long before a card drops: switching apps passes through
-    /// in-between states. 1.2 s felt slow from an app in the background (user, 2026-11-12).
+    /// 카드가 내려오려면 변경이 이만큼 유지되어야 한다: 앱을 전환하면 중간
+    /// 상태를 거친다. 1.2초는 백그라운드 앱에서는 느리게 느껴졌다 (사용자, 2026-11-12).
     private static let settleDelay: TimeInterval = 0.35
 
     private static let perlScript = """
@@ -108,7 +108,7 @@ final class NowPlayingMonitor: ObservableObject {
 
     private init() {}
 
-    /// `--demo --demo-scene media`: a made-up track for the wings; nothing real is read.
+    /// `--demo --demo-scene media`: 날개용으로 지어낸 트랙; 실제로 읽는 것은 없다.
     func demoApply(_ playing: NowPlaying?) {
         nowPlaying = playing
     }
@@ -134,11 +134,11 @@ final class NowPlayingMonitor: ObservableObject {
         let output = Pipe()
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
-        // Commands go in here; the bridge exits when it closes, so it can't outlive this app.
+        // 명령은 여기로 들어간다; 브리지는 이것이 닫히면 종료하므로 이 앱보다 오래 살 수 없다.
         let input = Pipe()
         process.standardInput = input
-        // In order on the main queue: an artwork line spans several reads, and separate Tasks
-        // don't promise to run in the order they were made.
+        // 메인 큐에서 순서대로: 아트워크 줄은 여러 읽기에 걸치는데, 별도 Task들은
+        // 만든 순서대로 실행된다고 보장하지 않는다.
         output.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             if data.isEmpty { handle.readabilityHandler = nil; return }
@@ -204,7 +204,7 @@ final class NowPlayingMonitor: ObservableObject {
     private func handle(_ json: [String: Any]) {
         let playing = json["playing"] as? Bool ?? false
         guard let title = (json["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {
-            // No title: nothing is playing any more, or an app switch is half done.
+            // 제목 없음: 재생 중인 것이 더 이상 없거나 앱 전환이 반쯤 진행됐다.
             if !playing { nowPlaying = nil }
             policy.readNothing()
             return
@@ -234,10 +234,10 @@ final class NowPlayingMonitor: ObservableObject {
         nowPlaying = new
         switch change {
         case .started(let key):
-            // A card that is up shows the new track at once (its 다음 button, a playlist).
+            // 올라와 있는 카드는 새 트랙을 즉시 보여 준다 (다음 버튼, 플레이리스트).
             AirPodsDropdown.media.refreshMedia(new)
             scheduleCard(for: key)
-        // Fresh artwork for a card that is up, or paused.
+        // 올라와 있거나 일시정지된 카드의 새 아트워크.
         case .sameTrack: AirPodsDropdown.media.refreshMedia(new)
         case .nothing: break
         }
@@ -250,7 +250,7 @@ final class NowPlayingMonitor: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.settleDelay, execute: work)
     }
 
-    /// Brings the app that plays to the front.
+    /// 재생하는 앱을 앞으로 가져온다.
     static func openApp(of playing: NowPlaying) {
         guard let bundleID = playing.bundleID,
               let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
@@ -259,8 +259,8 @@ final class NowPlayingMonitor: ObservableObject {
 
     enum Command: String { case toggle, next, prev }
 
-    /// The 미디어 드롭다운's buttons. MediaRemote takes commands only from Apple-signed processes
-    /// too, so they go through the bridge.
+    /// 미디어 드롭다운의 버튼. MediaRemote는 명령도 Apple 서명 프로세스에서만 받으므로
+    /// 브리지를 통해 간다.
     func send(_ command: Command) { write(command.rawValue) }
 
     func seek(to seconds: TimeInterval) { write("seek \(seconds)") }
@@ -269,9 +269,9 @@ final class NowPlayingMonitor: ObservableObject {
         try? commands?.write(contentsOf: Data((line + "\n").utf8))
     }
 
-    /// 재생 시작 시 드롭다운, by `NowPlayingCardPolicy`.
+    /// 재생 시작 시 드롭다운, `NowPlayingCardPolicy`가 정한다.
     private func dropCard(for key: String) {
-        // Shown or not, the wings go by the card from here: down, or back if it didn't come.
+        // 표시 여부와 무관하게 날개는 여기서부터 카드를 따른다: 내려가거나, 오지 않았으면 돌아온다.
         defer { cardIsComing = false }
         guard AppSettings.shared.enableNowPlayingDropdown, let playing = nowPlaying else { return }
         let now = Date()

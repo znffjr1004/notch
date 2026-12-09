@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// iPadOS's window resize grip: a short thick arc hugging the inside of a rounded bottom-right
-/// corner. Here it is a toggle, not a drag: the 질문 드롭다운 grows to one larger size and back.
+/// iPadOS의 창 크기 조절 그립: 둥근 오른쪽 아래 모서리 안쪽에 붙는 짧고 굵은 호. 여기서는
+/// 드래그가 아니라 토글이다: 질문 드롭다운이 한 단계 더 큰 크기로 커졌다가 돌아온다.
 struct CornerResizeHandle: View {
     let cornerRadius: CGFloat
     let action: () -> Void
@@ -17,15 +17,15 @@ struct CornerResizeHandle: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // The padding widens the target; the arc itself stays in the corner.
+        // 패딩은 대상을 넓히고, 호 자체는 모서리에 그대로 있다.
         .padding(-8)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
     }
 }
 
-/// The corner's own curve (as `NotchShape` draws it), pulled in a few points and trimmed at
-/// both ends so it reads as a grip rather than an outline.
+/// 모서리 자체의 곡선(`NotchShape`가 그리는 대로)을 몇 포인트 안으로 당기고 양 끝을 잘라서
+/// 외곽선이 아니라 그립으로 읽히게 한다.
 private struct CornerArc: Shape {
     private let inset: CGFloat = 7
 

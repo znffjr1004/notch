@@ -1,6 +1,6 @@
 import Foundation
 
-/// Resolve on discovery and click, rather than polling or trusting a resumed session's old metadata.
+/// 발견할 때와 클릭할 때 해석한다. 폴링하거나, 재개된 세션의 옛 메타데이터를 믿지 않는다.
 enum SessionAppResolver {
     static func codexOwner(of file: URL) -> SessionAppDestination? {
         let owners = output("/usr/sbin/lsof", ["-a", "-c", "codex", "-t", "--", file.path])
@@ -24,19 +24,18 @@ enum SessionAppResolver {
         return terminalOwner ? .terminal : nil
     }
 
-    /// Whether any codex process holds the file open. A live session keeps its rollout open
-    /// (the Codex app for every loaded thread), so false means its writer has exited.
+    /// codex 프로세스가 파일을 열고 있는지. 살아 있는 세션은 롤아웃 파일을 열어 둔다(Codex 앱은 로드된 모든 스레드에 대해),
+    /// 그래서 false 면 쓰는 쪽이 종료된 것이다.
     static func isOpenByCodex(_ file: URL) -> Bool {
         !output("/usr/sbin/lsof", ["-a", "-c", "codex", "-t", "--", file.path])
             .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    // MARK: - Claude desktop app
+    // MARK: - Claude 데스크톱 앱
 
-    /// The Claude desktop app's id (`local_…`) for the session that holds a conversation, from
-    /// its session store: one JSON per session, named by that id, with the conversation in
-    /// `cliSessionId`. nil for an archived session, which the app's link can't reach.
-    /// For a click only: it looks through every record (hundreds).
+    /// 대화를 담은 세션에 대한 Claude 데스크톱 앱의 id(`local_…`). 앱의 세션 저장소에서 가져온다: 세션마다 JSON 하나,
+    /// 파일 이름이 그 id 이고 대화는 `cliSessionId` 에 있다. 보관된 세션은 앱의 링크가 닿지 못하므로 nil.
+    /// 클릭할 때만 쓴다: 모든 레코드(수백 개)를 훑는다.
     static func claudeDesktopSession(conversationId: String) -> String? {
         let store = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Claude/claude-code-sessions")
@@ -53,12 +52,12 @@ enum SessionAppResolver {
         return nil
     }
 
-    // MARK: - Terminals
+    // MARK: - 터미널
 
-    /// What a terminal leaves in a process it starts.
+    /// 터미널이 자신이 띄운 프로세스에 남기는 것.
     private struct Traces {
         let environment: [String]
-        /// The controlling terminal as a device path ("/dev/ttys012").
+        /// 디바이스 경로로 나타낸 제어 터미널("/dev/ttys012").
         let tty: String?
 
         subscript(name: String) -> String? {
@@ -68,54 +67,50 @@ enum SessionAppResolver {
         }
     }
 
-    /// The terminal a process runs in and, where that terminal can be told, the way to the
-    /// process's tab or pane: read from what the terminal left in the process. nil when
-    /// nothing names a terminal. The parent chain can't tell: Rex's shells hang off its
-    /// background server, and a CLI's own path is inside ChatGPT.app.
+    /// 프로세스가 돌고 있는 터미널과, 그 터미널에 지시할 수 있으면 프로세스의 탭이나 패널로 가는 방법: 터미널이
+    /// 프로세스에 남긴 것에서 읽는다. 터미널을 가리키는 것이 없으면 nil. 부모 체인으로는 알 수 없다: Rex 의 셸은 백그라운드
+    /// 서버에 매달려 있고, CLI 자신의 경로는 ChatGPT.app 안이다.
     static func terminal(pid: pid_t) -> TerminalLocation? {
         guard let environment = processArguments(pid: pid)?.environment else { return nil }
         return terminal(environment: environment, tty: tty(pid: pid))
     }
 
-    /// `terminal(pid:)` once the process's environment and tty are read.
+    /// 프로세스의 환경과 tty 를 읽은 뒤의 `terminal(pid:)`.
     static func terminal(environment: [String], tty: String?) -> TerminalLocation? {
         let traces = Traces(environment: environment, tty: tty)
         return tmuxLocation(traces) ?? location(traces)
     }
 
-    /// Every terminal that can show one tab or pane, by what it sets in its shells; any other
-    /// only comes forward as an app. A terminal has to name the tab itself (an id or the
-    /// tty): Ghostty and Alacritty don't, so they stay app-only.
-    /// Run on this Mac: Rex, Warp (2026-09-30), tmux, Orca (2026-11-16). Written from their documentation and
-    /// never run, as none is installed here: iTerm2, kitty, WezTerm; Terminal's script is
-    /// compiled against its dictionary but not run either (2026-11-10).
+    /// 셸에 설정하는 값으로 구분한, 탭이나 패널 하나를 보여 줄 수 있는 모든 터미널. 그 밖의 터미널은 앱으로만 앞으로
+    /// 나온다. 터미널이 탭을 직접 지목할 수 있어야 한다(id 나 tty): Ghostty 와 Alacritty 는 그러지 못해서 앱 단위에 머문다.
+    /// 이 Mac 에서 실행해 본 것: Rex, Warp (2026-09-30), tmux, Orca (2026-11-16). 문서만 보고 작성했고 설치돼 있지 않아
+    /// 실행해 보지 못한 것: iTerm2, kitty, WezTerm. Terminal 의 스크립트는 딕셔너리에 맞춰 컴파일은 했지만 이것도 실행하지
+    /// 않았다(2026-11-10).
     private static func location(_ traces: Traces) -> TerminalLocation? {
-        // macOS sets this for whatever LaunchServices opened, so any terminal app has it.
+        // macOS 는 LaunchServices 가 연 모든 것에 이 값을 설정하므로, 어떤 터미널 앱이든 갖고 있다.
         var location = TerminalLocation(bundleIdentifier: traces["__CFBundleIdentifier"])
         switch traces["TERM_PROGRAM"] {
         case "rex":
-            // Rex shells hang off its background server, so they carry no bundle identifier
-            // of their own; one started from another terminal carries that terminal's.
+            // Rex 의 셸은 백그라운드 서버에 매달려 있어서 자체 번들 식별자가 없다. 다른 터미널에서 시작한 셸은 그 터미널의
+            // 식별자를 갖는다.
             location.bundleIdentifier = "com.superlogical.rex"
             if let directory = traces["REX_BIN_DIR"], let session = traces["REX_SESSION"], let block = traces["REX_BLOCK"] {
                 let rex = [directory + "/rex"] + (traces["REX_SERVER"].map { ["-S", $0] } ?? []) + ["--autostart=false"]
-                // The app may be showing another of its sessions: that one first, then the
-                // pane, which also switches to its window.
+                // 앱이 자기 다른 세션을 보여 주고 있을 수 있다: 그 세션을 먼저, 그다음 패널(창도 함께 전환된다).
                 location.tab = .commands([
                     rex + ["do", "session.select", "session_id=" + session],
                     rex + ["focus", "-s", session, block]
                 ])
             }
         case "Orca":
-            // Each Orca terminal carries its handle, and Orca's CLI brings that tab forward
-            // (Claude Board does the same). Orca's chats carry no handle: the app comes forward.
+            // 각 Orca 터미널은 자기 핸들을 갖고, Orca 의 CLI 가 그 탭을 앞으로 가져온다(Claude Board 도 같다). Orca 의 채팅에는
+            // 핸들이 없다: 앱이 앞으로 나온다.
             location.bundleIdentifier = "com.stablyai.orca"
             if let directory = traces["ORCA_CLI_BIN_DIR"], let handle = traces["ORCA_TERMINAL_HANDLE"] {
                 location.tab = .commands([[directory + "/orca", "terminal", "switch", "--terminal", handle]])
             }
         case "Apple_Terminal":
-            // Scriptable only; a tab is known by its tty. macOS asks once to let ClangNotch
-            // control Terminal.
+            // 스크립트 가능할 뿐이고, 탭은 tty 로 안다. macOS 가 ClangNotch 에 Terminal 제어를 허용할지 한 번 묻는다.
             if let tty = traces.tty {
                 location.tab = .commands([["/usr/bin/osascript", "-e", """
                     tell application "Terminal"
@@ -132,7 +127,7 @@ enum SessionAppResolver {
                     """]])
             }
         case "iTerm.app":
-            // `iterm2:reveal?sessionid=` takes the whole variable and brings that session forward.
+            // `iterm2:reveal?sessionid=` 는 변수 전체를 받아 그 세션을 앞으로 가져온다.
             var link = URLComponents()
             link.scheme = "iterm2"
             link.path = "reveal"
@@ -140,30 +135,29 @@ enum SessionAppResolver {
             if link.queryItems != nil, let url = link.url { location.tab = .url(url) }
         case "WezTerm":
             if let directory = traces["WEZTERM_EXECUTABLE_DIR"], let pane = traces["WEZTERM_PANE"] {
-                // The socket picks the right instance when several run.
+                // 여러 인스턴스가 실행 중이면 소켓이 알맞은 인스턴스를 고른다.
                 let instance = traces["WEZTERM_UNIX_SOCKET"].map { ["/usr/bin/env", "WEZTERM_UNIX_SOCKET=" + $0] } ?? []
                 location.tab = .commands([instance + [directory + "/wezterm", "cli", "activate-pane", "--pane-id", pane]])
             }
         default:
-            // kitty sets no TERM_PROGRAM. It listens only with remote control and `listen_on`
-            // set in kitty.conf; without them it comes forward as an app.
+            // kitty 는 TERM_PROGRAM 을 설정하지 않는다. 원격 제어와 kitty.conf 의 `listen_on` 이 설정된 경우에만 수신한다.
+            // 없으면 앱으로 앞으로 나온다.
             if let window = traces["KITTY_WINDOW_ID"], let socket = traces["KITTY_LISTEN_ON"],
                let kitty = traces["KITTY_PID"].flatMap({ pid_t($0) }).flatMap({ executablePath(pid: $0) }) {
                 location.tab = .commands([[kitty, "@", "--to", socket, "focus-window", "--match", "id:" + window]])
             } else if let url = traces["WARP_FOCUS_URL"].flatMap(URL.init(string:)), url.scheme == "warp" {
-                // Warp sets `WARP_FOCUS_URL=warp://session/<uuid>` in every tab's shell.
+                // Warp 는 모든 탭의 셸에 `WARP_FOCUS_URL=warp://session/<uuid>` 를 설정한다.
                 location.tab = .url(url)
             }
         }
         return location.bundleIdentifier == nil && location.tab == nil ? nil : location
     }
 
-    /// A process inside tmux. Its tty is the pane's and its terminal variables are those of
-    /// whichever terminal started the tmux server, so the terminal is taken from a client
-    /// attached to the pane's session, and tmux shows the pane before the terminal shows
-    /// that client's tab. With no client attached the pane is on no screen: an empty location.
+    /// tmux 안의 프로세스. tty 는 패널의 것이고 터미널 변수는 tmux 서버를 시작한 터미널의 것이므로, 터미널은 패널의
+    /// 세션에 붙은 클라이언트에서 가져오고, tmux 는 터미널이 그 클라이언트의 탭을 보여 주기 전에 패널을 보여 준다.
+    /// 붙은 클라이언트가 없으면 패널은 어느 화면에도 없다: 빈 위치.
     private static func tmuxLocation(_ traces: Traces) -> TerminalLocation? {
-        // TMUX is "<socket>,<server pid>,<session>".
+        // TMUX 는 "<socket>,<server pid>,<session>" 형식이다.
         guard let pane = traces["TMUX_PANE"], let fields = traces["TMUX"]?.split(separator: ","), fields.count >= 2,
               let tmux = pid_t(fields[1]).flatMap({ executablePath(pid: $0) }) else { return nil }
         let server = [tmux, "-S", String(fields[0])]
@@ -184,12 +178,10 @@ enum SessionAppResolver {
         return location
     }
 
-    /// The terminal of a Codex session, or nil when no terminal opened it. When the rollout's
-    /// writer runs in a terminal, that is exact. Current Codex CLIs instead attach to a shared
-    /// `codex app-server` that writes every rollout, so: the client whose arguments name the
-    /// session (`resume <id>`), else the client that opened the session's server connection
-    /// (`codexConnectionDate`), else the only one in the session's folder.
-    /// With several left, only their app is known, so a click doesn't jump to the wrong tab.
+    /// Codex 세션의 터미널. 터미널이 열지 않았으면 nil. 롤아웃의 쓰기 주체가 터미널에서 실행되면 정확하다. 요즘 Codex CLI 는
+    /// 모든 롤아웃을 쓰는 공유 `codex app-server` 에 붙으므로, 세션을 인자로 지목한 클라이언트(`resume <id>`), 없으면
+    /// 세션의 서버 연결을 연 클라이언트(`codexConnectionDate`), 그것도 없으면 세션 폴더에 있는 유일한 클라이언트를 쓴다.
+    /// 여럿이 남으면 앱만 알 수 있으므로, 클릭이 엉뚱한 탭으로 가지 않는다.
     static func codexTerminal(file: URL, sessionId: String, cwd: String) -> TerminalLocation? {
         let writers = output("/usr/sbin/lsof", ["-a", "-c", "codex", "-t", "--", file.path])
             .split(whereSeparator: \.isWhitespace).compactMap { Int32($0) }
@@ -200,7 +192,7 @@ enum SessionAppResolver {
             return terminal(pid: named) ?? TerminalLocation()
         }
 
-        // The TUI creates this empty file with the thread; Desktop and phone threads have none.
+        // TUI 는 스레드와 함께 이 빈 파일을 만든다. Desktop 과 폰 스레드에는 없다.
         let marker = codexDirectory.appendingPathComponent("tui-thread-reference-capabilities/\(sessionId)")
         guard FileManager.default.fileExists(atPath: marker.path) else { return nil }
 
@@ -217,11 +209,9 @@ enum SessionAppResolver {
         return TerminalLocation(bundleIdentifier: apps.count == 1 ? apps.first ?? nil : nil)
     }
 
-    /// When the client holding the session connected to the shared server. Nothing links a
-    /// thread to a client's pid, but the server's log names the connection each thread request
-    /// came in on, and a client connects right after it starts (measured 2026-10-31). The
-    /// thread's own time won't do: it comes after any dialog the TUI opens with. nil once the
-    /// log has rotated the connection out, or if a Codex update changes these lines.
+    /// 세션을 쥔 클라이언트가 공유 서버에 연결된 때. 스레드와 클라이언트 pid 를 잇는 것은 없지만, 서버 로그에 각 스레드
+    /// 요청이 들어온 연결이 적혀 있고 클라이언트는 시작 직후 연결한다(2026-10-31 측정). 스레드 자체의 시각은 쓸 수 없다:
+    /// TUI 가 여는 대화상자 뒤에 오기 때문이다. 로그가 그 연결을 밀어냈거나 Codex 업데이트로 이 줄들이 바뀌면 nil.
     private static func codexConnectionDate(sessionId: String) -> Date? {
         guard UUID(uuidString: sessionId) != nil,
               let names = try? FileManager.default.contentsOfDirectory(atPath: codexDirectory.path),
@@ -247,8 +237,7 @@ enum SessionAppResolver {
         return TimeInterval(seconds).map(Date.init(timeIntervalSince1970:))
     }
 
-    /// The client that started last before `date`, within a few seconds. nil when two started
-    /// too close together to tell which one it was.
+    /// `date` 직전에 시작한 마지막 클라이언트(몇 초 이내). 둘이 너무 가깝게 시작해서 어느 쪽인지 알 수 없으면 nil.
     private static func lastStarted(_ clients: [pid_t], before date: Date) -> pid_t? {
         let started = clients.compactMap { pid in startDate(pid: pid).map { (pid: pid, date: $0) } }
             .filter { (0...10).contains(date.timeIntervalSince($0.date)) }
@@ -262,7 +251,7 @@ enum SessionAppResolver {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
     }
 
-    /// argv and environment of a process owned by this user (KERN_PROCARGS2).
+    /// 이 사용자 소유 프로세스의 argv 와 환경(KERN_PROCARGS2).
     private static func processArguments(pid: pid_t) -> (arguments: [String], environment: [String])? {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
@@ -271,8 +260,7 @@ enum SessionAppResolver {
         guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return nil }
         let argc = Int(buffer.withUnsafeBytes { $0.load(as: Int32.self) })
 
-        // Layout: argc, the executable path, NUL padding, then argv and envp as NUL-terminated
-        // strings; an empty string ends envp.
+        // 레이아웃: argc, 실행 파일 경로, NUL 패딩, 그다음 NUL 로 끝나는 문자열인 argv 와 envp. 빈 문자열이 envp 의 끝.
         var index = MemoryLayout<Int32>.size
         while index < size, buffer[index] != 0 { index += 1 }
         while index < size, buffer[index] == 0 { index += 1 }
@@ -288,12 +276,12 @@ enum SessionAppResolver {
         return (Array(strings[..<count]), Array(strings[count...]))
     }
 
-    /// Whether the process has a controlling terminal; a server or an app's helper has none.
+    /// 프로세스에 제어 터미널이 있는지. 서버나 앱의 헬퍼는 없다.
     private static func isInTerminal(_ pid: pid_t) -> Bool {
         processInfo(pid: pid).map { $0.e_tdev != UInt32.max } == true
     }
 
-    /// The process's controlling terminal as a device path; nil without one.
+    /// 프로세스의 제어 터미널의 디바이스 경로. 없으면 nil.
     private static func tty(pid: pid_t) -> String? {
         guard let device = processInfo(pid: pid)?.e_tdev, device != UInt32.max,
               let name = devname(dev_t(bitPattern: device), S_IFCHR) else { return nil }

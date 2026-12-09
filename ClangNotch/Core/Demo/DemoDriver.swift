@@ -1,17 +1,17 @@
 import AppKit
 
 /// `open ClangNotch.app --args --demo [--demo-scene claude|codex|both|ssh|tools|many|airpods|airpodslid|airpodslow|media|osd|lowbattery|tether|macbattery]`:
-/// the notch runs on made-up Claude Code and Codex sessions (or, for `tools`, made-up volume
-/// and battery data) for screen recordings. Nothing real is read, so no
-/// project name, path, device, copied text or account balance from this Mac can end up in a video.
+/// 노치가 가상의 Claude Code·Codex 세션(`tools`는 가상의 볼륨·배터리 데이터)으로
+/// 화면 녹화용 동작을 한다. 실제 데이터는 읽지 않으므로 이 Mac의
+/// 프로젝트 이름, 경로, 기기, 복사한 텍스트, 계정 잔액이 영상에 들어갈 수 없다.
 enum DemoMode {
     static let isActive = CommandLine.arguments.contains("--demo")
 
     enum Scene: String { case claude, codex, both, ssh, tools, many, airpods, airpodslid, airpodslow, media, osd, lowbattery, tether, macbattery }
 
-    /// Every scene's clock starts this long after launch, once the startup glow (3 s and a 0.3 s
-    /// fade) is gone: started at launch, the first dropdown came down inside the glow and the two
-    /// read as one effect (2026-11-11). Recordings start from here too.
+    /// 모든 장면의 시계는 시작 시 효과(3초 글로우와 0.3초 페이드)가 사라진 뒤,
+    /// 실행으로부터 이만큼 지나서 시작한다: 실행 시점에 시작하면 첫 드롭다운이 글로우 안에서
+    /// 내려와 둘이 하나의 효과처럼 보였다(2026-11-11). 녹화도 여기서부터 시작한다.
     static let startDelay: TimeInterval = 4
 
     static var scene: Scene {
@@ -21,14 +21,14 @@ enum DemoMode {
     }
 }
 
-/// Plays one fixed 56-second script on a loop, so a recording can be timed against it.
-/// claude / codex: a first session starts at 2s, a second joins at 9s and asks a question
-/// (질문 드롭다운, NEEDS YOU) from 17s to 25s; they finish (완료 드롭다운) at 30s and 40s.
-/// both: one Claude session from 2s, one Codex session from 9s; the Claude question is up
-/// from 17s, the Codex one from 24s; they finish at 31s and 36s. A Claude question can be
-/// answered by picking an option in the notch. The last seconds are quiet, for a final look.
-/// many: Claude sessions join one every 3s from 2s (up to 5), then Codex ones from 17s
-/// (up to 3), so the wing's 아이콘 지그재그 grows; all finish around 40–45s.
+/// 고정된 56초 스크립트 하나를 반복 재생하므로, 녹화를 그에 맞춰 시간을 잡을 수 있다.
+/// claude / codex: 첫 세션은 2초에 시작하고, 두 번째가 9초에 합류해 17초부터 25초까지 질문한다
+/// (질문 드롭다운, NEEDS YOU). 둘은 30초와 40초에 끝난다(완료 드롭다운).
+/// both: Claude 세션 하나는 2초부터, Codex 세션 하나는 9초부터. Claude의 질문은 17초부터,
+/// Codex의 질문은 24초부터 떠 있고, 31초와 36초에 끝난다. Claude 질문은
+/// 노치에서 옵션을 골라 답할 수 있다. 마지막 몇 초는 마지막으로 훑어볼 수 있게 조용하다.
+/// many: Claude 세션이 2초부터 3초마다 하나씩 합류하고(최대 5개), 17초부터는 Codex 세션이
+/// (최대 3개) 합류해 윙의 아이콘 지그재그가 커진다. 모두 40–45초쯤 끝난다.
 @MainActor
 final class DemoDriver {
     static let shared = DemoDriver()
@@ -36,18 +36,18 @@ final class DemoDriver {
     static let loopLength: TimeInterval = 56
 
     private var task: Task<Void, Never>?
-    /// Questions answered from the 질문 드롭다운 this loop.
+    /// 이번 반복에서 질문 드롭다운으로 답한 질문.
     private var answered: Set<String> = []
-    /// Next-step boxes answered from the 다음 단계 드롭다운 this loop.
+    /// 이번 반복에서 다음 단계 드롭다운으로 답한 다음 단계 상자.
     private var answeredNextSteps: Set<String> = []
     private init() {}
 
-    /// A pick in the 질문 드롭다운 (`PermissionRequestCenter.answerQuestion`) ends the question.
+    /// 질문 드롭다운에서 고르면(`PermissionRequestCenter.answerQuestion`) 질문이 끝난다.
     func answer(sessionId: String) {
         answered.insert(sessionId)
     }
 
-    /// A button in the 다음 단계 드롭다운 (`PermissionRequestCenter.answerNextStep`) ends the box.
+    /// 다음 단계 드롭다운의 버튼을 누르면(`PermissionRequestCenter.answerNextStep`) 상자가 끝난다.
     func answerNextStep(sessionId: String) {
         answeredNextSteps.insert(sessionId)
     }
@@ -66,15 +66,15 @@ final class DemoDriver {
             applyTools()
             return
         }
-        // lowbattery: an idle notch; the iPhone, ranked for the closed notch, is down to 12%, so
-        // its battery shows in the wing (배터리 부족 날개).
+        // lowbattery: 유휴 상태의 노치. 닫힌 노치 기준으로 순위가 매겨진 iPhone이 12%로 떨어져
+        // 그 배터리가 윙에 표시된다(배터리 부족 날개).
         if DemoMode.scene == .lowbattery {
             applyTools(iPhonePercent: 12)
             BatteryManager.shared.demoPriorityIDs = ["demo-iphone"]
             return
         }
-        // tether: tethering to the iPhone at a saved place: the red glow, the wing's place and
-        // time, the 테더링 드롭다운, and in the Speed tab the SKT shared data balance.
+        // tether: 저장된 장소에서 iPhone에 테더링: 붉은 글로우, 윙의 장소와
+        // 시간, 테더링 드롭다운, 그리고 Speed 탭의 SKT 공유 데이터 잔액.
         if DemoMode.scene == .tether {
             applyTools()
             let now = Date()
@@ -84,7 +84,7 @@ final class DemoDriver {
             TetherPlaceMonitor.shared.demoTether(place: L("집", "Home"))
             return
         }
-        // macbattery: an idle notch; this Mac's card drops every 12 s, at 20% then 10%.
+        // macbattery: 유휴 상태의 노치. 이 Mac의 카드가 12초마다 내려오며 20%, 그다음 10%.
         if DemoMode.scene == .macbattery {
             var level = 20
             while !Task.isCancelled {
@@ -95,8 +95,8 @@ final class DemoDriver {
             }
             return
         }
-        // airpodslow: an idle notch; low battery cards every 12 s, AirPods Pro with the left bud
-        // low (split) then AirPods Max at 18%.
+        // airpodslow: 유휴 상태의 노치. 12초마다 배터리 부족 카드: 왼쪽 버드가
+        // 부족한 AirPods Pro(분리), 그다음 18%의 AirPods Max.
         if DemoMode.scene == .airpodslow {
             var max = false
             while !Task.isCancelled {
@@ -107,7 +107,7 @@ final class DemoDriver {
             }
             return
         }
-        // airpods: an idle notch; the 에어팟 드롭다운 drops every 12 s, AirPods Pro then Max.
+        // airpods: 유휴 상태의 노치. 에어팟 드롭다운이 12초마다 내려온다. AirPods Pro, 그다음 Max.
         if DemoMode.scene == .airpods {
             var max = false
             while !Task.isCancelled {
@@ -118,10 +118,10 @@ final class DemoDriver {
             }
             return
         }
-        // airpodslid: an idle notch, 26 s a round. The case opens and AirPods Pro drop (2 s), the
-        // left bud comes out and the card splits (5 s), the lid shuts on it and the card folds
-        // (8.5 s); AirPods Max drop at 12 s and fold at 17 s. Every fold is scripted here, so
-        // this Mac's fold times don't change the recording.
+        // airpodslid: 유휴 상태의 노치, 한 번에 26초. 케이스가 열리고 AirPods Pro가 내려온다(2초),
+        // 왼쪽 버드가 나오며 카드가 나뉘고(5초), 그 위로 뚜껑이 닫히며 카드가
+        // 접힌다(8.5초). AirPods Max는 12초에 내려와 17초에 접힌다. 모든 접기는 여기서 스크립트로
+        // 정해 두므로 이 Mac의 접기 시간 설정이 녹화를 바꾸지 않는다.
         if DemoMode.scene == .airpodslid {
             let card = AirPodsDropdown.shared
             card.demoKeeps = true
@@ -140,10 +140,10 @@ final class DemoDriver {
             }
             return
         }
-        // media: an idle notch, 36 s a round. A track starts (2 s): the 미디어 드롭다운 drops and
-        // folds at 7 s, leaving the 앨범 그림 and 음파 막대 in the wings. The next track starts
-        // at 13 s and its card stays down until 26 s, long enough to pin it and drag it about
-        // (the recording's cursor does that); then the wings again until the round ends.
+        // media: 유휴 상태의 노치, 한 번에 36초. 트랙이 시작되면(2초) 미디어 드롭다운이 내려와
+        // 7초에 접히고, 윙에는 앨범 그림과 음파 막대가 남는다. 다음 트랙은
+        // 13초에 시작하고 그 카드는 26초까지 내려와 있어서, 핀으로 고정해 끌고 다닐 수 있을 만큼 길다
+        // (녹화의 커서가 그렇게 한다). 그다음에는 한 회가 끝날 때까지 다시 윙만 보인다.
         if DemoMode.scene == .media {
             let card = AirPodsDropdown.media, monitor = NowPlayingMonitor.shared
             card.demoKeeps = true
@@ -177,13 +177,13 @@ final class DemoDriver {
             }
             return
         }
-        // osd: an idle notch; every 15 s the 조절창 turns the volume up to the top, down again,
-        // then dims the brightness and brings it back.
+        // osd: 유휴 상태의 노치. 15초마다 조절창이 볼륨을 끝까지 올렸다가 다시 내리고,
+        // 이어서 밝기를 줄였다가 되돌린다.
         if DemoMode.scene == .osd {
-            // (volume or brightness, level in 16ths, ms until the next one)
+            // (볼륨 또는 밝기, 16분의 몇 단계인지, 다음까지의 ms)
             let up = (8...16).map { (true, $0, 160) }, down = (6...15).reversed().map { (true, $0, 140) }
             let dim = (4...12).reversed().map { (false, $0, 160) }, brighten = (5...12).map { (false, $0, 160) }
-            var plan = up + [(true, 16, 920)] + down  // 16 twice: the icon bounces at the top
+            var plan = up + [(true, 16, 920)] + down  // 16이 두 번: 아이콘이 꼭대기에서 튄다
             plan[plan.count - 1].2 = 2200
             plan += dim
             plan[plan.count - 1].2 = 500
@@ -214,7 +214,7 @@ final class DemoDriver {
         }
     }
 
-    // MARK: - Script
+    // MARK: - 스크립트
 
     private enum Agent {
         case claude(ClaudeEntrypoint)
@@ -222,7 +222,7 @@ final class DemoDriver {
     }
 
     private struct Step {
-        /// Seconds after the session's start.
+        /// 세션 시작 후 경과 초.
         let after: TimeInterval
         let tool: String
         let argument: String
@@ -238,7 +238,7 @@ final class DemoDriver {
     private struct NextStep {
         let recap: String
         let ask: String
-        /// (button, the message it sends)
+        /// (버튼, 그 버튼이 보내는 메시지)
         let actions: [(String, String)]
     }
 
@@ -251,17 +251,17 @@ final class DemoDriver {
         var end: TimeInterval
         var steps: [Step]
         var question: Question? = nil
-        /// When the question is up, unless an option is picked in the notch first.
+        /// 질문이 떠 있는 시점. 그 전에 노치에서 옵션을 고르면 거기서 끝난다.
         var asks: ClosedRange<TimeInterval> = 17...25
-        /// The SSH host it runs on (an SSH 원격 세션), nil for a session on this Mac.
+        /// 세션이 실행되는 SSH 호스트(SSH 원격 세션). 이 Mac의 세션이면 nil.
         var host: String? = nil
-        /// Claude only: the cached context it starts the turn with, so a session can sit close to
-        /// its automatic compaction ("곧 압축될 수 있음"). It then grows slowly, staying in the
-        /// 87–89% of a 1M window where the note shows and the bar is still orange.
+        /// Claude 전용: 턴을 시작할 때의 캐시된 컨텍스트로, 세션이 자동 압축
+        /// ("곧 압축될 수 있음")에 가깝게 앉아 있을 수 있게 한다. 이후 천천히 늘어나며,
+        /// 안내가 보이고 막대가 아직 주황색인 1M 윈도우의 87–89%에 머문다.
         var nearCompaction = false
-        /// The Claude app's next-step box after the turn, answerable from the notch (실험 기능).
+        /// 턴 이후의 Claude 앱 다음 단계 상자로, 노치에서 답할 수 있다(실험 기능).
         var nextStep: NextStep? = nil
-        /// When the box is up, unless a button is picked in the notch first.
+        /// 상자가 떠 있는 시점. 그 전에 노치에서 버튼을 고르면 거기서 끝난다.
         var offers: ClosedRange<TimeInterval> = 30.5...46
         var id: String {
             if case .codex = agent { return "demo-\(name)" }
@@ -327,7 +327,7 @@ final class DemoDriver {
 
         switch scene {
         case .claude:
-            // The desktop session ends on the app's next-step box, picked from the notch.
+            // 데스크톱 세션은 앱의 다음 단계 상자로 끝나며, 노치에서 고른다.
             var desktop = orbit
             desktop.nearCompaction = true
             desktop.nextStep = NextStep(
@@ -340,9 +340,9 @@ final class DemoDriver {
         case .tools, .airpods, .airpodslid, .airpodslow, .media, .osd, .lowbattery, .tether, .macbattery: return []
 
         case .ssh:
-            // One session on this Mac and one on an SSH host: the remote one shows "SSH · host"
-            // in its row, asks from 17 s (answerable in the notch), and both end on a Done card
-            // (the remote one's button is 확인).
+            // 이 Mac의 세션 하나와 SSH 호스트의 세션 하나: 원격 세션은 행에 "SSH · host"를 표시하고,
+            // 17초부터 질문하며(노치에서 답할 수 있다), 둘 다 Done 카드로 끝난다
+            // (원격 세션의 버튼은 확인).
             var local = orbit
             local.end = 37
             var remote = lumen
@@ -386,7 +386,7 @@ final class DemoDriver {
         }
     }
 
-    // MARK: - Rendering
+    // MARK: - 렌더링
 
     private func render(_ scripts: [Script], at t: TimeInterval, loop: Int, began: Date, completed: inout Set<String>) {
         let now = Date()
@@ -402,7 +402,7 @@ final class DemoDriver {
             let progress = max(0, min(t, script.end) - script.start)
             let working = t >= script.start && t < script.end
             let asking = script.question != nil && script.asks.contains(t) && !answered.contains(script.id)
-            // Steps, absolute times: each runs until the next starts, at most 2.5s.
+            // 단계, 절대 시각: 각 단계는 다음 단계가 시작될 때까지 이어지며 최대 2.5초.
             var active: (Int, Step, TimeInterval)?
             var finished: [(Int, Step, TimeInterval, TimeInterval)] = []
             for (index, step) in script.steps.enumerated() {
@@ -489,7 +489,7 @@ final class DemoDriver {
                     state.isThinking = state.activeTools.isEmpty && !asking
                 }
                 if asking, let question = script.question {
-                    // An app question (async), the kind the notch can answer with 실험 기능 on.
+                    // 앱 질문(비동기), 실험 기능을 켰을 때 노치에서 답할 수 있는 종류.
                     state.pendingInputRequest = CodexInputRequest(id: "demo-\(loop)-\(script.name)-question", questions: [
                         AgentInputQuestion(header: question.header, question: question.text,
                                            options: question.options.map { AgentInputOption(label: $0.0, description: $0.1) }),
@@ -506,11 +506,11 @@ final class DemoDriver {
         }
 
         ClaudeCodeManager.shared.demoApply(sessions: claudeSessions, states: claudeStates)
-        // Questions and next-step boxes alike can be answered in the notch, as with 실험 기능 on.
+        // 질문과 다음 단계 상자는 모두 실험 기능을 켰을 때처럼 노치에서 답할 수 있다.
         PermissionRequestCenter.shared.demoSetAnswerable(
             Set(claudeStates.filter { $0.value.pendingInputRequests.contains { !$0.isWrapUp } }.keys),
             nextSteps: Set(claudeStates.filter { $0.value.pendingInputRequests.contains { $0.isWrapUp } }.keys))
-        // A scene without one agent shows no usage card for it either.
+        // 에이전트 하나가 없는 장면은 그 사용량 카드도 표시하지 않는다.
         let codexLimits = codexSessions.isEmpty ? CodexRateLimits() : CodexRateLimits(
             primary: CodexRateLimitWindow(usedPercent: 34 + codexProgress * 0.3, windowMinutes: 300,
                                           resetsAt: now.addingTimeInterval(3 * 3600 + 20 * 60)),
@@ -524,10 +524,10 @@ final class DemoDriver {
             opus: nil, sonnet: nil, fable: nil))
     }
 
-    // MARK: - Artwork
+    // MARK: - 아트워크
 
-    /// A made-up album cover (a soft two-tone square with a sun and a horizon), so no real
-    /// artwork is in a recording. `hue` 0…1 sets its colour.
+    /// 가상의 앨범 커버(해와 수평선이 있는 부드러운 투톤 정사각형)로, 녹화에
+    /// 실제 아트워크가 들어가지 않게 한다. `hue` 0…1이 색을 정한다.
     static func demoArtwork(hue: CGFloat) -> NSImage {
         let side: CGFloat = 240
         return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
@@ -542,11 +542,11 @@ final class DemoDriver {
         }
     }
 
-    // MARK: - Tools
+    // MARK: - 도구
 
     private func applyTools(iPhonePercent: Int = 64) {
         let now = Date()
-        // The notch may open on the agents tab first; its usage cards shouldn't read "sign in".
+        // 노치가 에이전트 탭으로 먼저 열릴 수 있다: 그 사용량 카드가 "sign in"으로 읽히면 안 된다.
         CodexManager.shared.demoApply(sessions: [], states: [:], rateLimits: CodexRateLimits(
             primary: CodexRateLimitWindow(usedPercent: 34, windowMinutes: 300, resetsAt: now.addingTimeInterval(3 * 3600 + 20 * 60)),
             secondary: CodexRateLimitWindow(usedPercent: 21, windowMinutes: 7 * 24 * 60, resetsAt: now.addingTimeInterval(4 * 86_400)),

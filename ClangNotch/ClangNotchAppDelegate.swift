@@ -9,12 +9,11 @@ final class ClangNotchAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
-        // ssh started this copy to ask the user something (`SSHHost`): it answers and exits.
+        // ssh가 사용자에게 무언가 물으려고 이 복사본을 띄웠다(`SSHHost`): 답을 내고 종료한다.
         if SSHAskpass.runIfRequested() { return }
-        NSLog("%@", coreGreeting(name: "ClangNotch"))
 
-        // Recording mode: only the notch and the scripted sessions. No hook receiver
-        // (the real instance owns port 4318).
+        // 녹화 모드: 노치와 스크립트된 세션만 쓴다. 훅 수신기는 없다
+        // (실제 인스턴스가 포트 4318을 갖는다).
         if DemoMode.isActive {
             Task { @MainActor in
                 UICoordinator.shared.setupUI()
@@ -24,7 +23,7 @@ final class ClangNotchAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         #if !DEBUG
-        // Another ClangNotch already running: the newer of the two stays (`SingleInstance`).
+        // 다른 ClangNotch가 이미 실행 중이면 둘 중 새로운 쪽이 남는다(`SingleInstance`).
         if MainActor.assumeIsolated({ SingleInstance.thisCopyShouldQuit() }) {
             NSApp.terminate(nil)
             return
@@ -45,8 +44,8 @@ final class ClangNotchAppDelegate: NSObject, NSApplicationDelegate {
             RemoteCodexManager.shared.apply()
         }
 
-        // `--settings agents`: the settings window on that page at launch, to look at a page
-        // without clicking through to it.
+        // `--settings agents`: 실행 시 설정 창을 해당 페이지로 연다. 일일이 눌러 가지 않고
+        // 페이지를 보기 위한 것이다.
         let arguments = CommandLine.arguments
         if let index = arguments.firstIndex(of: "--settings"), index + 1 < arguments.count,
            let page = SettingsPage(rawValue: arguments[index + 1]) {
@@ -55,9 +54,9 @@ final class ClangNotchAppDelegate: NSObject, NSApplicationDelegate {
 
         Task { @MainActor in
             SystemBannerCenterer.shared.syncWithSettings()
-            // 모니터 소리 줄이기 also runs with 볼륨·밝기 표시 바꾸기 off.
+            // 모니터 소리 줄이기는 볼륨·밝기 표시 바꾸기가 꺼져 있어도 동작한다.
             SoftwareVolume.shared.syncWithSettings()
-            // Starts following the Accessibility setting, which the key taps above wait on.
+            // 손쉬운 사용 설정을 따라가기 시작한다. 위의 키 탭이 이를 기다린다.
             KeyboardLockManager.shared.refreshPermissionStatus()
             WaitingSessionHotKey.setEnabled(AppSettings.shared.waitingSessionHotKey)
         }
@@ -89,9 +88,8 @@ final class ClangNotchAppDelegate: NSObject, NSApplicationDelegate {
         settingsNavigator = navigator
 
         let hostingController = NSHostingController(rootView: settingsView)
-        // The window is sized below. Left to size it, the controller added the toolbar's 52pt
-        // to the fixed 600pt view, and the view (drawn up under the toolbar) left that strip
-        // empty at the bottom.
+        // 창 크기는 아래에서 정한다. 컨트롤러에 맡기면 고정 600pt 뷰에 툴바의 52pt를 더했고,
+        // 뷰(툴바 아래까지 그려짐)는 그 띠를 아래쪽에 빈 채로 남겼다.
         hostingController.sizingOptions = []
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 450, height: 300),
@@ -99,9 +97,9 @@ final class ClangNotchAppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        // The sidebar runs up under the title bar; the unified toolbar makes that bar 52pt
-        // tall so the traffic lights line up with the back/forward control and the title.
-        // Set before the content: added after, the window sizes itself 66pt too tall.
+        // 사이드바는 제목 표시줄 아래까지 올라간다. 통합 툴바는 그 표시줄을 52pt 높이로 만들어
+        // 신호등 버튼이 뒤로/앞으로 컨트롤 및 제목과 나란히 서게 한다. 콘텐츠보다 먼저 설정한다.
+        // 나중에 추가하면 창 크기가 66pt 더 커진다.
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.toolbar = toolbarController.toolbar
@@ -109,21 +107,20 @@ final class ClangNotchAppDelegate: NSObject, NSApplicationDelegate {
         window.isMovableByWindowBackground = true
         window.contentViewController = hostingController
         window.title = L("ClangNotch 설정", "ClangNotch Settings")
-        // New key: the old one restores the tab-style window's 600×560 frame.
+        // 새 키: 이전 키는 탭 스타일 창의 600×560 프레임을 복원한다.
         window.setFrameAutosaveName("SettingsWindowSidebar")
-        // The saved frame can be from a build that sized the window wrong, so the size is set
-        // here. The view runs under the toolbar (full-size content) and fills the frame:
-        // setContentSize put the toolbar's 52pt on top and left that strip empty at the bottom
-        // (measured 780×652, 2026-11-11).
+        // 저장된 프레임이 창 크기를 잘못 잡은 빌드에서 나왔을 수 있으므로 크기는 여기서 정한다.
+        // 뷰는 툴바 아래까지(full-size content) 그려지고 프레임을 채운다. setContentSize는
+        // 툴바의 52pt를 위에 얹고 그 띠를 아래쪽에 빈 채로 남겼다(측정값 780×652, 2026-11-11).
         window.setFrame(NSRect(x: 0, y: 0, width: 780, height: 600), display: false)
         window.center()
         window.isReleasedWhenClosed = false
 
         settingsWindow = window
-        // The toolbar holds its delegate weakly.
+        // 툴바는 델리게이트를 약하게 참조한다.
         settingsToolbar = toolbarController
-        // A closed window kept its whole SwiftUI view tree alive, still following every
-        // manager it observes, until the next open replaced it.
+        // 닫힌 창이 SwiftUI 뷰 트리 전체를 살려 둔 채, 관찰 중인 모든 매니저를 계속 따라갔다.
+        // 다음에 열어 교체될 때까지 그랬다.
         var closeObserver: NSObjectProtocol?
         closeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: window, queue: .main
@@ -140,7 +137,7 @@ final class ClangNotchAppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// The settings window, on `page`.
+    /// `page`를 연 설정 창.
     @MainActor
     func showSettingsWindow(page: SettingsPage) {
         showSettingsWindow()

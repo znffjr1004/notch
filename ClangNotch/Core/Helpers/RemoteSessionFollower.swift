@@ -2,35 +2,33 @@
 //  RemoteSessionFollower.swift
 //  ClangNotch
 //
-//  Follows an agent's session files on an SSH host.
+// SSH 호스트에서 에이전트의 세션 파일을 따라간다.
 //
 
 import Foundation
 
-/// One SSH connection to a host, on which a small follower script sends what an agent appends
-/// to its session files there. `RemoteCodexManager` uses it for Codex on any host (the files are
-/// written under a folder `CodexManager` scans), `RemoteClaudeManager` for Claude Code on hosts
-/// that can't take its hooks, such as Windows (the lines become hook events).
+/// SSH 호스트 하나에 거는 연결 하나. 그 호스트에서 작은 팔로워 스크립트가 에이전트가 세션 파일에 덧붙이는 내용을
+/// 보내 준다. `RemoteCodexManager` 는 호스트를 가리지 않고 Codex 에 이 연결을 쓰고(파일은 `CodexManager` 가 스캔하는
+/// 폴더 아래에 쓰인다), `RemoteClaudeManager` 는 Windows 처럼 훅을 쓸 수 없는 호스트의 Claude Code 에 쓴다(읽은 줄이
+/// 훅 이벤트가 된다).
 ///
-/// Nothing is installed or changed on the host: the script travels with the command and only
-/// reads. It is POSIX `sh` (Linux, macOS, WSL, Git Bash) or Windows PowerShell 5.1; sh is tried
-/// first and whichever answers with the hello line is used. Everything runs through
-/// `/usr/bin/ssh` with the user's own `~/.ssh/config` and keys; what ssh has to ask goes through
-/// `SSHAskpass` (`SSHHost`).
+/// 호스트에는 아무것도 설치하거나 바꾸지 않는다. 스크립트는 명령에 실려 가서 읽기만 한다. POSIX `sh`(Linux, macOS,
+/// WSL, Git Bash) 또는 Windows PowerShell 5.1 용이며, sh 를 먼저 시도해 hello 줄로 답하는 쪽을 쓴다. 모든 것은 사용자
+/// 자신의 `~/.ssh/config` 와 키로 `/usr/bin/ssh` 를 통해 실행되고, ssh 가 물어야 하는 것은 `SSHAskpass`(`SSHHost`)를
+/// 거친다.
 @MainActor
 final class RemoteSessionFollower {
-    /// Where an agent keeps its session files on a host.
+    /// 에이전트가 호스트에 세션 파일을 두는 곳.
     struct Source: Sendable {
-        /// The environment variable that moves the agent's folder, and the folder in the home
-        /// directory otherwise.
+        /// 에이전트의 폴더를 옮기는 환경 변수. 없으면 홈 디렉터리 안의 폴더.
         let environmentVariable: String
         let homeFolder: String
         let subfolder: String
         let fileFilter: String
-        /// A folder of small `*.json` files the agent rewrites in place, sent whole whenever one
-        /// changes (`Event.stateFile`); empty for none.
+        /// 에이전트가 제자리에서 다시 쓰는 작은 `*.json` 파일들의 폴더. 하나가 바뀔 때마다 통째로 보낸다(`Event.stateFile`).
+        /// 없으면 비어 있다.
         let stateSubfolder: String
-        /// A word in the command line of the agent's processes, for `Event.agentRunning`.
+        /// `Event.agentRunning` 용으로, 에이전트 프로세스의 명령줄에 들어 있는 단어.
         let processWord: String
         let accepts: @Sendable (String) -> Bool
 
@@ -38,10 +36,9 @@ final class RemoteSessionFollower {
         static let codex = Source(environmentVariable: "CODEX_HOME", homeFolder: ".codex", subfolder: "sessions",
                                   fileFilter: "rollout-*.jsonl", stateSubfolder: "", processWord: "codex",
                                   accepts: { $0.hasPrefix("rollout-") })
-        /// `~/.claude/projects/<project>/<conversation id>.jsonl`. Subagent transcripts
-        /// (`subagents/`, `agent-*`) stay behind. `~/.claude/sessions/<pid>.json` is each
-        /// running process's registry record, which says when it waits on the user.
-        /// Only the registry records: for a host whose hooks already report the rest.
+        /// `~/.claude/projects/<project>/<conversation id>.jsonl`. 서브에이전트 대화 기록(`subagents/`, `agent-*`)은
+        /// 제외한다. `~/.claude/sessions/<pid>.json` 은 실행 중인 프로세스마다의 레지스트리 기록으로, 사용자를 기다리는 때가
+        /// 여기에 적힌다. 레지스트리 기록만 쓴다: 나머지는 훅이 이미 보고하는 호스트용.
         static let claudeRegistry = Source(environmentVariable: "CLAUDE_CONFIG_DIR", homeFolder: ".claude", subfolder: "sessions",
                                            fileFilter: "", stateSubfolder: "sessions", processWord: "",
                                            accepts: { _ in false })
@@ -50,35 +47,33 @@ final class RemoteSessionFollower {
                                    accepts: { !$0.hasPrefix("agent-") })
     }
 
-    /// The sh follower for `source`, to run as another connection's remote command
-    /// (`RemoteClaudeManager`'s tunnel), fed to `sh` on its stdin and read with a
-    /// `RemoteFollowerStream`.
+    /// `source` 용 sh 팔로워. 다른 연결의 원격 명령(`RemoteClaudeManager` 의 터널)으로 실행하도록 `sh` 의 stdin 에
+    /// 넣어 주며, `RemoteFollowerStream` 으로 읽는다.
     nonisolated static func shScript(for source: Source) -> String {
         fill(shTemplate, with: source)
     }
 
     enum Sink: Sendable {
-        /// Each file is written, whole lines only, under this folder.
+        /// 각 파일은 줄 단위로 온전하게만 이 폴더 아래에 쓰인다.
         case files(URL)
-        /// Whole lines of a file as they come, and how far the host's clock is off (see
-        /// `Event.connected`). `history`: what the file already held when the connection
-        /// opened, not something that just happened.
+        /// 파일의 온전한 줄들이 오는 대로, 그리고 호스트 시계가 얼마나 어긋났는지(`Event.connected` 참고). `history`:
+        /// 연결이 열릴 때 파일에 이미 들어 있던 내용이며, 방금 일어난 일이 아니다.
         case lines(@Sendable (_ file: String, _ lines: Data, _ skew: TimeInterval, _ history: Bool) -> Void)
     }
 
     enum Event {
-        /// A state worth showing in Settings: connecting, a failure, the wait before a retry.
+        /// 설정에 보여 줄 만한 상태: 연결 중, 실패, 재시도 전 대기.
         case status(String)
-        /// The follower runs. `skew` is this Mac's clock minus the host's when they differ by
-        /// 30 s or more, else 0.
+        /// 팔로워가 실행된다. `skew` 는 이 Mac 의 시계에서 호스트 시계를 뺀 값으로, 둘이 30초 이상 차이 날 때만 쓰고
+        /// 아니면 0.
         case connected(skew: TimeInterval)
-        /// Whether a process of the agent runs on the host; sent when it changes.
+        /// 호스트에서 에이전트 프로세스가 실행 중인지. 바뀔 때 보낸다.
         case agentRunning(Bool)
-        /// A session file has its recent lines.
+        /// 세션 파일에 최근 줄이 있다.
         case sessionFile
-        /// A state file's whole content, as it is now; nil when the file is gone.
+        /// 상태 파일의 전체 내용, 현재 기준. 파일이 없어졌으면 nil.
         case stateFile(name: String, content: Data?)
-        /// The connection is gone (a retry may follow): nothing more comes from this host.
+        /// 연결이 끊겼다(재시도가 뒤따를 수 있다). 이 호스트에서는 더 이상 아무것도 오지 않는다.
         case dropped
     }
 
@@ -91,11 +86,11 @@ final class RemoteSessionFollower {
 
     private var process: Process?
     private var stream: RemoteFollowerStream?
-    /// Write end of the pipe a PowerShell follower's `sshWatch` reads, held open for its lifetime.
+    /// PowerShell 팔로워의 `sshWatch` 가 읽는 파이프의 쓰기 쪽 끝. 수명 동안 열어 둔다.
     private var input: Pipe?
-    /// The shell that answered, tried first the next time.
+    /// 답한 셸. 다음에 먼저 시도한다.
     private var shell: Shell?
-    /// The running follower got as far as its hello line.
+    /// 실행 중인 팔로워가 hello 줄까지는 왔다.
     private var greeted = false
     private var retryTask: Task<Void, Never>?
     private var failures = 0
@@ -107,16 +102,16 @@ final class RemoteSessionFollower {
         self.onEvent = onEvent
     }
 
-    /// Connects. `interactive`: ssh's questions (trust this host? password?) may open a window.
+    /// 연결한다. `interactive`: ssh 의 질문(이 호스트를 신뢰할까? 비밀번호?)이 창을 열 수 있다.
     func start(interactive: Bool = false) {
         launch(shell ?? .sh, interactive: interactive)
     }
 
-    /// Ends the connection for good; no `dropped` follows.
+    /// 연결을 완전히 끝낸다. `dropped` 는 뒤따르지 않는다.
     func stop() {
         retryTask?.cancel()
         retryTask = nil
-        // Cleared before terminating so `closed` treats this exit as intentional.
+        // 종료하기 전에 비워 두어, `closed` 가 이 종료를 의도된 것으로 본다.
         let running = process
         process = nil
         closeInput()
@@ -126,7 +121,7 @@ final class RemoteSessionFollower {
         failures = 0
     }
 
-    // MARK: - Connection
+    // MARK: - 연결
 
     private func launch(_ shell: Shell, interactive: Bool) {
         let process = Process()
@@ -134,15 +129,14 @@ final class RemoteSessionFollower {
         let input = Pipe(), output = Pipe(), errors = Pipe()
         switch shell {
         case .sh:
-            // The script goes in on stdin: whatever the login shell is (fish, csh), nothing of
-            // it has to survive that shell's quoting.
+            // 스크립트는 stdin 으로 들어간다: 로그인 셸이 무엇이든(fish, csh) 그 셸의 인용 규칙을 거칠 필요가 없다.
             process.arguments = SSHHost.options + SSHHost.destination(host) + ["sh"]
         case .powershell:
-            // -EncodedCommand reads the same from cmd.exe and from PowerShell as the default shell.
+            // -EncodedCommand 는 cmd.exe 와 PowerShell 어느 쪽이 기본 셸이어도 똑같이 읽힌다.
             let encoded = script(Self.powerShellTemplate).data(using: .utf16LittleEndian)!.base64EncodedString()
-            // cmd.exe, the usual default shell there, takes 8191 characters.
+            // 그쪽의 일반적인 기본 셸인 cmd.exe 는 8191자를 받는다.
             assert(encoded.count < 8050, "the PowerShell follower no longer fits cmd.exe's command line")
-            // Through `sshWatch`, which ends ssh when this app is gone: see below.
+            // `sshWatch` 를 거친다. 앱이 사라지면 ssh 를 끝내 준다: 아래 참고.
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = ["-c", Self.sshWatch, "sh"] + SSHHost.options + SSHHost.destination(host) + [
                 "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand \(encoded)",
@@ -172,14 +166,14 @@ final class RemoteSessionFollower {
             retry(reason: error.localizedDescription)
             return
         }
-        // A failed login closes ssh's stdin early; get an error instead of a fatal SIGPIPE.
+        // 로그인에 실패하면 ssh 의 stdin 이 일찍 닫힌다. 치명적인 SIGPIPE 대신 오류를 받는다.
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         switch shell {
         case .sh:
             try? input.fileHandleForWriting.write(contentsOf: Data(script(Self.shTemplate).utf8))
             try? input.fileHandleForWriting.close()
         case .powershell:
-            // Left open for `sshWatch`. An sh follower needs none: it dies on its next write.
+            // `sshWatch` 용으로 열어 둔다. sh 팔로워는 필요 없다: 다음 쓰기에서 스스로 죽는다.
             self.input = input
         }
 
@@ -196,7 +190,7 @@ final class RemoteSessionFollower {
             greeted = true
             self.shell = shell
             onEvent(.connected(skew: skew))
-            // Back off from scratch only once the connection has proven stable.
+            // 연결이 안정적임이 확인된 뒤에야 백오프를 처음부터 다시 시작한다.
             Task {
                 try? await Task.sleep(for: .seconds(60))
                 guard self.process === process else { return }
@@ -220,10 +214,10 @@ final class RemoteSessionFollower {
         closeInput()
         stream?.stop()
         stream = nil
-        // No more lines can arrive; the owner must not leave rows reading as working.
+        // 더 이상 줄이 올 수 없다. 소유자는 행이 작업 중으로 보이게 두면 안 된다.
         onEvent(.dropped)
-        // ssh itself failing is 255. Anything else before the hello is the host not having this
-        // shell (Windows has no sh): the other one gets its turn before giving up.
+        // ssh 자체가 실패하면 255 이다. hello 전의 그 외 종료는 호스트에 이 셸이 없다는 뜻이다(Windows 에는 sh 가 없다):
+        // 포기하기 전에 다른 셸에 차례를 준다.
         if !hadGreeted, process.terminationStatus != 255, shell == .sh, self.shell == nil {
             launch(.powershell, interactive: interactive)
             return
@@ -234,7 +228,7 @@ final class RemoteSessionFollower {
             return
         }
         let failure = SSHHost.failure(stderr, host: host)
-        // Waiting on the user (a host to confirm, a password): trying again alone can't help.
+        // 사용자를 기다리는 중(확인할 호스트, 비밀번호): 혼자 다시 시도해도 소용없다.
         if failure.needsUser, !hadGreeted {
             onEvent(.status(failure.message))
             return
@@ -242,7 +236,7 @@ final class RemoteSessionFollower {
         retry(reason: failure.message)
     }
 
-    /// Closed by hand: the `Process` keeps its pipe alive, and `sshWatch` waits on this end.
+    /// 수동으로 닫는다: `Process` 가 파이프를 계속 잡고 있고, `sshWatch` 는 이 끝에서 기다린다.
     private func closeInput() {
         try? input?.fileHandleForWriting.close()
         input = nil
@@ -260,23 +254,21 @@ final class RemoteSessionFollower {
         }
     }
 
-    // MARK: - Followers
+    // MARK: - 팔로워
 
-    // Both speak the same lines on stdout, read by `RemoteFollowerStream`:
-    //   @C <shell> <unix time>          once, at the start
-    //   @F <file name> <kind> <bytes>   followed by that many bytes of the file
-    //   @H <0|1>                        every 3 s (15 s from PowerShell): whether a process of the agent runs on the host
-    //   @S <file name> <bytes>          a state file's whole content, whenever it changes
-    //   @X <file name>                  a state file is gone
-    // The files are looked at every second, and every 3 s once nothing has changed for a minute:
-    // at one second the Linux follower took 1.4% of a core and the Windows one 0.4 to 0.6%, at
-    // 3 s the Windows one 0.17% (2026-11-12; see `powerShellTemplate` for how it was measured).
-    // A file modified in the last 5 minutes, or later, is sent as `meta` (its first line), then
-    // `tail` (the rest) or `part` (its last 256 KB, starting mid-line); what it grows by after
-    // that as `data`. Files are followed by their size: a file its writer holds open keeps a
-    // stale modification time in a Windows folder listing.
+    // 둘 다 stdout 에 같은 줄을 내보내며 `RemoteFollowerStream` 이 읽는다:
+    //   @C <shell> <unix time>          시작할 때 한 번
+    //   @F <file name> <kind> <bytes>   뒤에 그 바이트 수만큼 파일 내용이 이어진다
+    //   @H <0|1>                        3초마다(PowerShell 은 15초마다): 호스트에서 에이전트 프로세스가 실행 중인지
+    //   @S <file name> <bytes>          상태 파일의 전체 내용, 바뀔 때마다
+    //   @X <file name>                  상태 파일이 없어졌다
+    // 파일은 1초마다 살펴보고, 1분 동안 아무것도 바뀌지 않으면 3초마다 살펴본다: 1초일 때 Linux 팔로워는 코어의 1.4%,
+    // Windows 팔로워는 0.4~0.6%를 썼고, 3초일 때 Windows 팔로워는 0.17% 였다(2026-11-12; 측정 방법은
+    // `powerShellTemplate` 참고). 최근 5분 안이나 그 이후에 수정된 파일은 `meta`(첫 줄), 이어서 `tail`(나머지) 또는
+    // `part`(마지막 256 KB, 줄 중간에서 시작)로 보내고, 그 뒤로 늘어나는 부분은 `data` 로 보낸다. 파일은 크기로 따라간다:
+    // 쓰는 쪽이 열어 둔 파일은 Windows 폴더 목록에서 수정 시각이 오래된 채로 남는다.
 
-    /// A follower template with this source's folder, file filter and process word filled in.
+    /// 이 소스의 폴더, 파일 필터, 프로세스 단어를 채워 넣은 팔로워 템플릿.
     private func script(_ template: String) -> String {
         Self.fill(template, with: source)
     }
@@ -291,7 +283,7 @@ final class RemoteSessionFollower {
             .replacingOccurrences(of: "__WORD__", with: source.processWord)
     }
 
-    /// Ends by itself when the connection goes: the next write fails (SIGPIPE).
+    /// 연결이 끊기면 스스로 끝난다: 다음 쓰기가 실패한다(SIGPIPE).
     private nonisolated static let shTemplate = #"""
         d="${__ENV__:-$HOME/__HOME__}/__SUB__"
         sd="${__ENV__:-$HOME/__HOME__}/__STATE__"
@@ -371,35 +363,27 @@ final class RemoteSessionFollower {
 
         """#
 
-    /// Runs ssh (its arguments) and ends it when stdin closes, which it does however this app
-    /// exits, even SIGKILL. Windows needs this: with the app gone nobody reads ssh's output, but
-    /// the follower's writes still succeed there and neither a closed stdin nor bytes written to
-    /// it reach a Windows command, so ssh and the follower stayed up for good (2026-11-12).
-    /// The script's status is ssh's own.
+    /// ssh(그 인자들)를 실행하고, stdin 이 닫히면 끝낸다. 이 앱이 어떻게 종료되든, SIGKILL 이어도 stdin 은 닫힌다.
+    /// Windows 에 필요하다: 앱이 사라져 아무도 ssh 의 출력을 읽지 않아도 그쪽에서는 팔로워의 쓰기가 계속 성공하고, 닫힌
+    /// stdin 도 쓴 바이트도 Windows 명령에는 닿지 않아서 ssh 와 팔로워가 영영 살아 있었다(2026-11-12).
+    /// 스크립트의 상태 코드는 ssh 의 것 그대로다.
     private static let sshWatch =
         #"exec 3<&0; /usr/bin/ssh "$@" </dev/null 3<&- & s=$!; (cat <&3; kill $s) >/dev/null 2>&1 & exec 3<&-; wait $s"#
 
-    /// Windows' sshd leaves the command running when the connection goes, and its writes keep
-    /// succeeding (measured 2026-11-12), so it ends when the sshd above it is gone. Kept short:
-    /// encoded, it must fit cmd.exe's 8191-character command line.
+    /// Windows 의 sshd 는 연결이 끊겨도 명령을 그대로 둔 채 있고 그 쓰기는 계속 성공하므로(2026-11-12 측정), 위의 sshd 가
+    /// 사라지면 끝난다. 짧게 유지한다: 인코딩하면 cmd.exe 의 8191자 명령줄에 들어가야 한다.
     ///
-    /// What it costs was measured on a 16-core Windows 11 laptop (2026-11-12), by CPU cycles:
-    /// the clock-tick times `Get-Process` shows read about half. A pass a second apart costs
-    /// ten times what the same code costs run back to back (a listing 6 ms against 0.5 ms,
-    /// looking a process up 12 ms), so what counts is how much each pass touches:
-    /// - Every pass: the files already followed, the state files, and with no state folder
-    ///   today's dated folder, where Codex puts a new session.
-    /// - Every 15 s, in one listing of the processes: whether the sshd above is still there
-    ///   and whether the agent runs. `Get-Process` every 3 s took the process from 59 MB to
-    ///   104 MB.
-    /// - The walk of the whole tree only as often as its own time allows, about 1% of a core:
-    ///   every 5 to 60 seconds, or a fifth of that after a state file changed, which is how a
-    ///   new Claude Code session shows. With 3000 session files `Get-ChildItem -Recurse`
-    ///   through a filter took 0.1 to 0.5 s, .NET's `GetFiles` a quarter of that; the latter
-    ///   gives up on a folder it may not read, so the former is what it falls back to. It is
-    ///   also the pass that asks each file created within 30 days for its real time: a session
-    ///   resumed in a file its writer holds open keeps its old time in the folder listing
-    ///   until the file itself is asked (seen again 2026-11-12).
+    /// 비용은 16코어 Windows 11 노트북에서 CPU 사이클로 측정했다(2026-11-12): `Get-Process` 가 보여 주는 클록 틱 시간은
+    /// 그 절반쯤으로 읽힌다. 1초 간격의 한 번 훑기는 같은 코드를 연달아 돌릴 때보다 열 배 든다(목록 조회 6 ms 대 0.5 ms,
+    /// 프로세스 하나 찾기 12 ms). 그래서 중요한 것은 한 번 훑을 때 얼마나 건드리느냐다:
+    /// - 매번: 이미 따라가는 파일들, 상태 파일들, 그리고 상태 폴더가 없으면 오늘 날짜 폴더(Codex 가 새 세션을 두는 곳).
+    /// - 15초마다, 프로세스 목록 한 번으로: 위의 sshd 가 아직 있는지, 에이전트가 실행 중인지. 3초마다 `Get-Process` 를
+    ///   하면 프로세스가 59 MB 에서 104 MB 가 됐다.
+    /// - 전체 트리 순회는 그 자체 시간이 허용하는 만큼만, 코어의 약 1%: 5~60초마다, 상태 파일이 바뀐 뒤에는 그 5분의 1
+    ///   간격으로 하며, 이렇게 새 Claude Code 세션이 보인다. 세션 파일 3000개에서 필터를 건 `Get-ChildItem -Recurse` 는
+    ///   0.1~0.5초, .NET 의 `GetFiles` 는 그 4분의 1 걸렸다. 후자는 읽을 수 없는 폴더에서 포기하므로 그때는 전자가
+    ///   대신한다. 이 순회는 30일 안에 만들어진 파일마다 실제 시각을 물어보는 단계이기도 하다: 쓰는 쪽이 열어 둔 파일에
+    ///   이어 쓴 세션은 파일 자체에 물어보기 전까지 폴더 목록에 옛 시각이 남는다(2026-11-12 에 다시 확인).
     private static let powerShellTemplate = #"""
         $h=$env:__ENV__;if(!$h){$h=Join-Path $env:USERPROFILE '__HOME__'}
         $d=Join-Path $h '__SUB__'
@@ -440,21 +424,20 @@ final class RemoteSessionFollower {
         """#
 }
 
-/// Reads one follower's output and hands on the session files it carries: written under a folder
-/// (Codex: `CodexManager` reads the files) or as lines (Claude: turned into hook events). Only
-/// whole lines get through, so nobody reads half a record. Runs on its own queue: a first
-/// `part` is 256 KB and a tool's output can be megabytes.
+/// 한 팔로워의 출력을 읽어 거기 실린 세션 파일을 넘긴다: 폴더 아래에 써서(Codex: `CodexManager` 가 파일을 읽는다)
+/// 또는 줄로(Claude: 훅 이벤트로 바뀐다). 온전한 줄만 통과하므로 반쪽짜리 레코드를 읽는 일이 없다. 자기 큐에서
+/// 실행된다: 첫 `part` 는 256 KB 이고 도구 출력은 수 메가바이트일 수 있다.
 final class RemoteFollowerStream: @unchecked Sendable {
     enum Event: Sendable {
-        /// The follower started. `skew` is this Mac's clock minus the host's when they differ
-        /// by 30 s or more (each line's timestamp is then shifted by it), else 0.
+        /// 팔로워가 시작됐다. `skew` 는 이 Mac 의 시계에서 호스트 시계를 뺀 값으로, 30초 이상 차이 날 때만이다(그러면 각
+        /// 줄의 타임스탬프가 그만큼 이동된다). 아니면 0.
         case hello(skew: TimeInterval)
         case heartbeat(agentRunning: Bool)
-        /// A session file has its recent lines: worth a scan now.
+        /// 세션 파일에 최근 줄이 있다: 지금 스캔할 만하다.
         case sessionFile
-        /// A state file's whole content; nil when it is gone.
+        /// 상태 파일의 전체 내용. 없어졌으면 nil.
         case stateFile(name: String, content: Data?)
-        /// Output that isn't the follower's; the connection is no use.
+        /// 팔로워 것이 아닌 출력: 이 연결은 쓸모없다.
         case failed
     }
 
@@ -462,7 +445,7 @@ final class RemoteFollowerStream: @unchecked Sendable {
         let name: String
         let kind: String
         var remaining: Int
-        /// A file this connection already has (sent again), or the rest of one that was skipped.
+        /// 이 연결이 이미 갖고 있는 파일(다시 보낸 것), 또는 건너뛴 파일의 나머지.
         let discard: Bool
     }
 
@@ -471,17 +454,17 @@ final class RemoteFollowerStream: @unchecked Sendable {
     private let accepts: @Sendable (String) -> Bool
     private let onEvent: @Sendable (Event) -> Void
     private var buffer = Data()
-    /// The state file being received.
+    /// 수신 중인 상태 파일.
     private var stateBody = Data()
     private var frame: Frame?
     private var files: [String: FileHandle] = [:]
-    /// Files this connection has had the first line of.
+    /// 이 연결이 첫 줄을 받은 파일들.
     private var known: Set<String> = []
-    /// The unfinished last line of each file.
+    /// 각 파일의 끝나지 않은 마지막 줄.
     private var carries: [String: Data] = [:]
-    /// Files that have their first line and wait for the rest.
+    /// 첫 줄을 받고 나머지를 기다리는 파일들.
     private var fresh: Set<String> = []
-    /// Files whose next bytes start mid-line: dropped up to the first line break.
+    /// 다음 바이트가 줄 중간에서 시작하는 파일들: 첫 줄바꿈까지 버린다.
     private var midLine: Set<String> = []
     private var skew: TimeInterval = 0
     private var agentRunning: Bool?
@@ -511,7 +494,7 @@ final class RemoteFollowerStream: @unchecked Sendable {
         }
     }
 
-    /// Closes the files; nothing is written after this returns.
+    /// 파일을 닫는다. 이게 반환된 뒤에는 아무것도 쓰이지 않는다.
     func stop() {
         queue.sync {
             stopped = true
@@ -539,7 +522,7 @@ final class RemoteFollowerStream: @unchecked Sendable {
                 continue
             }
             guard let newline = buffer.firstIndex(of: 0x0A) else {
-                // Not a line of ours and no end in sight.
+                // 우리 줄이 아니고 끝도 보이지 않는다.
                 if buffer.count > 8192 { fail() }
                 return
             }
@@ -559,7 +542,7 @@ final class RemoteFollowerStream: @unchecked Sendable {
             skew = abs(difference) >= 30 ? difference.rounded() : 0
             onEvent(.hello(skew: skew))
         case "@H":
-            // Every 3 s; only a change is worth the main thread.
+            // 3초마다. 바뀐 것만 메인 스레드로 보낼 만하다.
             let running = parts.count > 1 && parts[1] == "1"
             if running != agentRunning {
                 agentRunning = running
@@ -595,7 +578,7 @@ final class RemoteFollowerStream: @unchecked Sendable {
             let next = Frame(name: name, kind: kind, remaining: length, discard: discard || unwanted)
             if length == 0 { finished(next) } else { frame = next }
         default:
-            // Anything else a shell prints before the script runs (a banner, a profile's echo).
+            // 스크립트가 실행되기 전에 셸이 출력하는 그 밖의 것(배너, 프로파일의 echo).
             break
         }
     }
@@ -616,7 +599,7 @@ final class RemoteFollowerStream: @unchecked Sendable {
             && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) }
     }
 
-    /// The name can become a path: nothing but a plain `.jsonl` file name passes.
+    /// 이름이 경로가 될 수 있다: 평범한 `.jsonl` 파일 이름만 통과한다.
     private static func isFileName(_ name: String) -> Bool {
         name.count <= 160 && name.hasSuffix(".jsonl") && !name.contains("..")
             && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) }
@@ -660,7 +643,7 @@ final class RemoteFollowerStream: @unchecked Sendable {
         }
     }
 
-    /// Every record starts `{"timestamp":"…"`; moved onto this Mac's clock.
+    /// 모든 레코드는 `{"timestamp":"…"` 로 시작한다. 이 Mac 의 시계로 옮겨진다.
     private func shifted(_ lines: Data) -> Data {
         var result = Data(capacity: lines.count)
         var start = lines.startIndex

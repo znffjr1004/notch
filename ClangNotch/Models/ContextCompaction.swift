@@ -1,12 +1,12 @@
 import Foundation
 
-/// "곧 압축될 수 있음": a session close to its automatic compaction, for the 세션 줄's 미리보기
-/// 줄 and the 세션 화면's context bar (user, 2026-11-13).
+/// "곧 압축될 수 있음": 자동 압축이 가까운 세션, 세션 줄의 미리보기
+/// 줄과 세션 화면의 컨텍스트 막대용 (사용자, 2026-11-13).
 ///
-/// Claude Code compacts about 33k short of its window: 967k of 1M in 93 compactions on this
-/// Mac. It also applies summaries it prepared in the background anywhere past 200k, which
-/// nothing announces, so the note only covers the point it can't get past. Codex compacted at
-/// 89 and 95% of its window (two seen). The note starts a little before either.
+/// Claude Code는 윈도우보다 약 33k 모자란 지점에서 압축한다: 이 Mac에서 93번의 압축에서 1M 중 967k.
+/// 또한 백그라운드에서 준비한 요약을 200k 이후 아무 곳에서나 적용하는데, 이는
+/// 아무 알림이 없으므로 안내는 넘길 수 없는 지점만 다룬다. Codex는
+/// 윈도우의 89%와 95%에서 압축했다 (두 번 관찰). 안내는 둘 중 어느 쪽보다 조금 앞서 시작한다.
 enum ContextCompaction {
     enum Agent { case claude, codex }
 

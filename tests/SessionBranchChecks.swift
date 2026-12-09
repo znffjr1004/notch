@@ -8,8 +8,8 @@ struct SessionBranchChecks {
         precondition(repositoryPath("/u/p/app/.worktrees/y") == "/u/p/app", "The plain .worktrees layout too")
         precondition(repositoryPath("/u/p/notch-app") == "/u/p/notch-app" && repositoryPath("") == "", "A path in no repository stays")
 
-        // On disk: a repository, a worktree beside it, one inside it with a relative pointer,
-        // one whose repository is on another Mac, and a folder in no repository.
+        // 디스크상: 저장소, 그 옆의 워크트리, 상대 포인터로 그 안에 있는 워크트리, 저장소가 다른 Mac에
+        // 있는 것, 어떤 저장소에도 속하지 않은 폴더.
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("session-branch-\(UUID().uuidString)").standardizedFileURL
         defer { try? fm.removeItem(at: base) }

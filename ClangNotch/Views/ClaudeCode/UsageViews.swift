@@ -1,25 +1,23 @@
-// Usage bars and pace lines shared by the Claude and Codex 사용량 카드, the Claude 사용량 카드
-// itself, and the Claude usage settings.
+// Claude 와 Codex 사용량 카드가 공유하는 사용량 막대와 페이스 줄, Claude 사용량 카드 자체, Claude 사용량 설정,
+// 그리고 파일 끝에 있는 Codex 사용량 카드(`CodexUsageNotchSection`).
 
 import SwiftUI
 
-/// Where usage is heading at the current rate, as CodeIsland's usage cards show it:
-/// either when the window runs out before its reset, or roughly where it ends up.
+/// 현재 속도로 사용량이 어디로 향하는지를 CodeIsland 의 사용량 카드처럼 보여 준다: 리셋 전에 창이 바닥나는 때,
+/// 아니면 대략 어디쯤에서 끝나는지.
 ///
-/// The rate blends the window's average with its recent readings (the last 15% of the
-/// window: 45 minutes of 5 hours, about a day of a week): a burst early in the window no
-/// longer reads as "fast" for hours, and one starting now shows up before the average
-/// catches it. Until there are 10 minutes of readings it is the plain average.
-/// In a window of a day or less, a percentage that hasn't moved for 10 minutes means nothing
-/// is using it now, so it stays where it is: the average alone turned 4% in a 5-hour window's
-/// first 26 minutes into "about 49% at reset" with the agent idle. A weekly window doesn't
-/// get that rule: it moves a point an hour or so even in steady use, and the rule flipped its
-/// forecast between ~100% and the current value. Readings are kept across launches.
+/// 속도는 창 전체의 평균과 최근 측정값(창의 마지막 15%: 5시간 중 45분, 일주일 중 약 하루)을 섞어 구한다. 그래서 창 초반의
+/// 급증이 몇 시간이나 "빠름"으로 읽히는 일이 없고, 지금 막 시작된 급증은 평균이 따라잡기 전에 드러난다. 측정값이
+/// 10분어치가 쌓이기 전에는 단순 평균이다.
+/// 하루 이하의 창에서는 10분 동안 변하지 않은 퍼센트는 지금 아무도 쓰지 않는다는 뜻이므로 그 자리에 둔다: 평균만 쓰면
+/// 5시간 창의 첫 26분에 4% 였던 것이 에이전트가 놀고 있는데도 "리셋 때 약 49%"가 됐다. 주간 창에는 이 규칙을 적용하지
+/// 않는다: 꾸준히 써도 한 시간 남짓에 1포인트씩 움직이는 데다, 이 규칙이 예측을 ~100% 와 현재 값 사이에서 뒤집었다.
+/// 측정값은 실행을 넘어 보관된다.
 @MainActor
 enum UsagePace {
     private static let recentShare = 0.15
     private static let minimumSpan: TimeInterval = 10 * 60
-    /// The recent rate's weight once a full span has been seen; the rest stays on the average.
+    /// 한 구간 전체를 본 뒤 최근 속도에 두는 가중치. 나머지는 평균에 둔다.
     private static let recentWeight = 0.7
     private static let storageKey = "usagePaceHistory"
 
@@ -28,18 +26,18 @@ enum UsagePace {
         let percent: Double
     }
 
-    /// Readings per window (its length and reset), kept only when the percentage moved.
+    /// 창별 측정값(창의 길이와 리셋 시각 기준). 퍼센트가 움직였을 때만 보관한다.
     private static var history: [String: [Reading]] = {
         guard let data = UserDefaults.standard.data(forKey: storageKey) else { return [:] }
         return (try? JSONDecoder().decode([String: [Reading]].self, from: data)) ?? [:]
     }()
 
-    /// Percent per second.
+    /// 초당 퍼센트.
     private static func rate(percent: Double, resetsAt: Date, window: TimeInterval, elapsed: TimeInterval) -> Double {
         let average = percent / elapsed
-        // Resets drift by a few seconds between readings; five minutes still tells windows apart.
-        // Rounded, not truncated: Claude's weekly reset reads 23:59:59.5 one time and 00:00:00
-        // the next, which truncation split across two keys at the boundary.
+        // 리셋 시각은 측정 사이에 몇 초씩 흔들린다. 5분이면 창을 구분하기에 충분하다.
+        // 내림이 아닌 반올림: Claude 의 주간 리셋은 한 번은 23:59:59.5, 다음엔 00:00:00 으로 읽히는데, 내림하면 경계에서
+        // 서로 다른 두 키로 갈라졌다.
         let key = "\(Int(window))-\(Int((resetsAt.timeIntervalSince1970 / 300).rounded()))"
         let now = Date()
         var readings = history[key] ?? []
@@ -57,16 +55,15 @@ enum UsagePace {
         if window <= 86_400, let last = readings.last, now.timeIntervalSince(last.at) >= minimumSpan { return 0 }
         let recentSpan = window * recentShare
         let span = min(recentSpan, now.timeIntervalSince(first.at))
-        // The percentage as of `span` ago: the last reading at or before then.
+        // `span` 전 시점의 퍼센트: 그 시각 이전(또는 같은 시각)의 마지막 측정값.
         let then = readings.last { $0.at <= now.addingTimeInterval(-span) }?.percent ?? first.percent
         let recent = max(0, percent - then) / span
         let weight = recentWeight * span / recentSpan
         return weight * recent + (1 - weight) * average
     }
 
-    /// 0–1 spot on the bar where usage lands at reset at the current rate (the end when it
-    /// runs out first), for the tick. Only once there is a prediction: a fresh window or an
-    /// unused cap shows a plain bar.
+    /// 리셋 때 현재 속도로 사용량이 도달할 막대 위 0–1 지점(먼저 바닥나면 끝). 눈금용이다. 예측이 있을 때만: 막 시작된
+    /// 창이나 쓰지 않은 한도는 평범한 막대를 보여 준다.
     static func projectedFraction(percent: Double, resetsAt: Date?, window: TimeInterval) -> Double? {
         guard let resetsAt, summary(percent: percent, resetsAt: resetsAt, window: window) != nil else { return nil }
         let remaining = resetsAt.timeIntervalSinceNow
@@ -74,7 +71,7 @@ enum UsagePace {
         return min(percent + rate * remaining, 100) / 100
     }
 
-    /// 여유 under 80% at reset, 약간 빠름 from 80%, 빠름 when it hits the limit before reset.
+    /// 리셋 때 80% 미만이면 여유, 80% 부터는 약간 빠름, 리셋 전에 한도에 닿으면 빠름.
     enum Tier {
         case easy, brisk, fast
 
@@ -99,12 +96,11 @@ enum UsagePace {
         guard let resetsAt, percent >= 1, percent < 100 else { return nil }
         let remaining = resetsAt.timeIntervalSinceNow
         let elapsed = window - remaining
-        // Too early in the window, the rate is noise.
+        // 창 초반에는 속도가 잡음이다.
         guard remaining > 0, elapsed > window * 0.05 else { return nil }
         let rate = rate(percent: percent, resetsAt: resetsAt, window: window, elapsed: elapsed)
-        // Hitting the cap only just before the reset is "about 100% at reset", not a warning:
-        // "limit in 5d 9h" next to a reset in 5d 9h said nothing. It has to come at least 5%
-        // of the window (15 minutes of 5 hours, 8 hours of a week) early.
+        // 리셋 직전에야 한도에 닿는 것은 경고가 아니라 "리셋 때 약 100%"이다: 5d 9h 뒤에 리셋되는데 옆에 "5d 9h 뒤 한도 도달"이라고
+        // 써 봐야 아무 말도 되지 않았다. 창의 5%(5시간 중 15분, 일주일 중 8시간) 이상 일찍 닿아야 한다.
         if rate > 0, (100 - percent) / rate < remaining - window * 0.05 {
             let timeToFull = (100 - percent) / rate
             return (.fast, L("\(duration(timeToFull)) 뒤 한도 도달", "limit in \(duration(timeToFull))"))
@@ -121,7 +117,7 @@ enum UsagePace {
     }
 }
 
-/// The 10pt usage bar. A small grey tick marks where usage is predicted to land at reset.
+/// 10pt 짜리 사용량 막대. 작은 회색 눈금이 리셋 때 사용량이 닿을 것으로 예측되는 지점을 표시한다.
 struct UsageBar: View {
     let percent: Double
     let color: Color
@@ -136,7 +132,7 @@ struct UsageBar: View {
                     .fill(color)
                     .frame(width: geometry.size.width * CGFloat(min(percent, 100) / 100))
             }
-            // An overlay, so the taller tick never changes the bar's own height.
+            // 오버레이라서, 더 큰 눈금이 막대 자체의 높이를 바꾸는 일은 없다.
             .overlay(alignment: .leading) {
                 if let projectedFraction {
                     Capsule()
@@ -151,7 +147,7 @@ struct UsageBar: View {
     }
 }
 
-/// The pace line under a usage bar; orange when the window runs out before it resets.
+/// 사용량 막대 아래의 페이스 줄. 창이 리셋 전에 바닥나면 주황색.
 struct UsagePaceLine: View {
     let percent: Double
     let resetsAt: Date?
@@ -159,7 +155,7 @@ struct UsagePaceLine: View {
 
     var body: some View {
         if let pace = UsagePace.summary(percent: percent, resetsAt: resetsAt, window: window) {
-            // The tier word takes its colour; the rest keeps orange (limit) or grey.
+            // 등급 단어는 제 색을 받고, 나머지는 주황(한도) 또는 회색을 유지한다.
             (Text(pace.tier.label).foregroundColor(pace.tier.color)
                 + Text(" · \(pace.detail)").foregroundColor(pace.tier == .fast ? .orange : NotchPalette.ink.opacity(0.4)))
                 .font(.system(size: 10, weight: pace.tier == .fast ? .semibold : .regular))
@@ -167,12 +163,12 @@ struct UsagePaceLine: View {
     }
 }
 
-/// Single usage bar row
+/// 사용량 막대 한 줄
 struct UsageBarRow: View {
     let label: String
     let data: ClaudeUsageData.LimitData
     let icon: String
-    /// Length of this window: 5 hours, or 7 days for the weekly and per-model caps.
+    /// 이 창의 길이: 5시간, 주간 한도와 모델별 한도는 7일.
     var window: TimeInterval = 7 * 86_400
     @AppStorage("usagePaceEnabled") private var paceEnabled = true
 
@@ -220,10 +216,9 @@ struct UsageBarRow: View {
     }
 }
 
-/// Always-visible usage panel for the open-notch AI tab and the menu bar popover. Shows 5-hour and 7-day
-/// subscription usage as clear bars when data is available, and an explicit
-/// loading / login-needed / retrying state otherwise — so the user always sees
-/// *something*, even before the first successful fetch.
+/// 열린 노치의 AI 탭과 메뉴 막대 팝오버에 늘 보이는 사용량 패널. 데이터가 있으면 5시간·7일 구독 사용량을 막대로
+/// 분명하게 보여 주고, 없으면 불러오는 중 / 로그인 필요 / 재시도 중 상태를 명시해서, 첫 조회가 성공하기 전에도
+/// 사용자에게 늘 *무언가*가 보이게 한다.
 struct ClaudeUsageNotchSection: View {
     @ObservedObject var usageManager = ClaudeUsageManager.shared
     @AppStorage("showClaudePlan") private var showPlan = true
@@ -243,7 +238,7 @@ struct ClaudeUsageNotchSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // Header: title on the left, next-poll countdown on the right.
+            // 헤더: 왼쪽에 제목, 오른쪽에 다음 폴링까지 카운트다운.
             HStack(spacing: 4) {
                 Text(L("Claude 사용량", "Claude usage"))
                     .font(.system(size: 10, weight: .semibold))
@@ -253,8 +248,7 @@ struct ClaudeUsageNotchSection: View {
                     PlanBadge(text: plan, tint: Color(red: 0.9, green: 0.4, blue: 0.1))
                 }
                 if usageManager.usageData.limitReached {
-                    // A window can sit well under 100% while a different one
-                    // is what's actually blocking, so say so outright.
+                    // 한 창이 100% 에 한참 못 미쳐도 다른 창이 실제로 막고 있을 수 있으므로, 그렇다고 분명히 알린다.
                     Text(L("한도 도달", "Limit reached"))
                         .font(.system(size: 10, weight: .bold))
                         .foregroundColor(.red)
@@ -265,9 +259,8 @@ struct ClaudeUsageNotchSection: View {
                 Spacer(minLength: 0)
                 nextPollCountdown
                 Button(action: refreshNow) {
-                    // Keep one symbol name. Swapping it as loading starts hands the symbol's
-                    // replace transition the repeatForever below, and that never ends: the
-                    // menu bar popover kept redrawing it at 120 Hz while closed.
+                    // 심볼 이름을 하나로 유지한다. 로딩이 시작될 때 바꾸면 심볼의 교체 전환에 아래의 repeatForever 가 걸려 끝나지
+                    // 않는다: 메뉴 막대 팝오버가 닫혀 있는 동안에도 120 Hz 로 계속 다시 그렸다.
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 10))
                         .foregroundColor(NotchPalette.ink.opacity(0.55))
@@ -284,8 +277,8 @@ struct ClaudeUsageNotchSection: View {
         }
     }
 
-    /// Live "time until next poll" shown at the header's right edge. The interval is
-    /// variable in smart mode, so this counts down to the manager's scheduled instant.
+    /// 헤더 오른쪽 끝에 보이는 실시간 "다음 폴링까지 남은 시간". 스마트 모드에서는 간격이 가변이라서, 매니저가 예약한
+    /// 시각까지 카운트다운한다.
     @ViewBuilder
     private var nextPollCountdown: some View {
         if needsReauth {
@@ -318,10 +311,10 @@ struct ClaudeUsageNotchSection: View {
         }
     }
 
-    /// Shared with the Codex card, whose pause can also stretch to days.
+    /// Codex 카드와 공유한다. 그쪽의 일시 중지도 며칠로 늘어날 수 있다.
     static func formatCountdown(_ seconds: TimeInterval) -> String {
         let total = Int(seconds.rounded())
-        // Polling pauses for days once the weekly window is spent; mm:ss reads as nonsense there.
+        // 주간 창을 다 쓰면 폴링이 며칠씩 멈춘다. 그때 mm:ss 는 말이 안 된다.
         if total >= 86_400 { return L("\(total / 86_400)일 \(total % 86_400 / 3600)시간", "\(total / 86_400)d \(total % 86_400 / 3600)h") }
         if total >= 3_600 { return L("\(total / 3_600)시간 \(total % 3_600 / 60)분", "\(total / 3_600)h \(total % 3_600 / 60)m") }
         return String(format: "%d:%02d", total / 60, total % 60)
@@ -337,17 +330,15 @@ struct ClaudeUsageNotchSection: View {
                 if let sevenDay = usageManager.usageData.sevenDay {
                     UsageBarRow(label: L("7일", "7d"), data: sevenDay, icon: "calendar")
                 }
-                // Per-model weekly caps block on their own: Opus can be spent
-                // while the overall 7-day window still reads low.
+                // 모델별 주간 한도는 따로 막는다: 전체 7일 창은 낮게 읽혀도 Opus 는 소진될 수 있다.
                 if let opus = usageManager.usageData.opus {
                     UsageBarRow(label: "Opus", data: opus, icon: "sparkles")
                 }
                 if let sonnet = usageManager.usageData.sonnet {
                     UsageBarRow(label: "Sonnet", data: sonnet, icon: "wand.and.stars")
                 }
-                // Max-only row. The plan can't be read off the response: a Max 5x account
-                // still gets `seven_day_opus`/`seven_day_sonnet` null, so the credential
-                // blob's `subscriptionType` is the only signal there is.
+                // Max 전용 행. 플랜은 응답에서 읽을 수 없다: Max 5x 계정도 `seven_day_opus`/`seven_day_sonnet` 이 null 로 오므로,
+                // 자격 증명 blob 의 `subscriptionType` 이 유일한 신호다.
                 if usageManager.isMaxPlan, let fable = usageManager.usageData.fable {
                     UsageBarRow(label: "Fable", data: fable, icon: "book.pages")
                 }
@@ -399,16 +390,16 @@ struct ClaudeUsageNotchSection: View {
     }
 }
 
-// MARK: - Settings View
+// MARK: - 설정 화면
 
-/// Settings view for configuring Claude Usage
+/// Claude 사용량을 설정하는 설정 화면
 struct ClaudeUsageSettingsView: View {
     @ObservedObject var usageManager = ClaudeUsageManager.shared
     @ObservedObject var settings = AppSettings.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Claude Code account (auto-detected)
+            // Claude Code 계정(자동 감지)
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(L("Claude Code 계정", "Claude Code Account"))
@@ -417,7 +408,7 @@ struct ClaudeUsageSettingsView: View {
 
                     Spacer()
 
-                    // Status indicator
+                    // 상태 표시
                     HStack(spacing: 4) {
                         Circle()
                             .fill(usageManager.isConfigured ? Color.green : Color.orange)
@@ -435,7 +426,7 @@ struct ClaudeUsageSettingsView: View {
 
             Divider()
 
-            // Refresh Settings
+            // 새로고침 설정
             VStack(alignment: .leading, spacing: 8) {
                 Picker(L("새로고침 방식", "Refresh Mode"), selection: $settings.claudeUsageRefreshMode) {
                     Text(L("자동", "Smart")).tag("smart")
@@ -461,7 +452,7 @@ struct ClaudeUsageSettingsView: View {
                 }
             }
 
-            // Error display
+            // 오류 표시
             if let error = usageManager.lastError {
                 HStack {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -489,10 +480,10 @@ struct ClaudeUsageSettingsView: View {
     }
 }
 
-/// The plan beside a 사용량 카드's title ("Max 5x", "Plus"…), from the agent's own login.
+/// 사용량 카드 제목 옆의 플랜("Max 5x", "Plus"…). 에이전트 자신의 로그인에서 가져온다.
 struct PlanBadge: View {
     let text: String
-    /// The agent's colour: Claude orange, Codex blue, as on the wings and session rows.
+    /// 에이전트의 색: Claude 는 주황, Codex 는 파랑. 윙과 세션 행에서와 같다.
     let tint: Color
 
     var body: some View {
@@ -502,5 +493,135 @@ struct PlanBadge: View {
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .background(Capsule().fill(tint.opacity(0.18)))
+    }
+}
+
+struct CodexUsageNotchSection: View {
+    let rateLimits: CodexRateLimits
+    @ObservedObject private var codexManager = CodexManager.shared
+    @AppStorage("usagePaceEnabled") private var paceEnabled = true
+    @AppStorage("showCodexPlan") private var showPlan = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(L("Codex 사용량", "Codex usage"))
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.8)
+                    .foregroundColor(NotchPalette.ink.opacity(0.4))
+                // "plus", "pro"… 는 Codex 가 한도와 함께 보고하는 그대로다.
+                if showPlan, let plan = rateLimits.planType, !plan.isEmpty {
+                    PlanBadge(text: plan.prefix(1).uppercased() + plan.dropFirst(),
+                              tint: Color(red: 0.2, green: 0.5, blue: 1.0))
+                }
+                if rateLimits.limitReached {
+                    // 한 창이 100% 에 한참 못 미쳐도 다른 창이 실제로 막고 있을 수 있으므로, 그렇다고 분명히 알린다.
+                    Text(L("한도 도달", "Limit reached"))
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(.red)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.red.opacity(0.18), in: Capsule())
+                }
+                Spacer()
+                if codexManager.isRefreshingRateLimits {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.clockwise")
+                        Text(L("갱신 중", "Refreshing"))
+                    }
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(NotchPalette.ink.opacity(0.5))
+                } else if let nextRefreshAt = codexManager.nextRateLimitRefreshAt {
+                    // 주간 창을 다 쓰면 폴링이 며칠씩 멈춘다. "138:54:03" 은 말이 안 되므로 Claude 카드와 같은 일/시간 표기를
+                    // 쓴다.
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let remaining = max(0, nextRefreshAt.timeIntervalSince(context.date))
+                        HStack(spacing: 3) {
+                            Image(systemName: "timer")
+                            Text(remaining >= 1 ? ClaudeUsageNotchSection.formatCountdown(remaining) : L("곧", "soon"))
+                        }
+                        .font(.system(size: 10, weight: .medium).monospacedDigit())
+                        .foregroundColor(NotchPalette.ink.opacity(0.5))
+                    }
+                }
+                Button(action: codexManager.refresh) {
+                    // Claude 카드처럼 심볼 이름은 하나만: repeatForever 아래에서 바꾸면 교체 전환이 영원히 반복된다, 닫힌 팝오버에서도.
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 10))
+                        .foregroundColor(NotchPalette.ink.opacity(0.55))
+                        .rotationEffect(.degrees(codexManager.isRefreshingRateLimits ? 360 : 0))
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                        .animation(
+                            codexManager.isRefreshingRateLimits
+                                ? .linear(duration: 1).repeatForever(autoreverses: false)
+                                : .default,
+                            value: codexManager.isRefreshingRateLimits
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(codexManager.isRefreshingRateLimits)
+            }
+            if let primary = rateLimits.primary {
+                rateLimitRow(primary)
+            }
+            if let secondary = rateLimits.secondary {
+                rateLimitRow(secondary)
+            }
+        }
+    }
+
+    private func rateLimitRow(_ window: CodexRateLimitWindow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Image(systemName: window.windowMinutes >= 1_440 ? "calendar" : "clock")
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+                Text(windowLabel(window.windowMinutes))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Spacer()
+                Text("\(Int(window.usedPercent.rounded()))%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundColor(levelColor(window.usedPercent))
+                    .contentTransition(.numericText(value: window.usedPercent))
+                    .animation(.smooth, value: window.usedPercent)
+                if let resetsAt = window.resetsAt {
+                    Text("• \(relativeResetText(resetsAt)) · \(resetsAt, format: .dateTime.hour().minute())")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+            }
+            let length = TimeInterval(window.windowMinutes * 60)
+            UsageBar(percent: window.usedPercent, color: levelColor(window.usedPercent),
+                     projectedFraction: paceEnabled
+                        ? UsagePace.projectedFraction(percent: window.usedPercent, resetsAt: window.resetsAt, window: length) : nil)
+            if paceEnabled {
+                UsagePaceLine(percent: window.usedPercent, resetsAt: window.resetsAt, window: length)
+            }
+        }
+    }
+
+    private func relativeResetText(_ date: Date) -> String {
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = [.day, .hour, .minute]
+        formatter.unitsStyle = .abbreviated
+        formatter.maximumUnitCount = 2
+        var calendar = Calendar.current
+        calendar.locale = Locale(identifier: L("ko_KR", "en_US"))
+        formatter.calendar = calendar
+        return formatter.string(from: max(0, date.timeIntervalSinceNow)) ?? L("0분", "0m")
+    }
+
+    private func windowLabel(_ minutes: Int) -> String {
+        if minutes % 1_440 == 0 { return L("\(minutes / 1_440)일", "\(minutes / 1_440)d") }
+        if minutes % 60 == 0 { return L("\(minutes / 60)시간", "\(minutes / 60)h") }
+        return L("\(minutes)분", "\(minutes)m")
+    }
+
+    private func levelColor(_ percentage: Double) -> Color {
+        if percentage >= 80 { return .red }
+        if percentage >= 50 { return .orange }
+        return .green
     }
 }

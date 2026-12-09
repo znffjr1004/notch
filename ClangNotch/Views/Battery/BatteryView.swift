@@ -81,7 +81,7 @@ struct BatteryView: View {
         .padding(.horizontal, 6)
     }
 
-    /// 아이폰 도구 줄: shown until libimobiledevice is installed.
+    /// 아이폰 도구 줄: libimobiledevice가 설치될 때까지 보인다.
     private var iosToolsRow: some View {
         HStack(spacing: 8) {
             Image(systemName: "iphone")
@@ -268,11 +268,11 @@ private struct BatteryRow: View {
     }
 }
 
-/// 저배터리 배지: the low priority device's level written inside a small battery, as in the
-/// iPhone's status bar. Orange from 20%, red from 10%. A charging device is not low
-/// (`lowPriorityDevices`), so there is no charging look.
-/// Alone on the wings the device's icon sits on the left wing and this is the battery only;
-/// beside an agent's wing content it is smaller and carries the icon itself.
+/// 저배터리 배지: 낮은 순위 기기의 잔량을 작은 배터리 안에 적은 것으로, iPhone의 상태 표시줄과
+/// 같다. 20%부터 주황, 10%부터 빨강. 충전 중인 기기는 낮은 것이 아니므로(`lowPriorityDevices`)
+/// 충전 표시는 없다.
+/// 윙에 단독으로 있으면 기기 아이콘은 왼쪽 윙에 놓이고 이것은 배터리뿐이다.
+/// 에이전트의 윙 내용 옆에서는 더 작고 아이콘도 직접 담는다.
 struct ClosedLowBatteryBadge: View {
     let device: BatteryDevice
     var showsIcon = true

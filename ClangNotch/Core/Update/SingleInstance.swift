@@ -1,11 +1,12 @@
 import AppKit
 
-/// One ClangNotch at a time: a beta opened next to the installed release ran both, two notches and
-/// two hook receivers (a user's report, 2026-11-14). The newer version stays: a newer copy asks the
-/// one already running to quit; an older or the same one brings the running one forward and quits.
-/// Release builds only, so the development copies other work runs side by side are left alone.
+/// 한 번에 ClangNotch 하나: 설치된 릴리스 옆에서 베타를 열면 둘이 함께 돌아 노치 두 개와 훅
+/// 수신기 두 개가 생겼다(사용자 제보, 2026-11-14). 새 버전이 남는다: 더 새로운 복사본은 이미
+/// 실행 중인 쪽에 종료를 요청하고, 더 오래됐거나 같은 버전이면 실행 중인 쪽을 앞으로 가져오고
+/// 자신은 종료한다. 릴리스 빌드에만 적용하므로, 다른 작업이 나란히 돌리는 개발 복사본은
+/// 건드리지 않는다.
 enum SingleInstance {
-    /// At launch, before anything starts. True when this copy should quit.
+    /// 실행 시, 무엇이든 시작하기 전. 이 복사본이 종료해야 하면 true.
     @MainActor
     static func thisCopyShouldQuit() -> Bool {
         guard let identifier = Bundle.main.bundleIdentifier else { return false }
@@ -18,7 +19,7 @@ enum SingleInstance {
             other.activate()
             return true
         }
-        // Newer here: the other one goes. Its port (4318) and notch are free once it has quit.
+        // 여기가 더 새롭다: 다른 쪽이 나간다. 종료하고 나면 그 포트(4318)와 노치가 비워진다.
         other.terminate()
         let deadline = Date().addingTimeInterval(5)
         while !other.isTerminated, Date() < deadline {

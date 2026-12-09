@@ -2,7 +2,7 @@
 //  CodexManager.swift
 //  ClangNotch
 //
-//  Created for OpenAI Codex CLI JSONL session integration
+//  OpenAI Codex CLI JSONL 세션 연동을 위해 작성
 //
 
 import Foundation
@@ -10,25 +10,22 @@ import Combine
 import AppKit
 import SQLite3
 
-// MARK: - Debug Logging (uses shared debugLog from ClaudeCodeManager)
-// Note: debugLog is defined in ClaudeCodeManager.swift and available app-wide
-
 @MainActor
 final class CodexManager: ObservableObject {
     static let shared = CodexManager()
 
-    // MARK: - Published Properties
+    // MARK: - 게시 프로퍼티
 
     @Published private(set) var availableSessions: [CodexSession] = []
     @Published var selectedSession: CodexSession?
     @Published private(set) var state: CodexState = CodexState()
     @Published private(set) var rateLimits = CodexRateLimits() {
         didSet {
-            // Show the real next poll instead of a 5-minute countdown that will be skipped.
+            // 건너뛰게 될 5분 카운트다운 대신 실제 다음 폴링 시각을 보여 준다.
             if let resetsAt = weeklyLimitResetsAt { nextRateLimitRefreshAt = resetsAt.addingTimeInterval(60) }
         }
     }
-    /// Set while the weekly window is spent: it cannot move before this instant.
+    /// 주간 윈도우가 소진된 동안 설정된다: 이 시각 전에는 바뀔 수 없다.
     private var weeklyLimitResetsAt: Date? {
         guard let week = rateLimits.secondary, week.usedPercent >= 100,
               let resetsAt = week.resetsAt, resetsAt > Date() else { return nil }
@@ -39,20 +36,20 @@ final class CodexManager: ObservableObject {
     private var primaryRateLimitUpdatedAt = Date.distantPast
     private var secondaryRateLimitUpdatedAt = Date.distantPast
 
-    /// Per-session state tracking
+    /// 세션별 상태 추적
     @Published private(set) var sessionStates: [String: CodexState] = [:]
 
-    /// The last turn any session finished normally (task_complete); drives the closed-notch Done and the 완료 드롭다운.
+    /// 어느 세션이든 정상적으로 마지막으로 끝낸 턴(task_complete). 닫힌 노치의 Done과 완료 드롭다운을 구동한다.
     @Published private(set) var lastCompletedTurn: CompletedTurn?
 
     var pendingInputRequests: [CodexInputRequest] {
         sessionStates.values.compactMap(\.pendingInputRequest)
     }
 
-    /// Remembered so a history reload can't bring a dismissed question back.
+    /// 기억해 두어, 기록을 다시 불러와도 닫은 질문이 되살아나지 않게 한다.
     private var dismissedInputRequestIDs: Set<String> = []
 
-    /// The NEEDS YOU 카드's X, for a question whose answer never reached the transcript.
+    /// 답이 트랜스크립트에 도달하지 못한 질문에 대한 NEEDS YOU 카드의 X.
     func dismissInputRequest(id: String) {
         dismissedInputRequestIDs.insert(id)
         for (sessionId, var sessionState) in sessionStates where sessionState.pendingInputRequest?.id == id {
@@ -61,27 +58,27 @@ final class CodexManager: ObservableObject {
         }
     }
 
-    /// Questions whose answer is on its way to the Codex app, so a second tap can't send a second message.
+    /// 답이 Codex 앱으로 가는 중인 질문. 두 번째 탭이 두 번째 메시지를 보내지 못하게 한다.
     private var answeringInputRequestIDs: Set<String> = []
 
-    /// Whether the 질문 드롭다운 can answer this question itself: every question has options
-    /// to pick from, and it is one of the two kinds with a way in. A Codex app question that
-    /// outlives its turn (`request_user_input_async`) goes through the app; a terminal
-    /// session's `request_user_input` (Plan mode) goes through the shared daemon. The app's own
-    /// Plan mode questions have neither.
+    /// 질문 드롭다운이 이 질문에 직접 답할 수 있는지: 모든 질문에는 고를 옵션이 있고,
+    /// 들어갈 길이 있는 두 종류 중 하나여야 한다. 턴보다 오래 사는 Codex 앱 질문
+    /// (`request_user_input_async`)은 앱을 거치고, 터미널 세션의
+    /// `request_user_input`(Plan 모드)은 공유 데몬을 거친다. 앱 자체의
+    /// Plan 모드 질문에는 둘 다 없다.
     func canAnswerFromNotch(_ request: CodexInputRequest, sessionId: String) -> Bool {
         guard request.questions.allSatisfy({ !$0.options.isEmpty }) else { return false }
-        // A session on an SSH host: Codex's sockets there are out of reach.
+        // SSH 호스트의 세션: 그곳의 Codex 소켓에는 닿을 수 없다.
         guard !isRemote(sessionId) else { return false }
-        // The TUI leaves this file for each of its threads; app and phone threads have none.
+        // TUI는 스레드마다 이 파일을 남기지만, 앱과 휴대폰의 스레드에는 없다.
         return request.isAsync || FileManager.default.fileExists(
             atPath: NSHomeDirectory() + "/.codex/tui-thread-reference-capabilities/" + sessionId)
     }
 
-    /// The 질문 드롭다운's answer to a Codex question. `answers` maps each question's text to
-    /// the picked label. If Codex can't take it, go to the session instead.
+    /// Codex 질문에 대한 질문 드롭다운의 답. `answers`는 각 질문의 텍스트를
+    /// 고른 레이블에 대응시킨다. Codex가 받을 수 없으면 대신 세션으로 간다.
     func answerInputRequest(_ request: CodexInputRequest, sessionId: String, answers: [String: Any]) {
-        // `--demo`: the script takes the pick and drops its question, like a Claude one.
+        // `--demo`: 스크립트가 선택을 받아 Claude 질문처럼 그 질문을 내린다.
         if DemoMode.isActive {
             DemoDriver.shared.answer(sessionId: sessionId)
             return
@@ -90,7 +87,7 @@ final class CodexManager: ObservableObject {
             (answers[question.question] as? String).map { (index: index, question: question.question, answer: $0) }
         }
         guard picked.count == request.questions.count, !answeringInputRequestIDs.contains(request.id) else { return }
-        // The app takes the answer as the user's next message; the daemon as the tool's result.
+        // 앱은 답을 사용자의 다음 메시지로 받고, 데몬은 도구의 결과로 받는다.
         let send: @Sendable () -> CodexAppIPC.Outcome
         if request.isAsync {
             guard let text = CodexAppIPC.questionReply(callId: request.id, answers: picked) else { return }
@@ -114,11 +111,11 @@ final class CodexManager: ObservableObject {
         }
     }
 
-    /// Track when we last had activity (for grace period)
+    /// 마지막 활동 시각을 추적한다(유예 기간용)
     private var lastActivityTime: Date = Date.distantPast
     private let activityGracePeriod: TimeInterval = 1.0
 
-    /// True if any session has activity
+    /// 어느 세션이든 활동이 있으면 True
     var hasAnySessionActivity: Bool {
         for sessionState in sessionStates.values {
             if sessionState.isActive {
@@ -139,7 +136,7 @@ final class CodexManager: ObservableObject {
         return false
     }
 
-    // MARK: - Private Properties
+    // MARK: - 비공개 프로퍼티
 
     private let codexDir: URL = {
         if let pw = getpwuid(getuid()), let home = pw.pointee.pw_dir {
@@ -150,11 +147,11 @@ final class CodexManager: ObservableObject {
     }()
 
     private var sessionsDir: URL { codexDir.appendingPathComponent("sessions") }
-    /// Session files mirrored from SSH hosts (`RemoteCodexManager`), scanned like `sessionsDir`.
+    /// SSH 호스트에서 미러링한 세션 파일(`RemoteCodexManager`). `sessionsDir`처럼 스캔한다.
     private var remoteSessionsDir: URL { CodexSession.remoteMirrorRoot }
 
-    /// Thread names by session id: the app's thread list in `state_5.sqlite` for the sessions
-    /// on screen, over `session_index.jsonl` (renaming a thread appends a line there).
+    /// 세션 id별 스레드 이름: 화면에 있는 세션에 대해서는 `state_5.sqlite`의 앱 스레드 목록이
+    /// `session_index.jsonl`보다 우선한다(스레드 이름을 바꾸면 거기에 한 줄이 추가된다).
     @Published private(set) var threadNames: [String: String] = [:]
     private var threadNamesReadAt: Date?
     private var indexThreadNames: [String: String] = [:]
@@ -173,15 +170,15 @@ final class CodexManager: ObservableObject {
     private var externalImportSessions: Set<String> = []
     private var sessionActivityCache: [URL: (modifiedAt: Date, fileSize: UInt64, activity: Date?)] = [:]
 
-    /// When each quiet working session was last checked for a live writer (`clearEndedSessions`).
+    /// 조용한 working 세션마다 살아 있는 기록 프로세스가 있는지 마지막으로 확인한 시각(`clearEndedSessions`).
     private var endedCheckTimes: [String: Date] = [:]
 
-    /// Timer to detect idle state
+    /// 유휴 상태를 감지하는 타이머
     private var idleCheckTimer: Timer?
     private let idleCheckDelay: TimeInterval = 3.0
     private let staleLineAfter: TimeInterval = 120
 
-    // MARK: - Date Formatters
+    // MARK: - 날짜 포매터
 
     private static let iso8601Formatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
@@ -190,7 +187,7 @@ final class CodexManager: ObservableObject {
     }()
     private static let plainISO8601Formatter = ISO8601DateFormatter()
 
-    // MARK: - Initialization
+    // MARK: - 초기화
 
     private init() {
         debugLog("[Codex] ========================================")
@@ -204,7 +201,7 @@ final class CodexManager: ObservableObject {
         }
     }
 
-    /// The names Codex gives its threads (`session_index.jsonl`), read again when the file changes.
+    /// Codex가 스레드에 붙이는 이름(`session_index.jsonl`). 파일이 바뀌면 다시 읽는다.
     private func loadThreadNames(for sessionIDs: [String]) {
         let file = codexDir.appendingPathComponent("session_index.jsonl")
         if let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
@@ -225,9 +222,9 @@ final class CodexManager: ObservableObject {
         if names != threadNames { threadNames = names }
     }
 
-    /// The Codex app keeps most thread names only in its database, not in `session_index.jsonl`:
-    /// `name` once renamed, else the `title` it made up. Re-read only when the database or the
-    /// sessions on screen change.
+    /// Codex 앱은 대부분의 스레드 이름을 `session_index.jsonl`이 아니라 데이터베이스에만 둔다:
+    /// 이름을 바꿨으면 `name`, 아니면 앱이 만든 `title`이다. 데이터베이스나
+    /// 화면의 세션이 바뀔 때만 다시 읽는다.
     private func loadStateThreadNames(for sessionIDs: [String]) {
         let db = codexDir.appendingPathComponent("state_5.sqlite")
         let modified = [db, codexDir.appendingPathComponent("state_5.sqlite-wal")].map {
@@ -263,7 +260,7 @@ final class CodexManager: ObservableObject {
         while sqlite3_step(statement) == SQLITE_ROW {
             guard let idText = sqlite3_column_text(statement, 0),
                   let nameText = sqlite3_column_text(statement, 1) else { continue }
-            // An untitled thread's title is its whole first message; keep its first line.
+            // 제목 없는 스레드의 제목은 첫 메시지 전체이므로 첫 줄만 남긴다.
             let name = String(cString: nameText).split(whereSeparator: \.isNewline).first
                 .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
             if !name.isEmpty { names[String(cString: idText)] = name }
@@ -271,13 +268,13 @@ final class CodexManager: ObservableObject {
         stateThreadNames = names
     }
 
-    // MARK: - Public Methods
+    // MARK: - 공개 메서드
 
-    /// Scan for active Codex sessions
+    /// 활성 Codex 세션을 스캔한다
     func scanForSessions() {
         let fm = FileManager.default
         var sessions: [CodexSession] = []
-        // Only read while no limits are known, and no window is longer than a week.
+        // 알려진 한도가 없고 어느 윈도우도 일주일보다 길지 않을 때만 읽는다.
         let needsRateLimits = !rateLimits.hasData
         let rateLimitThreshold = Date().addingTimeInterval(-7 * 86_400)
         var rateLimitFiles: [URL] = []
@@ -292,8 +289,8 @@ final class CodexManager: ObservableObject {
 
         clearEndedSessions()
 
-        // Codex stores sessions as: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl
-        // Find recent session files (last 5 minutes)
+        // Codex는 세션을 ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl 에 저장한다
+        // 최근 세션 파일을 찾는다(최근 5분)
         let recentThreshold = Date().addingTimeInterval(-300)
         let retainedFiles = Set(availableSessions.compactMap { session -> URL? in
             guard let state = sessionStates[session.id],
@@ -301,7 +298,7 @@ final class CodexManager: ObservableObject {
             return session.jsonlFile
         })
 
-        // This Mac's own sessions, then the ones mirrored from SSH hosts (`RemoteCodexManager`).
+        // 이 Mac 자체의 세션, 그다음 SSH 호스트에서 미러링한 세션(`RemoteCodexManager`).
         for (root, isRemote) in [(sessionsDir, false), (remoteSessionsDir, true)] {
             let enumerator = fm.enumerator(
                 at: root,
@@ -316,14 +313,14 @@ final class CodexManager: ObservableObject {
                 }
 
                 let modDate = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-                // A host's sessions may run under another account: its limits aren't this Mac's.
+                // 호스트의 세션은 다른 계정으로 실행될 수 있다: 그 한도는 이 Mac의 것이 아니다.
                 if needsRateLimits, !isRemote, modDate > rateLimitThreshold { rateLimitFiles.append(fileURL) }
 
-                // A quiet working session or unanswered question must not expire.
+                // 조용한 working 세션이나 답하지 않은 질문은 만료되면 안 된다.
                 if retainedFiles.contains(fileURL)
                     || (modDate > recentThreshold
                         && (latestCodexActivityDate(in: fileURL, modifiedAt: modDate) ?? .distantPast) > recentThreshold) {
-                    // The same thread here and on a host (a synced home folder): this Mac's wins.
+                    // 같은 스레드가 여기와 호스트에 모두 있다(동기화된 홈 폴더): 이 Mac의 것이 우선한다.
                     if let session = parseSessionFromFile(fileURL), !sessions.contains(where: { $0.id == session.id }) {
                         debugLog("[Codex] Found session: \(session.displayName) (id: \(session.id.prefix(8))...)")
                         sessions.append(session)
@@ -333,36 +330,36 @@ final class CodexManager: ObservableObject {
         }
         sessionActivityCache = sessionActivityCache.filter { $0.value.modifiedAt > recentThreshold }
 
-        // File modification order is not a reliable account-usage order when
-        // several Codex tasks are open. Each loader compares the JSONL event
-        // timestamp, so every recent rollout can safely contribute its newest
-        // matching window without stale sessions winning.
+        // 여러 Codex 작업이 열려 있을 때 파일 수정 순서는 계정 사용량 순서로
+        // 믿을 만하지 않다. 각 로더는 JSONL 이벤트의
+        // 타임스탬프를 비교하므로, 최근 rollout은 모두 오래된 세션이 이기는 일 없이
+        // 자신의 가장 새로운 해당 윈도우를 안전하게 반영할 수 있다.
         for file in rateLimitFiles {
             loadLatestRateLimits(from: file)
         }
 
         loadThreadNames(for: sessions.map(\.id))
 
-        // Sort by timestamp (most recent first)
+        // 타임스탬프순으로 정렬(최신 우선)
         sessions.sort { $0.timestamp > $1.timestamp }
 
         debugLog("[Codex] Total sessions found: \(sessions.count)")
-        // A rescan that found the same sessions must not publish and rebuild the notch.
+        // 같은 세션을 찾은 재스캔은 노치를 다시 게시하거나 다시 만들면 안 된다.
         if availableSessions != sessions { availableSessions = sessions }
 
-        // Auto-select first session if none selected
+        // 선택된 세션이 없으면 첫 번째를 자동 선택
         if selectedSession == nil && sessions.count == 1 {
             selectSession(sessions[0])
         }
 
-        // Clear selected session if no longer available
+        // 더 이상 사용할 수 없는 선택된 세션은 해제
         if let selected = selectedSession,
            !sessions.contains(where: { $0.id == selected.id }) {
             selectedSession = nil
             state = CodexState()
         }
 
-        // Watch all sessions
+        // 모든 세션을 감시
         let currentSessionIds = Set(sessions.map { $0.id })
 
         for session in sessions {
@@ -371,17 +368,17 @@ final class CodexManager: ObservableObject {
             }
         }
 
-        // Stop watching sessions that are no longer active
+        // 더 이상 활성이 아닌 세션 감시를 중단
         let watchedIds = Array(sessionWatchers.keys)
         for watchedId in watchedIds where !currentSessionIds.contains(watchedId) {
             stopWatchingSession(id: watchedId)
         }
     }
 
-    /// Clears a running tool or open question left by a Codex process that has exited. Those
-    /// states are exempt from the silence timeout and their output will never arrive, so they
-    /// would otherwise read as working until the app restarts. lsof runs off the main actor,
-    /// only after a minute of silence and at most once a minute per session.
+    /// 종료된 Codex 프로세스가 남긴 실행 중 도구나 열린 질문을 정리한다. 그 상태는
+    /// 침묵 타임아웃에서 제외되고 출력도 영영 도착하지 않으므로,
+    /// 그대로 두면 앱이 재시작될 때까지 working으로 읽힌다. lsof는 메인 액터 밖에서,
+    /// 1분간 조용한 뒤에만, 세션당 최대 1분에 한 번 실행한다.
     private func clearEndedSessions() {
         let now = Date()
         let quiet = availableSessions.filter { session in
@@ -393,7 +390,7 @@ final class CodexManager: ObservableObject {
         }
         guard !quiet.isEmpty else { return }
         for session in quiet { endedCheckTimes[session.id] = now }
-        // A mirrored file has no writer on this Mac: its host says whether Codex still runs there.
+        // 미러링된 파일은 이 Mac에 기록 프로세스가 없다: Codex가 아직 실행 중인지는 그 호스트가 알려 준다.
         let hostsWithCodex = Set(quiet.compactMap(\.remoteHost).filter(RemoteCodexManager.shared.codexRunning(on:)))
 
         Task {
@@ -404,7 +401,7 @@ final class CodexManager: ObservableObject {
                 }
             }.value
             for session in ended {
-                // Skip a session that wrote again while lsof ran.
+                // lsof가 실행되는 동안 다시 기록한 세션은 건너뛴다.
                 guard var sessionState = sessionStates[session.id],
                       Date().timeIntervalSince(sessionState.lastUpdateTime ?? .distantPast) > 60 else { continue }
                 debugLog("[Codex] Session \(session.id.prefix(8))... has no live writer; clearing its working state")
@@ -421,13 +418,13 @@ final class CodexManager: ObservableObject {
         }
     }
 
-    /// A session mirrored from an SSH host (`RemoteCodexManager`).
+    /// SSH 호스트에서 미러링한 세션(`RemoteCodexManager`).
     private func isRemote(_ sessionId: String) -> Bool {
         availableSessions.first { $0.id == sessionId }?.remoteHost != nil
     }
 
-    /// The host's connection ended: its sessions go at once, before their files are deleted.
-    /// Left to the next scan, a watcher would hold a deleted file and the row would stay as it was.
+    /// 호스트의 연결이 끝났다: 그 세션은 파일이 삭제되기 전에 즉시 사라진다.
+    /// 다음 스캔으로 미루면 워처가 삭제된 파일을 붙들고 있어 행이 그대로 남는다.
     func removeRemoteSessions(host: String) {
         let dropped = availableSessions.filter { $0.remoteHost == host }
         guard !dropped.isEmpty else { return }
@@ -439,14 +436,14 @@ final class CodexManager: ObservableObject {
         }
     }
 
-    /// Select a session to monitor
+    /// 모니터링할 세션을 선택한다
     func selectSession(_ session: CodexSession) {
         guard session != selectedSession else { return }
 
         debugLog("[Codex] Selecting session: \(session.displayName)")
         selectedSession = session
 
-        // Copy session state to main state
+        // 세션 상태를 메인 상태로 복사
         if let sessionState = sessionStates[session.id] {
             state = sessionState
         } else {
@@ -467,8 +464,8 @@ final class CodexManager: ObservableObject {
     }
 
     private func resolveApp(for session: CodexSession, open: Bool = false) {
-        // Runs on an SSH host: which terminal holds that connection isn't known, so a terminal
-        // that is open comes forward.
+        // SSH 호스트에서 실행 중이다: 그 연결을 어느 터미널이 쥐고 있는지 알 수 없으므로
+        // 열려 있는 터미널을 앞으로 가져온다.
         if session.remoteHost != nil {
             if open { SessionAppLauncher.open(.ssh) }
             return
@@ -481,7 +478,7 @@ final class CodexManager: ObservableObject {
                 return (SessionAppResolver.codexOwner(of: session.jsonlFile)
                     ?? .codex(originator: session.originator, source: session.source), nil)
             }.value
-            // The server's log drops old connections, so a later look can know less than the first.
+            // 서버 로그는 오래된 연결을 지우므로, 나중에 보면 처음 본 것보다 아는 것이 적을 수 있다.
             let known = terminal?.tab == nil ? sessionTerminals[session.id] ?? terminal : terminal
             if sessionStates[session.id] != nil {
                 sessionAppDestinations[session.id] = destination
@@ -492,13 +489,13 @@ final class CodexManager: ObservableObject {
         }
     }
 
-    /// Manually refresh state
+    /// 수동으로 상태를 새로고침한다
     func refresh() {
         scanForSessions()
         refreshRateLimitsNow()
     }
 
-    /// Apply the JSONL tracking setting immediately.
+    /// JSONL 추적 설정을 즉시 적용한다.
     func setTrackingEnabled(_ enabled: Bool) {
         if enabled {
             startSessionScanning()
@@ -518,7 +515,7 @@ final class CodexManager: ObservableObject {
         }
     }
 
-    // MARK: - Session Scanning
+    // MARK: - 세션 스캔
 
     private func startSessionScanning() {
         guard sessionScanTimer == nil, !DemoMode.isActive else { return }
@@ -537,11 +534,11 @@ final class CodexManager: ObservableObject {
         }
     }
 
-    // MARK: - Direct Account Usage
+    // MARK: - 계정 사용량 직접 조회
 
-    /// JSONL is per-session telemetry and can lag behind account-wide limits.
-    /// The local Codex App Server returns the same authenticated account bucket
-    /// used by Codex Desktop, without spending any model usage.
+    /// JSONL은 세션별 텔레메트리라서 계정 전체 한도보다 뒤처질 수 있다.
+    /// 로컬 Codex App Server는 Codex Desktop이 쓰는 것과 같은 인증된 계정 버킷을
+    /// 모델 사용량을 쓰지 않고 돌려준다.
     private func startRateLimitRefreshing() {
         guard rateLimitRefreshTimer == nil, !DemoMode.isActive else { return }
         if AppSettings.shared.showCodexUsage { refreshRateLimitsNow() }
@@ -552,10 +549,10 @@ final class CodexManager: ObservableObject {
         }
     }
 
-    /// Timer path only. A spent weekly window can't change before it resets, so the
-    /// app-server round trip is skipped until then; `refresh()` (manual) still goes through.
+    /// 타이머 경로 전용. 소진된 주간 윈도우는 리셋 전에는 바뀔 수 없으므로
+    /// 그때까지 app-server 왕복을 건너뛴다. `refresh()`(수동)는 그래도 거친다.
     private func refreshRateLimitsIfDue() {
-        // Only the Codex 사용량 카드 shows them.
+        // Codex 사용량 카드만 이를 표시한다.
         guard AppSettings.shared.showCodexUsage else { return }
         if let resetsAt = weeklyLimitResetsAt {
             nextRateLimitRefreshAt = resetsAt.addingTimeInterval(60)
@@ -663,8 +660,8 @@ final class CodexManager: ObservableObject {
             ?? (result["rateLimits"] as? [String: Any]),
             raw["limitId"] as? String == "codex" else { return }
 
-        // Same reasoning as the JSONL path: classify by the rolling-window
-        // length rather than trusting the primary/secondary key names.
+        // JSONL 경로와 같은 이유: primary/secondary 키 이름을 믿지 않고
+        // 롤링 윈도우 길이로 분류한다.
         let windows = [
             parseDirectRateLimitWindow(raw["primary"] as? [String: Any]),
             parseDirectRateLimitWindow(raw["secondary"] as? [String: Any])
@@ -674,7 +671,7 @@ final class CodexManager: ObservableObject {
             primary: windows.first(where: { $0.windowMinutes < 1_440 }),
             secondary: windows.first(where: { $0.windowMinutes >= 1_440 }),
             planType: raw["planType"] as? String,
-            // The account-wide verdict, which no single window percentage carries.
+            // 계정 전체의 판정은 어느 한 윈도우의 퍼센트로는 알 수 없다.
             limitReached: result["ordinaryUsageAllowed"] as? Bool == false
                 || raw["rateLimitReachedType"] as? String != nil
         )
@@ -682,8 +679,8 @@ final class CodexManager: ObservableObject {
 
         let now = Date()
         rateLimits = direct
-        // A window absent from this authoritative read doesn't exist; stop older JSONL
-        // snapshots from bringing it back.
+        // 이 권위 있는 읽기에 없는 윈도우는 존재하지 않는다: 오래된 JSONL
+        // 스냅샷이 그것을 되살리지 못하게 한다.
         primaryRateLimitUpdatedAt = now
         secondaryRateLimitUpdatedAt = now
     }
@@ -703,8 +700,8 @@ final class CodexManager: ObservableObject {
         )
     }
 
-    /// File writes from opening/settings/importing a conversation are not Codex work.
-    /// Walk complete records backwards so a large tail record cannot hide the latest turn.
+    /// 대화를 열거나 설정하거나 가져올 때의 파일 쓰기는 Codex 작업이 아니다.
+    /// 완성된 레코드를 거꾸로 훑어, 큰 꼬리 레코드가 최신 턴을 가리지 못하게 한다.
     private func latestCodexActivityDate(in file: URL, modifiedAt: Date) -> Date? {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
         defer { try? handle.close() }
@@ -753,8 +750,8 @@ final class CodexManager: ObservableObject {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
         defer { try? handle.close() }
 
-        // Codex Desktop includes base_instructions in session_meta, so the first
-        // JSONL record can exceed the old fixed 10 KB read substantially.
+        // Codex Desktop은 session_meta에 base_instructions를 포함하므로, 첫
+        // JSONL 레코드가 예전의 고정 10KB 읽기를 크게 넘을 수 있다.
         guard let lineData = readFirstJSONLRecord(from: handle),
               let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
               let type = json["type"] as? String,
@@ -764,9 +761,9 @@ final class CodexManager: ObservableObject {
               let cwd = payload["cwd"] as? String else {
             return nil
         }
-        // A thread Codex starts for itself (`source: {"subagent": …}`), such as the "guardian"
-        // that reviews each command before it runs: not the user's conversation, and its
-        // verdict (`{"risk_level":…}`) came up as a Done (seen 2026-11-12, phone → a remote host).
+        // Codex가 스스로 시작한 스레드(`source: {"subagent": …}`), 예컨대 각 명령을 실행 전에
+        // 검토하는 "guardian"은 사용자의 대화가 아니며, 그 판정
+        // (`{"risk_level":…}`)이 Done으로 올라왔다(2026-11-12에 확인, 휴대폰 → 원격 호스트).
         if let source = payload["source"] as? [String: Any], source["subagent"] != nil { return nil }
 
         var timestamp = Date()
@@ -778,7 +775,7 @@ final class CodexManager: ObservableObject {
 
         return CodexSession(
             id: sessionId,
-            // A Windows host's folder (C:\Users\…): slashes, so its last part reads as the name.
+            // Windows 호스트의 폴더(C:\Users\…): 슬래시이므로 마지막 부분이 이름으로 읽힌다.
             cwd: CodexSession.remoteHost(of: file) == nil ? cwd : cwd.replacingOccurrences(of: "\\", with: "/"),
             timestamp: timestamp,
             jsonlFile: file,
@@ -806,7 +803,7 @@ final class CodexManager: ObservableObject {
         return data.isEmpty ? nil : data
     }
 
-    // MARK: - Session Watching
+    // MARK: - 세션 감시
 
     private func startWatchingSession(_ session: CodexSession) {
         debugLog("[Codex] startWatchingSession: \(session.displayName)")
@@ -959,7 +956,7 @@ final class CodexManager: ObservableObject {
         if let nextCheck { resetIdleTimer(after: nextCheck) }
     }
 
-    // MARK: - JSONL Parsing
+    // MARK: - JSONL 파싱
 
     private func parseJSONLLine(_ line: String, sessionId: String) {
         guard let data = line.data(using: .utf8),
@@ -974,7 +971,7 @@ final class CodexManager: ObservableObject {
         let eventTimestamp = (json["timestamp"] as? String).flatMap {
             Self.iso8601Formatter.date(from: $0) ?? Self.plainISO8601Formatter.date(from: $0)
         } ?? (isLoadingHistory ? .distantPast : Date())
-        // Resume/sync may append old records to a file being watched already.
+        // 재개/동기화가 이미 감시 중인 파일에 오래된 레코드를 덧붙일 수 있다.
         let ignoreActivity = (!isLoadingHistory && Date().timeIntervalSince(eventTimestamp) > staleLineAfter)
             || eventTimestamp < (sessionState.lastUpdateTime ?? .distantPast)
 
@@ -1006,7 +1003,7 @@ final class CodexManager: ObservableObject {
             break
         }
 
-        // When this run of work began, for the 세션 줄's tracing outline: kept while it works.
+        // 이번 작업이 시작된 때: 세션 줄의 추적 윤곽용이며, 작업하는 동안 유지된다.
         if !sessionState.isActive {
             sessionState.turnStartTime = nil
         } else if sessionState.turnStartTime == nil, eventTimestamp != .distantPast {
@@ -1015,7 +1012,7 @@ final class CodexManager: ObservableObject {
 
         sessionStates[sessionId] = sessionState
 
-        // Sync to main state if selected
+        // 선택된 세션이면 메인 상태로 동기화
         if selectedSession?.id == sessionId {
             state = sessionState
         }
@@ -1029,13 +1026,13 @@ final class CodexManager: ObservableObject {
     ) {
         guard let eventType = payload["type"] as? String else { return }
 
-        // Imported Claude conversations use fresh write timestamps but synthetic turn ids.
+        // 가져온 Claude 대화는 새 쓰기 타임스탬프를 쓰지만 턴 id는 합성된 것이다.
         if let turnId = payload["turn_id"] as? String, turnId.hasPrefix("external-import-turn-") {
             if eventType == "task_started" {
                 externalImportSessions.insert(sessionId)
             } else if eventType == "task_complete" || eventType == "turn_aborted" {
                 externalImportSessions.remove(sessionId)
-                // The bounded history read may start after the imported turn's start marker.
+                // 한정된 기록 읽기는 가져온 턴의 시작 마커 뒤에서 시작할 수 있다.
                 if isLoadingHistoryBySession[sessionId] == true {
                     sessionState.isTurnInProgress = false
                     sessionState.isThinking = false
@@ -1052,7 +1049,7 @@ final class CodexManager: ObservableObject {
         switch eventType {
         case "task_started":
             externalImportSessions.remove(sessionId)
-            // Codex Desktop emits this at the beginning of a turn.
+            // Codex Desktop은 턴이 시작될 때 이것을 내보낸다.
             sessionState.isThinking = true
             sessionState.isTurnInProgress = true
 
@@ -1063,13 +1060,13 @@ final class CodexManager: ObservableObject {
             if eventType == "turn_aborted" || sessionState.pendingInputRequest?.isAsync != true {
                 sessionState.pendingInputRequest = nil
             }
-            // A rejected turn reports usage_limit_exceeded here instead of
-            // emitting a 100% token_count rate-limit snapshot.
+            // 거부된 턴은 100% token_count 한도 스냅샷을 내보내는 대신
+            // 여기서 usage_limit_exceeded를 보고한다.
             if let error = payload["error"] as? [String: Any],
                error["codex_error_info"] as? String == "usage_limit_exceeded", !isRemote(sessionId) {
                 markUsageLimitExceeded(at: rateLimitTimestamp)
             }
-            // Aborted or rejected turns aren't done; replayed history isn't news.
+            // 중단되거나 거부된 턴은 끝난 것이 아니다. 재생된 기록은 새 소식이 아니다.
             if eventType == "task_complete", payload["error"] == nil,
                isLoadingHistoryBySession[sessionId] != true {
                 let started = payload["started_at"] as? Double, completed = payload["completed_at"] as? Double
@@ -1130,7 +1127,7 @@ final class CodexManager: ObservableObject {
     private func parseResponseItem(_ payload: [String: Any], sessionState: inout CodexState, sessionId: String, eventTimestamp: Date) {
         guard let itemType = payload["type"] as? String else { return }
 
-        // Keep the last prompt as the session hint, including while importing history.
+        // 가져오는 기록 중에도 마지막 프롬프트를 세션 힌트로 유지한다.
         if itemType == "message", payload["role"] as? String == "user" {
             var prompt = (payload["content"] as? [[String: Any]] ?? [])
                 .compactMap { $0["text"] as? String }
@@ -1158,7 +1155,7 @@ final class CodexManager: ObservableObject {
             prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
             if !prompt.isEmpty, !prompt.hasPrefix("<"), !prompt.hasPrefix("#") {
                 sessionState.lastUserPrompt = prompt
-                // A normal chat reply answers or supersedes the previous async question.
+                // 일반 채팅 응답은 이전의 비동기 질문에 답하거나 그것을 대체한다.
                 if sessionState.pendingInputRequest?.isAsync == true {
                     sessionState.pendingInputRequest = nil
                 }
@@ -1177,13 +1174,13 @@ final class CodexManager: ObservableObject {
             guard let callId = payload["call_id"] as? String,
                   let name = payload["name"] as? String else { return }
 
-            // CLI sessions use `arguments`; Codex Desktop uses `input`.
+            // CLI 세션은 `arguments`를 쓰고, Codex Desktop은 `input`을 쓴다.
             let argumentsJson = payload["arguments"] as? String
                 ?? payload["input"] as? String
                 ?? ""
             var argument: String?
 
-            // Parse arguments JSON to extract useful info
+            // 유용한 정보를 뽑기 위해 인자 JSON을 파싱한다
             if let argsData = argumentsJson.data(using: .utf8),
                let args = try? JSONSerialization.jsonObject(with: argsData) as? [String: Any] {
                 if let command = args["command"] as? String {
@@ -1194,8 +1191,8 @@ final class CodexManager: ObservableObject {
                     argument = URL(fileURLWithPath: path).lastPathComponent
                 }
             } else if !argumentsJson.isEmpty {
-                // Codex Desktop custom tools may store plain-text input instead
-                // of a JSON argument object.
+                // Codex Desktop의 커스텀 도구는 JSON 인자 객체 대신
+                // 평문 입력을 저장할 수 있다.
                 argument = String(argumentsJson.prefix(80))
             }
 
@@ -1205,7 +1202,7 @@ final class CodexManager: ObservableObject {
                 argument: argument,
                 startTime: eventTimestamp
             )
-            // apply_patch arrives on its own or inside an `exec` script.
+            // apply_patch는 단독으로, 또는 `exec` 스크립트 안에서 온다.
             tool.change = ToolChange.patch(argumentsJson)
 
             if !sessionState.activeTools.contains(where: { $0.id == callId }) {
@@ -1234,7 +1231,7 @@ final class CodexManager: ObservableObject {
                 var tool = sessionState.activeTools.remove(at: index)
                 tool.endTime = eventTimestamp
 
-                // Parse output for exit code
+                // 출력에서 종료 코드를 파싱한다
                 if let output = payload["output"] as? String {
                     if output.hasPrefix("Exit code: ") {
                         let codeStr = output.dropFirst("Exit code: ".count).prefix(while: { $0.isNumber })
@@ -1250,37 +1247,37 @@ final class CodexManager: ObservableObject {
                 }
             }
 
-            // After tool completes, model is likely thinking again
+            // 도구가 끝나면 모델은 다시 생각 중일 가능성이 높다
             sessionState.isTurnInProgress = true
             sessionState.isThinking = true
 
         case "reasoning":
-            // Current Codex Desktop records reasoning as a response item rather
-            // than the legacy event_msg.agent_reasoning event.
+            // 현재 Codex Desktop은 추론을 예전 event_msg.agent_reasoning 이벤트가 아니라
+            // 응답 항목으로 기록한다.
             sessionState.isTurnInProgress = true
             sessionState.isThinking = true
 
         case "message":
             if let role = payload["role"] as? String {
                 if role == "user" {
-                    // User message = start of turn
+                    // 사용자 메시지 = 턴의 시작
                     sessionState.isTurnInProgress = true
                     sessionState.isThinking = true
                 } else if role == "assistant" {
-                    // Codex Desktop writes in-progress commentary as assistant
-                    // output_text. It is not the final answer.
+                    // Codex Desktop은 진행 중인 해설을 어시스턴트의
+                    // output_text로 기록한다. 최종 답이 아니다.
                     if payload["phase"] as? String == "commentary" {
                         sessionState.isTurnInProgress = true
                         sessionState.isThinking = true
                         return
                     }
 
-                    // Assistant message with content
+                    // 내용이 있는 어시스턴트 메시지
                     if let content = payload["content"] as? [[String: Any]] {
                         for item in content {
                             if let type = item["type"] as? String {
                                 if type == "output_text" || type == "text" {
-                                    // Final text output - done thinking
+                                    // 최종 텍스트 출력 - 생각 끝
                                     sessionState.isThinking = false
                                     sessionState.isTurnInProgress = false
                                     sessionState.activeTools.removeAll()
@@ -1332,8 +1329,8 @@ final class CodexManager: ObservableObject {
             parseRateLimitWindow(raw["secondary"] as? [String: Any])
         ].compactMap { $0 }
 
-        // The primary/secondary keys are not stable meanings. Classify by the
-        // actual rolling-window length instead (300m = 5h, 10080m = 7d).
+        // primary/secondary 키는 의미가 고정되어 있지 않다. 대신 실제
+        // 롤링 윈도우 길이로 분류한다(300m = 5h, 10080m = 7d).
         return CodexRateLimits(
             primary: windows.first(where: { $0.windowMinutes < 1_440 }),
             secondary: windows.first(where: { $0.windowMinutes >= 1_440 }),
@@ -1356,14 +1353,14 @@ final class CodexManager: ObservableObject {
         )
     }
 
-    /// The same account-wide quota can be reported by several Codex sessions.
-    /// JSONL's event timestamp—not file modification order or the percentage—is
-    /// authoritative, because utilization may decrease after a rolling reset.
+    /// 같은 계정 전체 쿼터를 여러 Codex 세션이 보고할 수 있다.
+    /// 사용률은 롤링 리셋 뒤에 줄어들 수 있으므로, 파일 수정 순서나 퍼센트가 아니라
+    /// JSONL의 이벤트 타임스탬프가 권위 있는 기준이다.
     private func mergeRateLimits(_ incoming: CodexRateLimits, at timestamp: Date) {
         var merged = rateLimits
 
-        // Each snapshot is the whole account state, so a window missing from a newer one
-        // no longer exists (e.g. Plus → Pro drops the 5h window) rather than being unknown.
+        // 각 스냅샷은 계정 전체의 상태이므로, 더 새 스냅샷에 없는 윈도우는
+        // 알 수 없는 것이 아니라 더 이상 존재하지 않는 것이다(예: Plus → Pro에서 5h 윈도우가 사라진다).
         if timestamp >= primaryRateLimitUpdatedAt {
             merged.primary = incoming.primary
             primaryRateLimitUpdatedAt = timestamp
@@ -1413,7 +1410,7 @@ final class CodexManager: ObservableObject {
         }
     }
 
-    // MARK: - Cleanup
+    // MARK: - 정리
 
     func stopWatching() {
         sessionScanTimer?.invalidate()
@@ -1433,10 +1430,10 @@ final class CodexManager: ObservableObject {
     }
 }
 
-// MARK: - Demo
+// MARK: - 데모
 
 extension CodexManager {
-    /// `--demo`: every session comes from `DemoDriver` instead of a rollout file.
+    /// `--demo`: 모든 세션이 롤아웃 파일 대신 `DemoDriver`에서 온다.
     func demoApply(sessions: [CodexSession], states: [String: CodexState], rateLimits: CodexRateLimits) {
         availableSessions = sessions
         sessionStates = states

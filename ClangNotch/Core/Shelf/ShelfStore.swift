@@ -1,14 +1,14 @@
 import Foundation
 
-/// The file shelf: paths dropped on the notch, newest first. The list and its file live in the
-/// Rust core (`shelf_*`); this keeps the notch's copy and redraws it.
+/// 파일 선반: 노치에 떨어뜨린 경로, 최신순. 목록과 그 파일은 Rust 코어(`shelf_*`)에 있고,
+/// 여기서는 노치용 사본을 들고 있다가 다시 그린다.
 @MainActor
 final class ShelfStore: ObservableObject {
     static let shared = ShelfStore()
 
     @Published private(set) var entries: [ShelfEntry] = []
 
-    /// `~/Library/Application Support/ClangNotch/shelf.txt`, one path per line.
+    /// `~/Library/Application Support/ClangNotch/shelf.txt`, 한 줄에 경로 하나.
     private let store: String = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("ClangNotch/shelf.txt").path
 
@@ -16,9 +16,9 @@ final class ShelfStore: ObservableObject {
         reload()
     }
 
-    /// Reads the list again, and whether each file is still there.
+    /// 목록을 다시 읽고, 각 파일이 아직 있는지도 확인한다.
     func reload() {
-        // The demo never reads this Mac's files: a recording must not show real paths.
+        // 데모는 이 Mac의 파일을 읽지 않는다: 녹화에 실제 경로가 보이면 안 된다.
         guard !DemoMode.isActive else { return }
         entries = shelfList(store: store)
     }
@@ -39,9 +39,9 @@ final class ShelfStore: ObservableObject {
         update("clear", inMemory: { _ in [] }) { try shelfClear(store: store) }
     }
 
-    /// The list the core saved and returns. The demo never touches this Mac's files, and a save
-    /// that fails still shows the change until the shelf is shown again (it then reloads from
-    /// disk): both change the notch's copy only.
+    /// 코어가 저장해 돌려준 목록. 데모는 이 Mac의 파일을 건드리지 않으며, 실패한 저장은 선반이
+    /// 다시 보일 때까지(그때 디스크에서 다시 읽는다) 변경을 그대로 보여 준다. 둘 다 노치의
+    /// 사본만 바꾼다.
     private func update(_ action: String, inMemory: ([ShelfEntry]) -> [ShelfEntry], _ save: () throws -> [ShelfEntry]) {
         guard !DemoMode.isActive else { entries = inMemory(entries); return }
         do {

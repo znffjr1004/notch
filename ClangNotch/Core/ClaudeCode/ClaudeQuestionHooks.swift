@@ -1,6 +1,6 @@
 import Foundation
 
-/// Installs only the question lifecycle hooks; existing Claude settings stay intact.
+/// 질문 생애주기 훅만 설치한다. 기존 Claude 설정은 그대로 둔다.
 enum ClaudeQuestionHooks {
     static func install(in directory: URL, port: UInt16) throws {
         let file = directory.appendingPathComponent("settings.json")

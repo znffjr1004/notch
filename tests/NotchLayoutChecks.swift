@@ -31,14 +31,14 @@ struct NotchLayoutChecks {
               "order_savedWithShelf_keepsUserPlace")
         check(NotchMode.order(from: "battery,volume").last == .shelf, "order_savedWithoutAgents_appendsShelf")
 
-        // closedNotch_onNotchedScreen_matchesHardware: only checkable on a Mac with a notch.
+        // closedNotch_onNotchedScreen_matchesHardware: 노치가 있는 Mac에서만 확인할 수 있다.
         if let s = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }),
            let left = s.auxiliaryTopLeftArea?.width, let right = s.auxiliaryTopRightArea?.width {
             check(getClosedNotchSize(screen: s) == CGSize(width: s.frame.width - left - right, height: s.safeAreaInsets.top),
                   "closed notch must equal the hardware notch")
         }
 
-        // 아이콘 모자: subagents outrank a long turn, and the hard hat comes at two minutes.
+        // 아이콘 모자: 서브에이전트가 긴 턴보다 우선하고, 안전모는 2분에 나온다.
         let hatNow = Date()
         var hatState = ClaudeCodeState()
         check(ClaudeIconHat.wearing(hatState, now: hatNow) == nil, "An idle session wears no hat")
@@ -118,7 +118,7 @@ struct NotchLayoutChecks {
         chrome.doneFlash = 1
         check(chrome.baseNotchActive, "A Done flash must draw the closed notch background after work ends")
         chrome.doneFlash = nil
-        // "다음 명령까지 숨기기": a hidden session's work neither widens the Claude wing nor names its tool.
+        // "다음 명령까지 숨기기": 숨긴 세션의 작업은 Claude 날개를 넓히지도 도구 이름을 내놓지도 않는다.
         func claudeWing(_ sessions: [String: ClaudeCodeState], hidden: Set<String> = []) -> (CGFloat, CGFloat) {
             let fixture = ClosedWingFixture()
             fixture.settings.showSourceCodex = false

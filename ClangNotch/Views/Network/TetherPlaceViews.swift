@@ -2,7 +2,7 @@ import SwiftUI
 
 private let tetherAccent = Color(red: 1.0, green: 0.62, blue: 0.2)
 
-/// Wings of the dropdown: what is happening on the left, where on the right.
+/// 드롭다운의 날개: 왼쪽에는 무슨 일이 일어나는지, 오른쪽에는 어디서인지.
 struct TetherPeekHeader: View {
     let placeName: String
 
@@ -92,7 +92,7 @@ struct TetherPlacesSettingsView: View {
                     .buttonStyle(.borderless)
                     .help(L("장소 삭제", "Delete place"))
                 }
-                // Re-adding a place means standing there again, so deleting asks first.
+                // 장소를 다시 추가하려면 거기에 다시 서 있어야 하므로, 삭제할 때 먼저 묻는다.
                 .confirmationDialog(
                     L("'\(place.name)' 장소를 삭제할까요?", "Delete \u{201C}\(place.name)\u{201D}?"),
                     isPresented: Binding(

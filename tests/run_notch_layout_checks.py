@@ -5,7 +5,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 view = (root / "ClangNotch/Views/Notch/ClangNotchContentView.swift").read_text()
-# Compile the exact production enum, not a test reimplementation of its policy.
+# 정책을 다시 구현한 테스트용 코드가 아니라, 실제 프로덕션 enum을 컴파일한다.
 mode = view[view.index("enum NotchMode:"):view.index("struct ClangNotchContentView:")]
 
 def block(signature):
@@ -13,7 +13,7 @@ def block(signature):
     end = view.index("\n    }", start) + len("\n    }")
     return view[start:end]
 
-# Keep the actual views, sizing and timers; agent state and navigation are stubbed.
+# 실제 뷰, 크기 계산, 타이머는 그대로 두고, 에이전트 상태와 내비게이션은 스텁으로 둔다.
 questions = '''
 // The 닫기 알약 lives with the other dropdown views; the header only needs its shape here.
 struct DismissPill: View {
@@ -47,7 +47,7 @@ struct DismissPill: View {
     // Nothing else holds the dropdown here, so restoring it means closing it.
     func restorePeek() { notchVM.close() }
 '''
-# The go button the 질문 드롭다운 shares with the 완료 드롭다운: the real one, for its height.
+# 질문 드롭다운이 완료 드롭다운과 공유하는 이동 버튼: 높이 때문에 실제 것을 쓴다.
 dropdowns = (root / "ClangNotch/Views/Notch/AgentDropdownViews.swift").read_text()
 button_start = dropdowns.index("struct DropdownButton: View {")
 questions = dropdowns[button_start:dropdowns.index("\n}\n", button_start) + 3] + "\n" + questions
@@ -155,13 +155,13 @@ struct FixtureSession { let id: String }
     func extractModelName(_ value: String) -> String? { nil }
     func layout() -> (leftVisible: Bool, claudeOnRight: Bool, leftWidth: CGFloat, rightWidth: CGFloat, batteryWings: Bool) {
 '''
-# The wing caps, as the view has them.
+# 뷰가 가진 것과 같은 날개 캡.
 questions = questions.replace("    func layout() -> (leftVisible", "".join(
     line.replace("private static", "static") + "\n" for line in view.splitlines()
     if "static let wingLabelCap" in line or "static let wingDetailCap" in line) + "    func layout() -> (leftVisible", 1)
-# The header's view of the sessions, less those hidden until their next prompt, as the view has it.
+# 헤더가 보는 세션: 다음 프롬프트 전까지 숨겨진 것을 뺀, 뷰가 가진 것과 같은 목록.
 questions = questions.replace("    var codexHasRealActivity", block("private var visibleClaudeStates:") + "\n    var codexHasRealActivity", 1)
-# Run the exact closed-header decisions and width calculations, without its view rendering.
+# 뷰 렌더링 없이, 닫힌 헤더의 결정과 너비 계산을 정확히 그대로 실행한다.
 questions += block("private var closedHeader:").split("{", 1)[1].split("        if !hasAnyContent {")[0]
 questions += '''
         return (hasLeftWing, showsSimultaneousClaudeWing, leftWingWidth, baseRightWingWidth, showsBatteryWings)
@@ -171,7 +171,7 @@ questions += '''
 with tempfile.TemporaryDirectory(prefix="clangnotch-layout-checks-") as folder:
     temp = Path(folder)
     enum_file = temp / "NotchMode.swift"
-    # NotchMotion uses NotchPalette.ink; take just the enum, not the rest of that view file.
+    # NotchMotion은 NotchPalette.ink를 쓴다: 그 뷰 파일의 나머지가 아니라 enum만 가져온다.
     components = (root / "ClangNotch/Views/Notch/NotchDashboardComponents.swift").read_text()
     start = components.index("enum NotchPalette {")
     palette = components[start:components.index("\n}\n", start) + 3]

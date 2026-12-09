@@ -4,20 +4,20 @@ import CoreAudio
 import Foundation
 import os
 
-/// The 음파 막대 follow the sound of what plays: a read-only Core Audio tap on the process that
-/// makes it (the Now Playing client's pid, Safari's WebKit.GPU for a video), six bands from an
-/// FFT, 20 times a second.
+/// 음파 막대는 재생 중인 소리를 따라간다: 소리를 내는 프로세스(Now Playing 클라이언트의 pid,
+/// 영상이면 Safari의 WebKit.GPU)에 건 읽기 전용 Core Audio 탭, FFT에서 얻은
+/// 여섯 대역, 초당 20회.
 ///
-/// Read-only, unlike the per-app volume's tap: the process keeps playing as before (unmuted) and
-/// the tap's aggregate device has no output device, so nothing is sent to the speakers or the
-/// headphones. The volume tap broke another app's Bluetooth microphone once real audio went
-/// through it to AirPods (2026-08-08), so while the output is Bluetooth and an app holds the
-/// microphone this tap isn't made at all and the bars bounce by themselves.
+/// 앱별 볼륨의 탭과 달리 읽기 전용이다: 프로세스는 이전처럼(음소거 없이) 계속 재생하고,
+/// 탭의 aggregate 기기에는 출력 기기가 없으므로 스피커나 헤드폰으로는 아무것도
+/// 가지 않는다. 볼륨 탭은 실제 오디오가 AirPods로 흘러가자 다른 앱의 블루투스 마이크를 망가뜨렸으므로
+/// (2026-08-08), 출력이 블루투스이고 어떤 앱이 마이크를 잡고 있으면
+/// 이 탭은 아예 만들지 않고 막대는 저 혼자 움직인다.
 @MainActor
 final class NowPlayingLevels {
     static let shared = NowPlayingLevels()
 
-    /// Six levels 0…1 (low to high), or nil while nothing is read (the bars then animate by themselves).
+    /// 0…1의 여섯 레벨(낮은 음에서 높은 음), 아무것도 읽지 않으면 nil (그러면 막대는 저 혼자 움직인다).
     let bands = CurrentValueSubject<[Float]?, Never>(nil)
 
     private var tap: LevelTap?
@@ -27,9 +27,9 @@ final class NowPlayingLevels {
     private let queue = DispatchQueue(label: "com.clangerror.ClangNotch.levels", qos: .userInitiated)
     nonisolated static let log = Logger(subsystem: "com.clangerror.ClangNotch", category: "NowPlayingLevels")
 
-    /// Nothing can draw the bars while the notch is hidden for a full-screen app
-    /// and no 미디어 드롭다운 is out: no tap and no FFT meanwhile. The tap is made again when
-    /// either comes back, so the bars may bounce by themselves for that moment.
+    /// 전체 화면 앱 때문에 노치가 숨겨져 있고
+    /// 미디어 드롭다운도 나와 있지 않으면 막대를 그릴 곳이 없다: 그동안은 탭도 FFT도 없다. 둘 중 하나가
+    /// 돌아오면 탭을 다시 만들므로, 그 순간에는 막대가 저 혼자 움직일 수 있다.
     private var notchHidden = false
     private var cardDown = false
     private var playing: NowPlaying?
@@ -48,7 +48,7 @@ final class NowPlayingLevels {
         follow(playing)
     }
 
-    /// Called with every change of what plays.
+    /// 재생 중인 것이 바뀔 때마다 호출된다.
     func follow(_ playing: NowPlaying?) {
         self.playing = playing
         guard let playing, playing.isPlaying, let pid = playing.pid,
@@ -63,7 +63,7 @@ final class NowPlayingLevels {
         self.pid = pid
         generation += 1
         let mine = generation
-        // Making a tap can wait on the audio capture permission prompt: off the main thread.
+        // 탭을 만들 때 오디오 캡처 권한 프롬프트를 기다릴 수 있다: 메인 스레드 밖에서.
         queue.async { [queue] in
             let made = LevelTap(pid: pid, queue: queue) { levels in
                 DispatchQueue.main.async {
@@ -97,7 +97,7 @@ final class NowPlayingLevels {
         if bands.value != nil { bands.send(nil) }
     }
 
-    /// A call can start on AirPods while music plays: look again every few seconds.
+    /// 음악이 재생되는 중에 AirPods로 통화가 시작될 수 있다: 몇 초마다 다시 확인한다.
     private func startGuard() {
         guardTimer?.invalidate()
         guardTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in
@@ -117,7 +117,7 @@ final class NowPlayingLevels {
     }
 }
 
-/// One tap and its aggregate device, reading only.
+/// 탭 하나와 그 aggregate 기기, 읽기 전용.
 final class LevelTap {
     private var tapID = AudioObjectID(0)
     private var aggID = AudioObjectID(0)
@@ -145,7 +145,7 @@ final class LevelTap {
             NowPlayingLevels.log.error("tap not made (\(status)); audio capture may not be allowed")
             return nil
         }
-        // No sub-device: nothing is played anywhere, only the tap is read.
+        // 하위 기기 없음: 어디서도 재생하지 않고 탭만 읽는다.
         let aggregate: [String: Any] = [
             kAudioAggregateDeviceNameKey: "ClangNotchLevelsAgg",
             kAudioAggregateDeviceUIDKey: "clangnotch.levels.\(UUID().uuidString)",
@@ -196,8 +196,8 @@ final class LevelTap {
     }
 }
 
-/// Six bands from a 1024-point FFT of the mono mix, each against its own recent average so
-/// quiet and loud songs both move the bars with their beat, quick to rise and quick to fall.
+/// 모노 믹스의 1024포인트 FFT에서 얻은 여섯 대역, 각각 자신의 최근 평균에 견주어
+/// 조용한 곡도 시끄러운 곡도 박자에 맞춰 막대가 움직이고, 빨리 오르고 빨리 내린다.
 final class LevelAnalyzer {
     private static let log2n: vDSP_Length = 10
     private static let size = 1 << 10
@@ -234,8 +234,8 @@ final class LevelAnalyzer {
 
     deinit { vDSP_destroy_fftsetup(setup) }
 
-    /// New audio; levels every 50 ms (20 a second: 30 cost a percent more for no visible gain). vDSP does the per-sample work: Swift loops over
-    /// 96,000 samples a second cost several percent of a core in a debug build.
+    /// 새 오디오; 레벨은 50 ms마다 (초당 20회: 30회는 눈에 보이는 이득 없이 1% 더 들었다). 샘플별 작업은 vDSP가 한다: Swift 루프로
+    /// 초당 96,000 샘플을 돌리면 디버그 빌드에서 코어의 몇 퍼센트를 썼다.
     func push(_ buffers: UnsafeMutableAudioBufferListPointer) -> [Float]? {
         guard let buffer = buffers.first, let data = buffer.mData else { return nil }
         let channels = max(1, Int(buffer.mNumberChannels))
@@ -269,7 +269,7 @@ final class LevelAnalyzer {
 
     private func analyze() -> [Float] {
         let n = Self.size
-        // Oldest first: the ring from `write` on, then its start.
+        // 오래된 것부터: `write`부터의 링, 그다음 그 시작.
         ring.withUnsafeBufferPointer { ringPtr in
             frame.withUnsafeMutableBufferPointer { framePtr in
                 let tail = n - write
@@ -291,7 +291,7 @@ final class LevelAnalyzer {
             }
         }
         var levels = [Float](repeating: 0, count: Self.bandCount)
-        // The whole sound's beat too, so every bar lifts with a kick, not only the low ones.
+        // 소리 전체의 박자도 더해 모든 막대가 킥에 올라오게 하고, 낮은 대역만 오르지 않게 한다.
         var overall: Float = 0
         power.withUnsafeBufferPointer { vDSP_meanv($0.baseAddress! + 1, 1, &overall, vDSP_Length(Self.size / 2 - 1)) }
         overallAverage = overallAverage <= 1e-9 ? overall : overallAverage + (overall - overallAverage) * 0.08
@@ -300,11 +300,11 @@ final class LevelAnalyzer {
             let range = bins[band]
             var mean: Float = 0
             power.withUnsafeBufferPointer { vDSP_meanv($0.baseAddress! + range.lowerBound, 1, &mean, vDSP_Length(range.count)) }
-            // Each band against its own average of the last second or so, on a log scale, a
-            // third of it the whole sound's beat: a beat springs the bars up, the gap after it
-            // drops them, a held sound sits halfway. Against the recent loudest (before) a song
-            // that stayed loud kept the bars near the top, moving a little (user, 2026-11-12).
-            // On a synthetic drum loop the held-pad band now moves 0.32 of its height, was 0.07.
+            // 각 대역을 자신의 최근 1초쯤의 평균에 견주어 로그 스케일로 보며, 그중
+            // 3분의 1은 소리 전체의 박자다: 박자가 막대를 튀어 오르게 하고, 그 뒤의 틈이
+            // 내려앉히며, 유지되는 소리는 중간에 머문다. 최근 최대치에 견주면(이전 방식) 계속 큰 곡은
+            // 막대가 거의 맨 위에서 조금만 움직였다 (사용자, 2026-11-12).
+            // 합성 드럼 루프에서 유지되는 패드 대역은 이제 높이의 0.32만큼 움직이며, 이전에는 0.07이었다.
             peaks[band] = peaks[band] <= 1e-6 ? mean : peaks[band] + (mean - peaks[band]) * 0.08
             let ratio = mean / max(peaks[band], 1e-9)
             let own: Float = mean < 1e-8 ? 0 : min(1, max(0, 0.5 + log2(max(ratio, 1e-3)) / 2.4))

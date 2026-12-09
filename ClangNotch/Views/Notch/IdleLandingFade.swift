@@ -1,17 +1,16 @@
 import SwiftUI
 
-/// A collapse that lands on an idle notch has nothing left to show: the closed surface is a
-/// little larger than the camera housing, so it fades out before it lands instead of leaving a
-/// black rim there. The fade follows the surface's height, not the clock, so the notch stays
-/// solid while it folds and only melts over its last few points. Fading by time from the start
-/// had the panel see-through at half its height (reported 2026-11-14: "흐려지면서 들어감").
+/// 유휴 노치에 내려앉는 접힘은 보여 줄 것이 남지 않는다: 닫힌 표면이 카메라 하우징보다 조금 커서,
+/// 내려앉기 전에 사라져서 거기에 검은 테두리가 남지 않게 한다. 페이드는 시계가 아니라 표면의
+/// 높이를 따라가므로 노치는 접히는 동안 불투명하게 있다가 마지막 몇 포인트에서만 녹는다. 시작부터
+/// 시간으로 페이드하면 패널이 절반 높이에서 비쳐 보였다(2026-11-14 보고: "흐려지면서 들어감").
 struct IdleLandingFade: ViewModifier, Animatable {
-    /// The surface's height, animated by the collapse's own curve.
+    /// 표면의 높이로, 접힘 자체의 곡선으로 애니메이션된다.
     var height: CGFloat
     let closedHeight: CGFloat
     let isLanding: Bool
 
-    /// How far above the closed notch the surface starts to fade.
+    /// 닫힌 노치 위 얼마나 높은 곳에서부터 표면이 흐려지기 시작하는지.
     static let reach: CGFloat = 14
 
     var animatableData: CGFloat {

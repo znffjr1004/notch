@@ -1,19 +1,18 @@
 import SwiftUI
 
-/// The agent icon in a closed-notch wing, with one more copy per extra working session of
-/// that agent zigzagging behind it (아이콘 지그재그). Each column outward holds an upper and a
-/// lower copy; an odd one left over sits in the middle of the outermost column, so the
-/// shape stays symmetric top to bottom. No backing discs: every icon is ringed in black,
-/// which cuts it out of the copies behind it.
+/// 닫힌 노치 윙의 에이전트 아이콘으로, 그 에이전트의 작업 중인 세션이 하나 늘 때마다 복사본
+/// 하나가 뒤에서 지그재그로 따라온다(아이콘 지그재그). 바깥쪽으로 한 열마다 위쪽과 아래쪽 복사본이
+/// 하나씩 있고, 남는 홀수 하나는 가장 바깥 열의 가운데에 놓여 위아래 모양이 대칭으로 유지된다.
+/// 받침 원반은 없다: 모든 아이콘이 검은 테두리로 둘러싸여 뒤쪽 복사본에서 도려내진다.
 struct ClosedAgentIconStack: View {
     enum Agent { case claude, codex }
 
     let agent: Agent
-    /// Working sessions of this agent; 1 draws the plain icon.
+    /// 이 에이전트의 작업 중인 세션 수. 1이면 기본 아이콘만 그린다.
     let count: Int
-    /// 아이콘 모자: the front icon's hat, then one per copy in order; empty draws none.
+    /// 아이콘 모자: 맨 앞 아이콘의 모자, 이어서 복사본마다 순서대로 하나씩. 비어 있으면 그리지 않는다.
     var hats: [ClaudeIconHat?] = []
-    /// Copies spread toward the leading edge (left wing) or the trailing edge (right wing).
+    /// 복사본이 앞쪽 가장자리(왼쪽 윙) 또는 뒤쪽 가장자리(오른쪽 윙) 쪽으로 퍼진다.
     let spreadsLeading: Bool
     let glowColor: Color
 
@@ -24,7 +23,7 @@ struct ClosedAgentIconStack: View {
     private static let columnStep: CGFloat = 9
     private static let rowOffset: CGFloat = 5
 
-    /// The width this stack takes for `count` sessions; it grows only as copies are added.
+    /// `count`개 세션에 이 스택이 차지하는 폭. 복사본이 추가될 때만 커진다.
     static func width(for count: Int) -> CGFloat {
         iconSize + columnStep * CGFloat(columns(for: count))
     }
@@ -37,7 +36,7 @@ struct ClosedAgentIconStack: View {
     private struct Copy: Identifiable {
         let id: Int
         let column: Int
-        let row: CGFloat  // -1 up, 0 middle, 1 down
+        let row: CGFloat  // -1 위, 0 가운데, 1 아래
     }
 
     private var copies: [Copy] {
@@ -52,7 +51,7 @@ struct ClosedAgentIconStack: View {
     var body: some View {
         let width = Self.width(for: count)
         ZStack(alignment: spreadsLeading ? .trailing : .leading) {
-            // Outermost first, so each nearer icon lands on top of the ones behind it.
+            // 바깥쪽부터 그려서 더 가까운 아이콘이 뒤쪽 아이콘들 위에 놓인다.
             ForEach(copies.reversed()) { copy in
                 let column = CGFloat(copy.column)
                 icon(outlined: true)
@@ -60,14 +59,14 @@ struct ClosedAgentIconStack: View {
                     .opacity(max(0.45, 1 - 0.15 * column))
                     .offset(x: (spreadsLeading ? -1 : 1) * Self.columnStep * column,
                             y: copy.row * Self.rowOffset)
-                    // Scales about the front icon (the offset leaves the frame there), so a
-                    // new session's copy springs out from behind it and a finished one
-                    // shrinks back into it.
+                    // 맨 앞 아이콘을 기준으로 스케일한다(오프셋은 프레임이 거기를 떠나게 한다). 그래서
+                    // 새 세션의 복사본은 그 뒤에서 튀어나오고 끝난 세션의 복사본은 그 안으로
+                    // 줄어든다.
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.1).combined(with: .opacity))
             }
-            // Hats go on once every copy is down: within a column the upper icon is drawn
-            // over the lower one and would bury its hat. They fade less than their icons,
-            // to stay readable.
+            // 모자는 모든 복사본이 자리 잡은 뒤에 얹는다: 한 열에서는 위쪽 아이콘이 아래쪽 아이콘 위에
+            // 그려져 그 모자를 덮어 버린다. 아이콘보다 덜 흐려지게 해서
+            // 읽을 수 있게 한다.
             ForEach(copies.reversed()) { copy in
                 if let hat = hat(at: copy.id) {
                     let column = CGFloat(copy.column)
@@ -79,8 +78,8 @@ struct ClosedAgentIconStack: View {
                         .transition(hatTransition)
                 }
             }
-            // The lone icon keeps its soft glow; on a stack the glow would wrap the black
-            // ring too and swell into an orange blob behind the front icon.
+            // 단독 아이콘은 부드러운 글로우를 유지한다. 스택에서는 글로우가 검은 테두리까지 감싸서
+            // 맨 앞 아이콘 뒤에서 주황색 덩어리로 부풀어 오른다.
             icon(outlined: count > 1)
                 .shadow(color: glowColor.opacity(count > 1 ? 0 : 0.6), radius: 3)
             if let hat = hat(at: 0) {
@@ -90,8 +89,8 @@ struct ClosedAgentIconStack: View {
         }
         .frame(width: width, height: Self.iconSize + Self.rowOffset * 2,
                alignment: spreadsLeading ? .trailing : .leading)
-        // Bouncy when a session joins or leaves; copies that change row (the odd middle
-        // one splitting into a pair) spring to their new place too.
+        // 세션이 들어오거나 나갈 때 탄성 있게 튄다. 줄이 바뀌는 복사본(가운데 홀수 하나가
+        // 한 쌍으로 갈라지는 경우)도 새 자리로 튀며 간다.
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.5),
                    value: count)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.3, dampingFraction: 0.6),
@@ -110,7 +109,7 @@ struct ClosedAgentIconStack: View {
     private func icon(outlined: Bool) -> some View {
         ZStack {
             if outlined {
-                // A ring in the notch's own dark/light around the silhouette: eight offset copies, like a text stroke.
+                // 노치 자체의 어두운/밝은 색으로 실루엣 둘레에 테두리를 둔다: 오프셋 복사본 여덟 개, 텍스트 스트로크처럼.
                 ForEach(0..<8, id: \.self) { step in
                     let angle = Double(step) * .pi / 4
                     base.renderingMode(.template)

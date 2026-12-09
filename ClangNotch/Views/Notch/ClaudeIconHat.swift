@@ -1,17 +1,17 @@
 import SwiftUI
 
-/// 설정 › 실험 기능 › "Claude 아이콘에 모자 씌우기": a small hat on a closed wing's Claude
-/// icon that says what its session is busy with (아이콘 모자).
+/// 설정 › 실험 기능 › "Claude 아이콘에 모자 씌우기": 닫힌 윙의 Claude 아이콘 위에 얹는 작은
+/// 모자로, 그 세션이 무엇으로 바쁜지 알려 준다(아이콘 모자).
 enum ClaudeIconHat: Equatable {
     case hardhat, wizard, tophat, crown
 
-    /// A turn that has run this long wears the hard hat.
+    /// 이만큼 오래 돈 턴은 안전모를 쓴다.
     static let longTurn: TimeInterval = 120
-    /// This many subagents at once is an orchestra: the wizard hat. Fewer wear the top hat.
+    /// 서브에이전트가 동시에 이만큼이면 오케스트라다: 마법사 모자. 그보다 적으면 실크해트를 쓴다.
     static let orchestraSubagents = 3
 
-    /// The hat of a working session, the most telling first. The crown isn't here: it goes
-    /// on the Done icon.
+    /// 작업 중인 세션의 모자로, 가장 말해 주는 것이 먼저다. 왕관은 여기에 없다:
+    /// Done 아이콘에 얹는다.
     static func wearing(_ state: ClaudeCodeState, now: Date) -> ClaudeIconHat? {
         if state.subagents.count >= orchestraSubagents { return .wizard }
         if !state.subagents.isEmpty { return .tophat }
@@ -19,7 +19,7 @@ enum ClaudeIconHat: Equatable {
         return nil
     }
 
-    /// When `state` will put the hard hat on, if that is still ahead.
+    /// `state`가 안전모를 씌울 때, 아직 앞에 있다면 그 시각.
     static func hardhatDue(_ state: ClaudeCodeState, now: Date) -> Date? {
         guard state.subagents.isEmpty, let start = state.turnStartTime else { return nil }
         let due = start.addingTimeInterval(longTurn)
@@ -27,9 +27,9 @@ enum ClaudeIconHat: Equatable {
     }
 }
 
-/// The hat, drawn over a Claude icon of `iconSize`: put it on top of the icon, centred. It
-/// takes the icon's size in layout and draws past it. Smooth shapes, not pixels; a ring in
-/// the notch's own dark/light cuts it out of the icon, like the 아이콘 지그재그 outline.
+/// `iconSize` 크기의 Claude 아이콘 위에 그리는 모자: 아이콘 위에 가운데 맞춰 얹는다. 레이아웃에서는
+/// 아이콘의 크기를 차지하고 그 밖으로 그려진다. 픽셀이 아닌 매끄러운 모양이며, 노치 자체의
+/// 어두운/밝은 색의 링이 아이콘에서 도려내는 것은 아이콘 지그재그 테두리와 같다.
 struct ClaudeIconHatView: View {
     let hat: ClaudeIconHat
     var iconSize: CGFloat = 12
@@ -38,8 +38,8 @@ struct ClaudeIconHatView: View {
 
     var body: some View {
         Canvas { context, size in
-            // Shapes are in icon points (a 12pt icon), from the middle of the hat's base. The
-            // base rests on the top rays a little right of centre, tilted.
+            // 모양은 아이콘 포인트 단위(12pt 아이콘)이고 모자 밑면의 가운데에서 시작한다.
+            // 밑면은 가운데에서 약간 오른쪽의 윗 광선 위에 기울어져 놓인다.
             let unit = iconSize / 12
             let transform = CGAffineTransform(translationX: size.width / 2 + unit, y: size.height / 2 - 3.5 * unit)
                 .rotated(by: 13 * .pi / 180)
@@ -51,7 +51,7 @@ struct ClaudeIconHatView: View {
             }
             for piece in pieces { context.fill(piece.path, with: .color(piece.color)) }
             if hat == .crown, let points = pieces.first {
-                // Rounds the crown's points.
+                // 왕관의 뾰족한 끝을 둥글린다.
                 context.stroke(points.path, with: .color(points.color),
                                style: StrokeStyle(lineWidth: 0.45 * unit, lineJoin: .round))
             }
@@ -90,7 +90,7 @@ struct ClaudeIconHatView: View {
                     (Path(ellipseIn: CGRect(x: -4.1, y: -0.85, width: 8.2, height: 2)), rgb(0x6546C4)),
                     (dot(0.15, -2.2, 0.62), rgb(0xFFD84D))]
         case .tophat:
-            // Grey, not black: it has to show on a black notch.
+            // 검정이 아니라 회색: 검은 노치에서도 보여야 한다.
             return [(box(-2.5, -5, 2.5, 0.3, 0.55), rgb(0x5A5A64)),
                     (box(-2.5, -1.75, 2.5, -0.55, 0), rgb(0xF3F1EC)),
                     (box(-4, -0.35, 4, 0.85, 0.6), rgb(0x5A5A64))]

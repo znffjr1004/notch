@@ -1,8 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// The Shelf tab: files dropped on the notch. Drag one out to another app, click it to show it
-/// in Finder; a file that has since gone shows dimmed.
+/// 선반 탭: 노치에 놓은 파일들. 하나를 다른 앱으로 끌어 내거나, 클릭해서 Finder에서 보여 준다.
+/// 그 뒤에 사라진 파일은 흐리게 보인다.
 struct ShelfView: View {
     @ObservedObject var store: ShelfStore
 

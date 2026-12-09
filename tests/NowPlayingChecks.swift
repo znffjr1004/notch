@@ -9,16 +9,16 @@ struct NowPlayingChecks {
     static func main() {
         let t0 = Date()
         var p = NowPlayingCardPolicy()
-        // The first reading is what already played: no card.
+        // 첫 읽기는 이미 재생된 것이다: 카드 없음.
         precondition(p.change(from: nil, to: track("A")) == .nothing, "the first reading seeds and drops nothing")
 
-        // A new track that has held: a card.
+        // 유지된 새 트랙: 카드.
         let b = track("B")
         guard case .started(let keyB) = p.change(from: track("A"), to: b) else { preconditionFailure("a new track starts") }
         precondition(p.allowsCard(for: b, key: keyB, frontmostBundleID: nil, now: t0), "a new track drops a card")
         p.cardShown(for: b, at: t0)
 
-        // Paused and played again: the same track, no second card for 10 minutes.
+        // 일시정지했다가 다시 재생: 같은 트랙이므로 10분 동안 두 번째 카드 없음.
         precondition(p.change(from: b, to: track("B", playing: false)) == .sameTrack, "pausing is the same track")
         guard case .started(let again) = p.change(from: track("B", playing: false), to: b) else { preconditionFailure("playing again starts") }
         precondition(!p.allowsCard(for: b, key: again, frontmostBundleID: nil, now: t0.addingTimeInterval(120)),
@@ -26,7 +26,7 @@ struct NowPlayingChecks {
         precondition(p.allowsCard(for: b, key: again, frontmostBundleID: nil, now: t0.addingTimeInterval(11 * 60)),
                      "after 10 minutes it may")
 
-        // Skipping in the same app: every track drops one, at once, the previous one too.
+        // 같은 앱에서 건너뛰기: 모든 트랙이 곧바로 하나씩 빠지며, 이전 트랙도 그렇다.
         let c = track("C")
         precondition(p.allowsCard(for: c, key: c.key, frontmostBundleID: nil, now: t0.addingTimeInterval(5)),
                      "the next track in the same app drops a card even 5 s later")
@@ -34,30 +34,30 @@ struct NowPlayingChecks {
         precondition(p.allowsCard(for: b, key: b.key, frontmostBundleID: nil, now: t0.addingTimeInterval(8)),
                      "going back to the previous track drops a card")
         p.cardShown(for: b, at: t0.addingTimeInterval(8))
-        // The dry run answers the same and records nothing.
+        // 드라이런은 같은 답을 내고 아무것도 기록하지 않는다.
         let d = track("D")
         precondition(p.wouldAllowCard(for: d, key: d.key, frontmostBundleID: nil, now: t0.addingTimeInterval(9))
                      && p.wouldAllowCard(for: d, key: d.key, frontmostBundleID: nil, now: t0.addingTimeInterval(9)),
                      "asking ahead doesn't use the card up")
         precondition(!p.wouldAllowCard(for: d, key: d.key, frontmostBundleID: "com.apple.Music", now: t0.addingTimeInterval(9)),
                      "asking ahead sees the app in front")
-        // Another app 5 s after a card: too soon.
+        // 카드 5초 뒤 다른 앱: 너무 이르다.
         let other = track("Clip", app: "com.google.Chrome")
         precondition(!p.allowsCard(for: other, key: other.key, frontmostBundleID: nil, now: t0.addingTimeInterval(12)),
                      "another app within 20 s of the last card drops nothing")
 
-        // The app that plays is in front: no card.
+        // 재생하는 앱이 맨 앞에 있다: 카드 없음.
         var q = NowPlayingCardPolicy()
         _ = q.change(from: nil, to: track("X"))
         let safari = track("Video", app: "com.apple.Safari")
         precondition(!q.allowsCard(for: safari, key: safari.key, frontmostBundleID: "com.apple.Safari", now: t0),
                      "not while the playing app is in front")
 
-        // A track that changed again before the delay ran out: no card for the old key.
+        // 지연이 끝나기 전에 다시 바뀐 트랙: 이전 키에는 카드 없음.
         precondition(!q.allowsCard(for: track("Y"), key: track("Z").key, frontmostBundleID: nil, now: t0),
                      "a key that no longer plays drops nothing")
 
-        // Two sources taking turns every 3 s for 5 minutes: at most one card each.
+        // 두 소스가 5분 동안 3초마다 번갈아 나온다: 각각 카드는 최대 한 장.
         var r = NowPlayingCardPolicy()
         var old: NowPlaying? = nil
         _ = r.change(from: nil, to: track("seed"))
@@ -75,10 +75,10 @@ struct NowPlayingChecks {
         }
         precondition(cards <= 2, "alternating sources dropped \(cards) cards")
 
-        // Reading restarts (bridge restarted): the first answer seeds again.
+        // 읽기가 다시 시작됨(브리지 재시작): 첫 답이 다시 시드가 된다.
         r.restart()
         precondition(r.change(from: nil, to: track("Other")) == .nothing, "a restart's first reading drops nothing")
-        // Artwork: kept within one track, not carried to another.
+        // 아트워크: 한 트랙 안에서는 유지되고 다른 트랙으로 넘어가지 않는다.
         let picture = NSImage(size: NSSize(width: 1, height: 1))
         var withArt = track("Song"); withArt.artwork = picture
         precondition(track("Song", playing: false).keepingArtwork(of: withArt).artwork === picture,
@@ -88,8 +88,8 @@ struct NowPlayingChecks {
         var fresh = track("Next song"); fresh.artwork = NSImage(size: NSSize(width: 2, height: 2))
         precondition(fresh.keepingArtwork(of: withArt).artwork === fresh.artwork, "its own artwork wins")
 
-        // A track that comes back after another one arrives without its artwork: the picture it
-        // had last time, the same image, with its colour.
+        // 다른 트랙이 온 뒤 아트워크 없이 돌아온 트랙: 지난번에 가졌던 그림, 같은 이미지가
+        // 색과 함께 나온다.
         var store = NowPlayingArtworkStore()
         withArt.accent = .systemPurple
         precondition(store.filling(withArt).artwork === picture, "a reading with artwork passes through")
