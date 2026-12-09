@@ -235,11 +235,12 @@ struct ClangNotchContentView: View {
     /// A collapse from the panel keeps the surface black until it lands on the physical notch,
     /// then drops it in one frame — it already sits under the camera housing, so no exit effect.
     private var notchBackground: Color {
-        notchActive || notchVM.isSettlingClosed ? theme.surface ?? .black : .clear
+        notchActive || notchVM.isSettlingClosed || !notchVM.hasPhysicalNotch ? theme.surface ?? .black : .clear
     }
 
     /// Whether to draw the notch chrome at all. When fully idle (no AI, not
-    /// expanded) the notch is invisible — no black bar under the physical notch.
+    /// expanded) it is off — no black bar under the physical notch; a screen without one
+    /// still keeps the bare surface (`notchBackground`).
     private var baseNotchActive: Bool {
         notchVM.notchState != .closed
             || anyAIActive
@@ -528,7 +529,7 @@ struct ClangNotchContentView: View {
             }
             .modifier(IdleLandingFade(height: notchSurfaceSize.height,
                                       closedHeight: notchVM.closedNotchSize.height,
-                                      isLanding: notchVM.isSettlingClosed && !baseNotchActive))
+                                      isLanding: notchVM.isSettlingClosed && !baseNotchActive && notchVM.hasPhysicalNotch))
             .onChange(of: notchVM.notchState) { oldState, newState in
                 // Dropdown <-> open panel keeps the same outline-tracing glow, which resizes
                 // with the surface; hiding it there only blinked it out for half a second.
@@ -2575,7 +2576,7 @@ struct ClangNotchContentView: View {
     }
 
     private func triggerClosedJellyDismiss() {
-        guard notchVM.notchState == .closed else { return }
+        guard notchVM.notchState == .closed, notchVM.hasPhysicalNotch else { return }
 
         closedJellyTask?.cancel()
         closedJellyDismissTask?.cancel()

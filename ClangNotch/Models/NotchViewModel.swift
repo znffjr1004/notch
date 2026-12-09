@@ -15,6 +15,9 @@ final class NotchViewModel: ObservableObject {
     @Published private(set) var notchState: NotchState = .closed
     @Published var notchSize: CGSize
     @Published var closedNotchSize: CGSize
+    /// False on a screen without a camera housing (lid shut, external display): nothing hides
+    /// the idle surface there, so the view keeps drawing it instead of clearing it.
+    @Published private(set) var hasPhysicalNotch = (NotchDetector.notchScreen?.safeAreaInsets.top ?? 0) > 0
     /// True while a collapse from the open panel or a dropdown is still travelling onto the
     /// physical notch. The surface stays drawn until it lands, instead of being scaled away
     /// mid-flight by the closed-notch dismiss effect.
@@ -51,6 +54,7 @@ final class NotchViewModel: ObservableObject {
     private func recomputeNotchSize() {
         let size = getClosedNotchSize()
         closedNotchSize = size
+        hasPhysicalNotch = (NotchDetector.notchScreen?.safeAreaInsets.top ?? 0) > 0
         if notchState == .closed {
             notchSize = CGSize(width: max(size.width, closedPresentationWidth), height: size.height)
         }

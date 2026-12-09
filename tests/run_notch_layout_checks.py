@@ -88,8 +88,19 @@ questions += '''
     var doneFlash: Int?
     struct NowPlaying { var isShowing = false }
     var nowPlayingMonitor = NowPlaying()
+    var showClosedJellyDismiss = false
+    var isHoverGrown = false
+    struct Theme { var surface: Color? }
+    var theme = Theme()
+    // The view model sets these from the screen and the collapse; the fixture sets them itself.
+    var isSettlingClosed = false
+    var hasPhysicalNotch = true
 '''
-questions += block("private var baseNotchActive:").replace("private var", "var", 1) + "\n}\n"
+questions += block("private var baseNotchActive:").replace("private var", "var", 1) + "\n"
+questions += block("private var notchActive:").replace("private var", "var", 1) + "\n"
+questions += (block("private var notchBackground:").replace("private var", "var", 1)
+              .replace("notchVM.isSettlingClosed", "isSettlingClosed")
+              .replace("notchVM.hasPhysicalNotch", "hasPhysicalNotch")) + "\n}\n"
 questions += '''
 enum ClosedLowBatteryBadge {
     static let wingIconWidth: CGFloat = 20

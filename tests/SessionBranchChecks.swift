@@ -6,7 +6,46 @@ struct SessionBranchChecks {
         precondition(repositoryPath("/u/p/notch-app/.claude/worktrees/x") == "/u/p/notch-app", "A worktree sits with its repository")
         precondition(repositoryPath("/u/p/notch-app/.claude/worktrees/x/sub") == "/u/p/notch-app", "So does a folder inside it")
         precondition(repositoryPath("/u/p/app/.worktrees/y") == "/u/p/app", "The plain .worktrees layout too")
-        precondition(repositoryPath("/u/p/notch-app") == "/u/p/notch-app" && repositoryPath("") == "", "Any other path stays")
+        precondition(repositoryPath("/u/p/notch-app") == "/u/p/notch-app" && repositoryPath("") == "", "A path in no repository stays")
+
+        // On disk: a repository, a worktree beside it, one inside it with a relative pointer,
+        // one whose repository is on another Mac, and a folder in no repository.
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("session-branch-\(UUID().uuidString)").standardizedFileURL
+        defer { try? fm.removeItem(at: base) }
+        func folder(_ name: String) -> String {
+            let url = base.appendingPathComponent(name)
+            try! fm.createDirectory(at: url, withIntermediateDirectories: true)
+            return url.path
+        }
+        let main = folder("app"), sub = folder("app/core/src")
+        _ = folder("app/.git/worktrees/app-APTS-1")
+        let beside = folder("app-APTS-1"), relative = folder("app-rel"), stale = folder("app-old"), plain = folder("loose")
+        try! "gitdir: \(main)/.git/worktrees/app-APTS-1\n".write(toFile: beside + "/.git", atomically: true, encoding: .utf8)
+        try! "gitdir: ../app/.git/worktrees/app-rel\n".write(toFile: relative + "/.git", atomically: true, encoding: .utf8)
+        try! "gitdir: /Users/someone-else/app/.git/worktrees/app-old\n".write(toFile: stale + "/.git", atomically: true, encoding: .utf8)
+        precondition(repositoryPath(main) == main, "repositoryPath_mainCheckout_isItself")
+        precondition(repositoryPath(sub) == main, "repositoryPath_folderInside_isItsRepository")
+        precondition(repositoryPath(beside) == main, "repositoryPath_worktreeBeside_joinsItsRepository")
+        precondition(repositoryPath(relative) == main, "repositoryPath_relativePointer_joinsItsRepository")
+        precondition(repositoryPath(stale) == stale, "repositoryPath_repositoryMissing_keepsWorktree")
+        precondition(repositoryPath(plain) == plain, "repositoryPath_noRepository_unchanged")
+        precondition(repositoryPath(beside) == main && repositoryPath(plain) == plain, "repositoryPath_cachedLookup_sameAnswer")
+        let module = folder("app/vendor/lib"), odd = folder("odd")
+        try! "gitdir: ../../.git/modules/lib\n".write(toFile: module + "/.git", atomically: true, encoding: .utf8)
+        try! "/x/.git/worktrees/y\ngitdir: nowhere\n".write(toFile: odd + "/.git", atomically: true, encoding: .utf8)
+        precondition(repositoryPath(module) == module, "repositoryPath_otherGitfile_isThatFolder")
+        precondition(repositoryPath(odd) == odd, "repositoryPath_markerBeforeGitdir_doesNotTrap")
+
+        let sections = sectionedByFolder(["a@x", "b@y", "c@x"]) { String($0.split(separator: "@")[1]) }
+        precondition(sections.map(\.folder) == ["x", "y"] && sections.map(\.rows) == [["a@x", "c@x"], ["b@y"]],
+                     "sectioned_lateRow_joinsItsFolder")
+        precondition(sectionedByFolder([String]()) { $0 }.isEmpty, "sectioned_noRows_empty")
+
+        let folded = togglingFolder("/r/b", in: togglingFolder("/r/a", in: ""))
+        precondition(collapsedFolders(folded) == ["/r/a", "/r/b"], "toggling_openFolder_folds")
+        precondition(collapsedFolders(togglingFolder("/r/a", in: folded)) == ["/r/b"], "toggling_foldedFolder_opens")
+        precondition(collapsedFolders("").isEmpty, "collapsed_nothingStored_none")
 
         precondition(worktreeName("/r/app/.claude/worktrees/x/sub") == "x", "The worktree's own folder")
         precondition(worktreeName("/r/app/.worktrees/APTS-9") == "APTS-9", "Under .worktrees too")
