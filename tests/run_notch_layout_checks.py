@@ -161,13 +161,13 @@ questions = questions.replace("    func layout() -> (leftVisible", "".join(
     if "static let wingLabelCap" in line or "static let wingDetailCap" in line) + "    func layout() -> (leftVisible", 1)
 # 헤더가 보는 세션: 다음 프롬프트 전까지 숨겨진 것을 뺀, 뷰가 가진 것과 같은 목록.
 questions = questions.replace("    var codexHasRealActivity", block("private var visibleClaudeStates:") + "\n    var codexHasRealActivity", 1)
-# 뷰 렌더링 없이, 닫힌 헤더의 결정과 너비 계산을 정확히 그대로 실행한다.
-questions += block("private var closedHeader:").split("{", 1)[1].split("        if !hasAnyContent {")[0]
+# 뷰 렌더링 없이, 닫힌 헤더가 상태를 모아 `ClosedWingPlan`에 넘기는 부분을 정확히 그대로 실행한다.
+questions += block("private var closedHeader:").split("{", 1)[1].split("        if !plan.hasAnyContent {")[0]
 questions += '''
-        return (hasLeftWing, showsSimultaneousClaudeWing, leftWingWidth, baseRightWingWidth, showsBatteryWings)
+        return (plan.hasLeftWing, plan.showsSimultaneousClaudeWing, plan.leftWingWidth, plan.baseRightWingWidth, plan.showsBatteryWings)
     }
-}
 '''
+questions += block("private var closedWingMetrics:") + "\n}\n"
 with tempfile.TemporaryDirectory(prefix="clangnotch-layout-checks-") as folder:
     temp = Path(folder)
     enum_file = temp / "NotchMode.swift"
@@ -189,6 +189,7 @@ with tempfile.TemporaryDirectory(prefix="clangnotch-layout-checks-") as folder:
         str(root / "ClangNotch/Views/Notch/NotchMotion.swift"),
         str(root / "ClangNotch/Views/Notch/ThinScrollers.swift"),
         str(root / "ClangNotch/Views/Notch/ClosedAgentIconStack.swift"),
+        str(root / "ClangNotch/Views/Notch/ClosedWingPlan.swift"),
         str(root / "ClangNotch/Views/Notch/ClaudeIconHat.swift"),
         str(root / "ClangNotch/Window/NotchDetector.swift"),
         str(enum_file), str(root / "tests/NotchLayoutChecks.swift"),
