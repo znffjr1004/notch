@@ -288,6 +288,10 @@ struct ClaudeCodeState: Equatable {
     /// 최근 대화 메시지 (사용자 프롬프트 + 어시스턴트 텍스트), 오래된 순
     var recentMessages: [ClaudeMessage] = []
 
+    /// 마지막 사용자 프롬프트. 제목이 없는 세션의 행 이름이다. `recentMessages`는 30개만 들고 있어서 긴 턴이면
+    /// 프롬프트가 밀려나므로 따로 둔다.
+    var lastUserPrompt: String?
+
     var todos: [ClaudeTodoItem] = []
 
     var lastUpdateTime: Date?
