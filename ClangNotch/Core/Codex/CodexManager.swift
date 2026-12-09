@@ -40,7 +40,26 @@ final class CodexManager: ObservableObject {
     @Published private(set) var sessionStates: [String: CodexState] = [:]
 
     /// 어느 세션이든 정상적으로 마지막으로 끝낸 턴(task_complete). 닫힌 노치의 Done과 완료 드롭다운을 구동한다.
-    @Published private(set) var lastCompletedTurn: CompletedTurn?
+    @Published private(set) var lastCompletedTurn: CompletedTurn? {
+        didSet {
+            guard !DemoMode.isActive, let id = lastCompletedTurn?.sessionId,
+                  let file = availableSessions.first(where: { $0.id == id })?.jsonlFile else { return }
+            unseenTurns.turnEnded(file.path)
+        }
+    }
+    /// 확인 필요: 끝난 턴을 아직 안 본 세션, rollout 파일 경로로. 경로라서 재시작 뒤에도 스캔이 그 파일을
+    /// 곧장 다시 찾는다(5분이 지났어도).
+    // ponytail: SSH 호스트의 세션은 미러가 비워지면(앱 재시작, 연결 끊김) 표시가 남아도 행이 사라진다. 놓치는 일이 생기면
+    // `RemoteCodexManager`가 표시된 파일을 미러에 남기게 한다
+    @Published private(set) var unseenTurns = UnseenTurns(key: "codexUnseenTurns")
+
+    /// 사용자가 이 세션의 끝난 턴을 봤다(세션 화면, 완료 알림에서 이동).
+    func acknowledge(_ sessionId: String) {
+        guard let file = availableSessions.first(where: { $0.id == sessionId })?.jsonlFile else { return }
+        unseenTurns.seen(file.path)
+    }
+
+    func isUnseen(_ session: CodexSession) -> Bool { unseenTurns.contains(session.jsonlFile.path) }
 
     var pendingInputRequests: [CodexInputRequest] {
         sessionStates.values.compactMap(\.pendingInputRequest)
@@ -292,11 +311,11 @@ final class CodexManager: ObservableObject {
         // Codex는 세션을 ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl 에 저장한다
         // 최근 세션 파일을 찾는다(최근 5분)
         let recentThreshold = Date().addingTimeInterval(-300)
-        let retainedFiles = Set(availableSessions.compactMap { session -> URL? in
+        let retainedFiles = Set(availableSessions.compactMap { session -> String? in
             guard let state = sessionStates[session.id],
                   state.isActive || state.pendingInputRequest != nil else { return nil }
-            return session.jsonlFile
-        })
+            return session.jsonlFile.path
+        }).union(unseenTurns.marks.keys)
 
         // 이 Mac 자체의 세션, 그다음 SSH 호스트에서 미러링한 세션(`RemoteCodexManager`).
         for (root, isRemote) in [(sessionsDir, false), (remoteSessionsDir, true)] {
@@ -317,7 +336,7 @@ final class CodexManager: ObservableObject {
                 if needsRateLimits, !isRemote, modDate > rateLimitThreshold { rateLimitFiles.append(fileURL) }
 
                 // 조용한 working 세션이나 답하지 않은 질문은 만료되면 안 된다.
-                if retainedFiles.contains(fileURL)
+                if retainedFiles.contains(fileURL.path)
                     || (modDate > recentThreshold
                         && (latestCodexActivityDate(in: fileURL, modifiedAt: modDate) ?? .distantPast) > recentThreshold) {
                     // 같은 스레드가 여기와 호스트에 모두 있다(동기화된 홈 폴더): 이 Mac의 것이 우선한다.
@@ -1049,6 +1068,8 @@ final class CodexManager: ObservableObject {
         switch eventType {
         case "task_started":
             externalImportSessions.remove(sessionId)
+            // 새 턴을 시작했다: 지난 결과는 본 것이다. 재생된 기록은 사용자의 행동이 아니다.
+            if isLoadingHistoryBySession[sessionId] != true { acknowledge(sessionId) }
             // Codex Desktop은 턴이 시작될 때 이것을 내보낸다.
             sessionState.isThinking = true
             sessionState.isTurnInProgress = true

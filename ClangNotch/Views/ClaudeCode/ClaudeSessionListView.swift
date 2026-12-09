@@ -22,6 +22,8 @@ struct ClaudeSessionListView: View {
     @State private var frozenOrder: [String]?
     /// 사용자가 접은 프로젝트 줄. 노치를 여닫아도 유지된다.
     @AppStorage("collapsedSessionProjects") private var collapsedProjects = ""
+    /// "지난 세션"(이미 확인한 세션)을 펼쳐 둔 프로젝트. 노치를 열 때마다 접힌 채로 시작한다.
+    @State private var openQuiet: Set<String> = []
 
     var body: some View {
         let groups = unifiedGroups
@@ -60,20 +62,25 @@ struct ClaudeSessionListView: View {
                                     collapsedProjects = togglingFolder(section.folder, in: collapsedProjects)
                                 }
                             }
+                            .contextMenu {
+                                Button(L("모두 확인함으로 표시", "Mark All as Seen")) { markSeen(section.rows) }
+                                    .disabled(!section.rows.contains(where: isUnseen))
+                            }
                             if expanded {
-                                ForEach(section.rows, id: \.rowID) { row in
-                                    VStack(spacing: 3) {
-                                        UnifiedWorkspaceSessionRow(
-                                            group: row,
-                                            onSelect: onSelect, onTerminate: onTerminate,
-                                            manager: manager, codexManager: codexManager
-                                        )
-                                        SubagentRows(subagents: row.claude.first.flatMap { manager.sessionStates[$0.id]?.subagents } ?? [])
+                                // 볼 것(작업 중·대기·확인 필요)은 위에, 이미 확인한 세션은 "지난 세션"으로 접는다.
+                                let quiet = section.rows.filter { !needsLook($0) }
+                                let quietOpen = openQuiet.contains(section.folder)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    sessionRows(section.rows.filter(needsLook), position: position)
+                                    if !quiet.isEmpty {
+                                        QuietSessionsFold(count: quiet.count, open: quietOpen) {
+                                            listAppearedAt = Date()
+                                            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                                if quietOpen { openQuiet.remove(section.folder) } else { openQuiet.insert(section.folder) }
+                                            }
+                                        }
+                                        if quietOpen { sessionRows(quiet, position: position).opacity(0.8) }
                                     }
-                                    // 목록이 열릴 때 행이 차례로 올라온다(처음 여덟 개만: 그 뒤로는 기다림이 눈에 띈다). 목록이 이미 열려 있는 상태에서
-                                    // 나중에 나타난 세션은 새 세션임을 알리려고 한 번 부풀어 오른다.
-                                    .popIn(.rise, delay: Double(min(position[row.rowID] ?? 0, 8)) * 0.035)
-                                    .newHighlight(cornerRadius: 9, active: Date().timeIntervalSince(listAppearedAt) > 0.6)
                                 }
                                 .padding(.leading, 10)
                             }
@@ -91,6 +98,40 @@ struct ClaudeSessionListView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func sessionRows(_ rows: [UnifiedWorkspaceGroup], position: [String: Int]) -> some View {
+        ForEach(rows, id: \.rowID) { row in
+            VStack(spacing: 3) {
+                UnifiedWorkspaceSessionRow(
+                    group: row,
+                    onSelect: onSelect, onTerminate: onTerminate,
+                    manager: manager, codexManager: codexManager
+                )
+                SubagentRows(subagents: row.claude.first.flatMap { manager.sessionStates[$0.id]?.subagents } ?? [])
+            }
+            // 목록이 열릴 때 행이 차례로 올라온다(처음 여덟 개만: 그 뒤로는 기다림이 눈에 띈다). 목록이 이미 열려 있는 상태에서
+            // 나중에 나타난 세션은 새 세션임을 알리려고 한 번 부풀어 오른다.
+            .popIn(.rise, delay: Double(min(position[row.rowID] ?? 0, 8)) * 0.035)
+            .newHighlight(cornerRadius: 9, active: Date().timeIntervalSince(listAppearedAt) > 0.6)
+        }
+    }
+
+    /// 확인 필요: 끝난 턴을 아직 안 봤다(`UnseenTurns`).
+    private func isUnseen(_ group: UnifiedWorkspaceGroup) -> Bool {
+        group.claude.contains { manager.unseenTurns.contains($0.id) } || group.codex.contains { codexManager.isUnseen($0) }
+    }
+
+    /// 지금 볼 것이 있는 행: 작업 중, 사용자를 기다림, 또는 결과를 아직 안 봄.
+    private func needsLook(_ group: UnifiedWorkspaceGroup) -> Bool {
+        isActive(group) || needsYou(group) || isUnseen(group)
+    }
+
+    private func markSeen(_ rows: [UnifiedWorkspaceGroup]) {
+        for row in rows {
+            row.claude.filter { manager.unseenTurns.contains($0.id) }.forEach { manager.acknowledge($0.id) }
+            row.codex.filter(codexManager.isUnseen).forEach { codexManager.acknowledge($0.id) }
         }
     }
 
@@ -117,6 +158,9 @@ struct ClaudeSessionListView: View {
             if lhsWaiting != rhsWaiting { return lhsWaiting }
             let lhsActive = isActive(lhs), rhsActive = isActive(rhs)
             if lhsActive != rhsActive { return lhsActive }
+            // 그다음 아직 안 본 결과가 있는 폴더.
+            let lhsUnseen = isUnseen(lhs), rhsUnseen = isUnseen(rhs)
+            if lhsUnseen != rhsUnseen { return lhsUnseen }
             if !lhsActive {
                 let lhsActivity = latestActivity(for: lhs)
                 let rhsActivity = latestActivity(for: rhs)
@@ -209,6 +253,12 @@ private struct UnifiedWorkspaceSessionRow: View {
             .filter(\.isActive)
             .compactMap { ClaudeIconHat.hardhatDue($0, now: now) }
             .min()
+    }
+
+    /// 확인 필요: 끝난 턴을 아직 안 봤다. 작업 중이면 그쪽이 먼저 보인다.
+    private var unseen: Bool {
+        !claudeActive && !codexActive
+            && (group.claude.contains { manager.unseenTurns.contains($0.id) } || group.codex.contains { codexManager.isUnseen($0) })
     }
 
     private var codexActive: Bool {
@@ -352,6 +402,13 @@ private struct UnifiedWorkspaceSessionRow: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
+                        if unseen {
+                            Circle()
+                                .fill(NotchPalette.accent)
+                                .frame(width: 6, height: 6)
+                                .help(L("끝난 결과를 아직 안 봤습니다", "You haven't looked at this result yet"))
+                                .accessibilityLabel(L("확인 필요", "Not seen yet"))
+                        }
                         // 위의 프로젝트 줄이 폴더 이름을 말하므로: 행은 세션 이름을 말한다.
                         Text(sessionTitle ?? sessionHint ?? displayName)
                             .font(.system(size: 12, weight: .semibold))
@@ -446,6 +503,9 @@ private struct UnifiedWorkspaceSessionRow: View {
                 if let id = manager.conversationId(for: session) {
                     Button(L("Claude 세션 ID 복사 (\(id.prefix(8)))", "Copy Claude Session ID (\(id.prefix(8)))")) { copyToPasteboard(id) }
                 }
+                if manager.unseenTurns.contains(session.id) {
+                    Button(L("확인함으로 표시", "Mark as Seen")) { manager.acknowledge(session.id) }
+                }
                 muteButton(session.id)
                 Button(L("다음 명령까지 숨기기", "Hide Until Next Prompt")) { manager.hideUntilNextPrompt(session.id) }
                 Divider()
@@ -455,6 +515,9 @@ private struct UnifiedWorkspaceSessionRow: View {
             }
             ForEach(group.codex) { session in
                 Button(L("Codex 세션 ID 복사 (\(session.id.prefix(8)))", "Copy Codex Session ID (\(session.id.prefix(8)))")) { copyToPasteboard(session.id) }
+                if codexManager.isUnseen(session) {
+                    Button(L("확인함으로 표시", "Mark as Seen")) { codexManager.acknowledge(session.id) }
+                }
                 muteButton(session.id)
             }
         }
@@ -593,6 +656,33 @@ private struct SubagentRows: View {
     private func activity(of subagent: ClaudeSubagent) -> String {
         guard let tool = subagent.tool else { return L("생각 중", "Thinking") }
         return [tool.displayName, tool.description ?? tool.argument].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// 프로젝트 안에서 이미 확인한 세션을 접어 두는 줄: "지난 세션 N개".
+private struct QuietSessionsFold: View {
+    let count: Int
+    let open: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        Button(action: onToggle) {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 7, weight: .bold))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .frame(width: 10)
+                    .accessibilityHidden(true)
+                Text(L("지난 세션 \(count)개", "\(count) seen session\(count == 1 ? "" : "s")"))
+                    .font(.system(size: 10, weight: .medium))
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.tertiary)
+        .padding(.leading, 2)
+        .accessibilityValue(open ? L("펼침", "Expanded") : L("접힘", "Collapsed"))
     }
 }
 

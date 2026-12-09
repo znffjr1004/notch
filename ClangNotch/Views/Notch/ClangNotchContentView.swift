@@ -470,7 +470,7 @@ struct ClangNotchContentView: View {
                 case .focusDoneSession:
                     if let doneFlash, let turn = doneFlash.turn {
                         focusSession(doneFlash.source, turn.sessionId)
-                        if doneFlash.source == .claude { claudeCodeManager.acknowledge(turn.sessionId) }
+                        acknowledge(doneFlash.source, turn.sessionId)
                     }
                 case .open:
                     // 가리키고 있으면 완료 드롭다운을 읽도록 붙잡아 두고, 클릭하면 노치가 열린다.
@@ -594,10 +594,9 @@ struct ClangNotchContentView: View {
                 sessionDetail = nil
                 notchVM.resizeOpen(to: mode.expandedSize)
             }
-            // Claude 세션의 세션 화면을 떠나는 것(뒤로, 다른 탭, 또는 노치 닫힘)은
-            // 본 것으로 친다.
+            // 세션 화면을 떠나는 것(뒤로, 다른 탭, 또는 노치 닫힘)은 본 것으로 친다.
             .onChange(of: sessionDetail) { old, new in
-                if let old, old.agent == .claude, old != new { claudeCodeManager.acknowledge(old.sessionId) }
+                if let old, old != new { acknowledge(old.agent == .claude ? .claude : .codex, old.sessionId) }
             }
             .onChange(of: permissionCenter.queue) { _, queue in
                 handlePermissionQueue(queue)
@@ -2616,13 +2615,16 @@ struct ClangNotchContentView: View {
         ) {
             // 먼저 접고, 그다음 앱을 전환한다: 둘을 한꺼번에 하면 접힘이 중간에 끊겼다.
             dismissDoneNotice()
-            // SSH 호스트 세션의 확인: 접는 것이 전부다.
-            guard !acknowledgesOnly(notice.source, notice.turn.sessionId) else { return }
+            // SSH 호스트 세션의 확인: 접고 본 것으로 치는 것이 전부다.
+            guard !acknowledgesOnly(notice.source, notice.turn.sessionId) else {
+                acknowledge(notice.source, notice.turn.sessionId)
+                return
+            }
             Task {
                 try? await Task.sleep(for: .seconds(dropdownFoldDuration))
                 await MainActor.run {
                     focusSession(notice.source, notice.turn.sessionId)
-                    if notice.source == .claude { claudeCodeManager.acknowledge(notice.turn.sessionId) }
+                    acknowledge(notice.source, notice.turn.sessionId)
                 }
             }
         }
@@ -2820,6 +2822,14 @@ struct ClangNotchContentView: View {
     /// 세션이 SSH 호스트에서 돈다: 그 버튼은 갈 곳이 없고 알림만 지운다.
     private func acknowledgesOnly(_ source: DoneFlash.Source, _ sessionId: String) -> Bool {
         sessionDestination(source, sessionId)?.acknowledgesOnly == true
+    }
+
+    /// 사용자가 이 세션의 끝난 턴을 봤다: 세션 목록의 확인 필요에서 뺀다.
+    private func acknowledge(_ source: DoneFlash.Source, _ sessionId: String) {
+        switch source {
+        case .claude: claudeCodeManager.acknowledge(sessionId)
+        case .codex: codexManager.acknowledge(sessionId)
+        }
     }
 
     /// 앱 수준: 세션의 터미널이나 에디터가 가장 앞의 앱이다.

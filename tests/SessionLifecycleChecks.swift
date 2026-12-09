@@ -71,6 +71,11 @@ struct SessionLifecycleChecks {
         precondition(decide(nil, true, false) == .usual, "No registry yet: the usual rules")
         // decide_registryUnknownAcknowledged_usual
         precondition(decide(nil, false, true) == .usual, "No registry yet: seeing a session doesn't hide it")
+        // decide_unseen_keep: 끝난 턴을 안 봤으면 종료됐든, 레지스트리가 없든, 등록된 적 없든 남는다.
+        for (alive, seenLive) in [(false, true), (nil, false), (false, false), (true, true)] as [(Bool?, Bool)] {
+            precondition(SessionRowRetention.decide(alive: alive, seenLive: seenLive, acknowledged: false, unseen: true) == .keep,
+                         "decide_unseen_keep \(String(describing: alive)) \(seenLive)")
+        }
 
         let hiddenAt = Date(timeIntervalSince1970: 1000)
         func reveals(role: String? = "user", text: Bool = true, prompt: Bool = true,
