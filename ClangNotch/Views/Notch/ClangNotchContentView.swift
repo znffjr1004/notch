@@ -1542,15 +1542,7 @@ struct ClangNotchContentView: View {
                 target: sessionDetail, manager: claudeCodeManager, codexManager: codexManager,
                 onBack: { showSessionDetail(nil) },
                 openTitle: openTitle(sessionDetail.agent == .codex ? .codex : .claude, sessionDetail.sessionId),
-                onOpenTerminal: {
-                    // SSH 호스트 세션의 확인: 목록으로 돌아간다.
-                    if acknowledgesOnly(sessionDetail.agent == .codex ? .codex : .claude, sessionDetail.sessionId) {
-                        showSessionDetail(nil)
-                    } else {
-                        focusSession(sessionDetail.agent == .codex ? .codex : .claude, sessionDetail.sessionId)
-                        notchVM.close()
-                    }
-                }
+                onOpenTerminal: { openSession(sessionDetail) }
             )
             .transition(modeContentTransition)
         } else {
@@ -1842,6 +1834,7 @@ struct ClangNotchContentView: View {
                     ClaudeSessionListView(
                         manager: claudeCodeManager,
                         codexManager: codexManager,
+                        onOpen: { openSession($0) },
                         onSelect: { showSessionDetail($0) },
                         onTerminate: { confirmTerminate($0) }
                     )
@@ -2855,6 +2848,21 @@ struct ClangNotchContentView: View {
             if let session = codexManager.availableSessions.first(where: { $0.id == sessionId }) {
                 codexManager.focusApp(for: session)
             }
+        }
+    }
+
+    /// 세션의 터미널이나 앱으로 가고 노치를 닫는다(목록의 행, 세션 화면의 "터미널 열기"). 끝난 결과는 본 것이 된다.
+    /// SSH 호스트의 세션은 어느 터미널인지 알 수 없어서 본 것으로만 치고, 세션 화면이었다면 목록으로 돌아간다.
+    private func openSession(_ target: SessionDetailTarget) {
+        let source: DoneFlash.Source = target.agent == .codex ? .codex : .claude
+        // 확인 처리는 연 다음에: 끝난 세션은 확인하는 순간 목록에서 빠져 더는 찾을 수 없다.
+        if acknowledgesOnly(source, target.sessionId) {
+            acknowledge(source, target.sessionId)
+            if sessionDetail != nil { showSessionDetail(nil) }
+        } else {
+            focusSession(source, target.sessionId)
+            acknowledge(source, target.sessionId)
+            notchVM.close()
         }
     }
 

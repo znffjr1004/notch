@@ -397,17 +397,9 @@ func sectionedByFolder<Row>(_ rows: [Row], folder: (Row) -> String) -> [FolderSe
     return sections
 }
 
-/// 세션 목록에서 접어 둔 폴더, 한 줄에 경로 하나씩 저장.
-func collapsedFolders(_ stored: String) -> Set<String> {
-    Set(stored.split(separator: "\n").map(String.init))
-}
-
-/// `stored`에서 `folder`가 열려 있었으면 접고, 접혀 있었으면 연 결과.
-// ponytail: 다시 돌아오지 않는 폴더는 목록에 남는다; 많아야 수십 개 경로
-func togglingFolder(_ folder: String, in stored: String) -> String {
-    var folders = collapsedFolders(stored)
-    if folders.remove(folder) == nil { folders.insert(folder) }
-    return folders.sorted().joined(separator: "\n")
+/// 프로젝트 줄이 펼쳐져 있는가: 사용자가 이번에 직접 펼치거나 접었으면 그대로, 아니면 확인 필요 세션이 있을 때만.
+func projectExpanded<Row>(_ rows: [Row], toggled: Bool?, needsCheck: (Row) -> Bool) -> Bool {
+    toggled ?? rows.contains(where: needsCheck)
 }
 
 /// 경로가 속한 워크트리: "/r/app/.claude/worktrees/x/sub" → "x"; 워크트리 밖이면 nil.

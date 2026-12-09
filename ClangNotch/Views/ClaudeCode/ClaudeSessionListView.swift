@@ -13,15 +13,17 @@ private struct UnifiedWorkspaceGroup: Identifiable {
 struct ClaudeSessionListView: View {
     @ObservedObject var manager: ClaudeCodeManager
     @ObservedObject var codexManager: CodexManager
-    /// 행은 자기 세션 화면을 연다.
+    /// 행을 클릭하면 그 세션의 터미널이나 앱으로 간다.
+    let onOpen: (SessionDetailTarget) -> Void
+    /// 컨텍스트 메뉴 "세션 내용 보기": 세션 화면을 연다.
     let onSelect: (SessionDetailTarget) -> Void
     /// Claude 행의 컨텍스트 메뉴 "세션 종료".
     let onTerminate: (ClaudeSession) -> Void
     @State private var listAppearedAt = Date()
     /// 커서가 목록 위에 있는 동안 고정해 둔 행 순서. 행이 커서 밑에서 움직이지 않도록.
     @State private var frozenOrder: [String]?
-    /// 사용자가 접은 프로젝트 줄. 노치를 여닫아도 유지된다.
-    @AppStorage("collapsedSessionProjects") private var collapsedProjects = ""
+    /// 이번에 사용자가 펼치거나 접은 프로젝트 줄. 목록을 다시 열면 기본값으로 돌아간다: 확인 필요가 있으면 펼침, 없으면 접힘.
+    @State private var projectToggles: [String: Bool] = [:]
     /// "지난 세션"(이미 확인한 세션)을 펼쳐 둔 프로젝트. 노치를 열 때마다 접힌 채로 시작한다.
     @State private var openQuiet: Set<String> = []
 
@@ -49,17 +51,16 @@ struct ClaudeSessionListView: View {
                         + group.codex.map { UnifiedWorkspaceGroup(path: group.path, codex: [$0]) }
                 })
                 let position = Dictionary(rows.enumerated().map { ($1.rowID, $0) }, uniquingKeysWith: { first, _ in first })
-                let collapsed = collapsedFolders(collapsedProjects)
                 // 프로젝트 줄 아래에 세션들이 매달린 형태, 저장소마다 한 블록.
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(sectionedByFolder(rows, folder: \.path), id: \.folder) { section in
-                        let expanded = !collapsed.contains(section.folder)
+                        let expanded = projectExpanded(section.rows, toggled: projectToggles[section.folder], needsCheck: needsCheck)
                         VStack(alignment: .leading, spacing: 6) {
                             ProjectHeader(path: section.folder, count: section.rows.count, expanded: expanded) {
                                 // 화면에 다시 들어오는 행은 새 세션이 아니다: 부풀리는 효과를 주지 않는다.
                                 listAppearedAt = Date()
                                 withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                    collapsedProjects = togglingFolder(section.folder, in: collapsedProjects)
+                                    projectToggles[section.folder] = !expanded
                                 }
                             }
                             .contextMenu {
@@ -106,7 +107,7 @@ struct ClaudeSessionListView: View {
             VStack(spacing: 3) {
                 UnifiedWorkspaceSessionRow(
                     group: row,
-                    onSelect: onSelect, onTerminate: onTerminate,
+                    onOpen: onOpen, onSelect: onSelect, onTerminate: onTerminate,
                     manager: manager, codexManager: codexManager
                 )
                 SubagentRows(subagents: row.claude.first.flatMap { manager.sessionStates[$0.id]?.subagents } ?? [])
@@ -123,9 +124,14 @@ struct ClaudeSessionListView: View {
         group.claude.contains { manager.unseenTurns.contains($0.id) } || group.codex.contains { codexManager.isUnseen($0) }
     }
 
-    /// 지금 볼 것이 있는 행: 작업 중, 사용자를 기다림, 또는 결과를 아직 안 봄.
+    /// 확인 필요: 사용자를 기다리거나 끝난 결과를 아직 안 봤다.
+    private func needsCheck(_ group: UnifiedWorkspaceGroup) -> Bool {
+        needsYou(group) || isUnseen(group)
+    }
+
+    /// 지금 볼 것이 있는 행: 작업 중이거나 확인 필요.
     private func needsLook(_ group: UnifiedWorkspaceGroup) -> Bool {
-        isActive(group) || needsYou(group) || isUnseen(group)
+        isActive(group) || needsCheck(group)
     }
 
     private func markSeen(_ rows: [UnifiedWorkspaceGroup]) {
@@ -222,6 +228,7 @@ struct ClaudeSessionListView: View {
 
 private struct UnifiedWorkspaceSessionRow: View {
     let group: UnifiedWorkspaceGroup
+    let onOpen: (SessionDetailTarget) -> Void
     let onSelect: (SessionDetailTarget) -> Void
     let onTerminate: (ClaudeSession) -> Void
     @ObservedObject var manager: ClaudeCodeManager
@@ -372,10 +379,10 @@ private struct UnifiedWorkspaceSessionRow: View {
         Button {
             if let session = group.claude.first {
                 manager.selectSession(session)
-                onSelect(SessionDetailTarget(agent: .claude, sessionId: session.id))
+                onOpen(SessionDetailTarget(agent: .claude, sessionId: session.id))
             } else if let session = group.codex.first {
                 codexManager.selectSession(session)
-                onSelect(SessionDetailTarget(agent: .codex, sessionId: session.id))
+                onOpen(SessionDetailTarget(agent: .codex, sessionId: session.id))
             }
         } label: {
             HStack(spacing: 8) {
@@ -497,9 +504,13 @@ private struct UnifiedWorkspaceSessionRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(L("세션 진행 보기", "Show session progress"))
+        .help(L("세션으로 이동", "Go to session"))
         .contextMenu {
             ForEach(group.claude) { session in
+                Button(L("세션 내용 보기", "Show Session Details")) {
+                    manager.selectSession(session)
+                    onSelect(SessionDetailTarget(agent: .claude, sessionId: session.id))
+                }
                 if let id = manager.conversationId(for: session) {
                     Button(L("Claude 세션 ID 복사 (\(id.prefix(8)))", "Copy Claude Session ID (\(id.prefix(8)))")) { copyToPasteboard(id) }
                 }
@@ -514,6 +525,10 @@ private struct UnifiedWorkspaceSessionRow: View {
                                                             isRemote: session.remoteHost != nil))
             }
             ForEach(group.codex) { session in
+                Button(L("세션 내용 보기", "Show Session Details")) {
+                    codexManager.selectSession(session)
+                    onSelect(SessionDetailTarget(agent: .codex, sessionId: session.id))
+                }
                 Button(L("Codex 세션 ID 복사 (\(session.id.prefix(8)))", "Copy Codex Session ID (\(session.id.prefix(8)))")) { copyToPasteboard(session.id) }
                 if codexManager.isUnseen(session) {
                     Button(L("확인함으로 표시", "Mark as Seen")) { codexManager.acknowledge(session.id) }
