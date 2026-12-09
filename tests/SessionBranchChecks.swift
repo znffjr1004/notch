@@ -42,10 +42,11 @@ struct SessionBranchChecks {
                      "sectioned_lateRow_joinsItsFolder")
         precondition(sectionedByFolder([String]()) { $0 }.isEmpty, "sectioned_noRows_empty")
 
-        let folded = togglingFolder("/r/b", in: togglingFolder("/r/a", in: ""))
-        precondition(collapsedFolders(folded) == ["/r/a", "/r/b"], "toggling_openFolder_folds")
-        precondition(collapsedFolders(togglingFolder("/r/a", in: folded)) == ["/r/b"], "toggling_foldedFolder_opens")
-        precondition(collapsedFolders("").isEmpty, "collapsed_nothingStored_none")
+        let waiting = { (row: String) in row == "확인 필요" }
+        precondition(projectExpanded(["작업 중", "확인 필요"], toggled: nil, needsCheck: waiting), "projectExpanded_needsCheckRow_expanded")
+        precondition(!projectExpanded(["작업 중", "확인함"], toggled: nil, needsCheck: waiting), "projectExpanded_noNeedsCheckRow_collapsed")
+        precondition(!projectExpanded(["확인 필요"], toggled: false, needsCheck: waiting), "projectExpanded_toggledClosed_overridesNeedsCheck")
+        precondition(projectExpanded(["확인함"], toggled: true, needsCheck: waiting), "projectExpanded_toggledOpen_overridesDefault")
 
         precondition(worktreeName("/r/app/.claude/worktrees/x/sub") == "x", "The worktree's own folder")
         precondition(worktreeName("/r/app/.worktrees/APTS-9") == "APTS-9", "Under .worktrees too")
