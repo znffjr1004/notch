@@ -40,8 +40,8 @@ final class NowPlayingMonitor: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.pausedLimit, execute: work)
     }
 
-    /// 미디어 드롭다운이 내려와 있다. 그동안 날개는 비켜서고, 안 그러면 같은 아트워크와 막대가
-    /// 두 번 보이며, 드롭다운이 올라가면 다시 튀어 돌아온다 (사용자, 2026-11-12).
+    /// 미디어 드롭다운이 내려와 있다. 그동안 날개는 비켜선다. 안 그러면 같은 아트워크와 막대가
+    /// 두 번 보인다. 드롭다운이 올라가면 날개가 다시 튀어 돌아온다(사용자, 2026-11-12).
     @Published private(set) var cardIsDown = false
 
     /// 트랙이 방금 바뀌었고 변경이 유지되면 카드가 내려온다: 날개는 이미 비켜서고,

@@ -49,7 +49,7 @@ final class AirPodsDropdown: ObservableObject {
 
         /// 배터리 부족 카드: 버드 간 차이가 10포인트 이상이면 따로 나누어 어느 쪽이 부족한지 보여 준다.
         var splitsOnLevels = false
-        /// 연결만으로 내려왔고 Mac이 가진 잔량으로 페어로 그린 카드:
+        /// 연결만으로(`deviceConnected`) 내려왔고 Mac이 가진 잔량으로 페어로 그린 카드:
         /// 착용 상태를 알려 주는 프레임이 아직 없다.
         var awaitsFrame = false
 
