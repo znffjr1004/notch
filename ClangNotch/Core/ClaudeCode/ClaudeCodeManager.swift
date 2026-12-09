@@ -168,6 +168,10 @@ final class ClaudeCodeManager: ObservableObject {
     @Published private(set) var unseenTurns = UnseenTurns(key: "claudeUnseenTurns")
     /// 마지막으로 읽은 레지스트리. 레코드가 다시 쓰이는 도중에 걸린 스캔을 위한 것이다.
     private var lastLiveRecords: [String: LiveSessionRecord]?
+    /// CLI 세션 프로세스(`terminalPid`)별 터미널. tmux 조회는 프로세스를 띄우므로 메인 스레드 밖에서 찾는다: 스캔은 새 프로세스마다
+    /// 한 번, 클릭은 매번(그 결과로 갱신한다).
+    private var terminalsByPid: [Int: TerminalLocation] = [:]
+    private var terminalLookups: Set<Int> = []
     /// "다음 명령까지 숨기기"로 숨긴 세션과 그 시각: 목록, wing, 완료 드롭다운에서 빠지며 그 세션에
     /// 프롬프트가 다시 입력될 때까지 간다. 질문은 여전히 표시된다.
     @Published private(set) var hiddenSessions: [String: Date] = [:]
@@ -221,6 +225,7 @@ final class ClaudeCodeManager: ObservableObject {
         if let live {
             lastLiveRecords = live
             seenLiveConversationIds.formUnion(live.keys)
+            lookUpTerminals(for: live)
         }
         // 5분의 idle을 넘겨 남는 행: 실행 중인 프로세스, 또는 아직 보지 못한 종료.
         var keptIds: Set<String> = []
@@ -482,7 +487,7 @@ final class ClaudeCodeManager: ObservableObject {
         // 다음 턴까지 첫 앱의 줄로 끝난다.
         let entrypoint = live?.entrypoint ?? sessionStates[targetSession.id]?.entrypoint ?? .unknown
         if var destination = SessionAppDestination.claude(entrypoint: entrypoint, ideName: targetSession.ideName) {
-            let terminal = destination == .terminal ? live.flatMap { SessionAppResolver.terminal(pid: pid_t($0.terminalPid)) } : nil
+            let terminalPid = destination == .terminal ? live?.terminalPid : nil
             var link: URL?
             // 데스크톱 앱의 세션: 그 프로세스가 시작될 때의 id, 없으면 그 store. store는 어떤 프로세스도 더는
             // 쥐고 있지 않은 "terminal" 세션도 자기 것으로 주장한다.
@@ -491,7 +496,15 @@ final class ClaudeCodeManager: ObservableObject {
                     .flatMap { SessionAppLauncher.claudeLink(session: $0) }
                 if link != nil { destination = .claude }
             }
-            SessionAppLauncher.open(destination, in: terminal, at: link)
+            Task { [destination, link] in
+                var terminal: TerminalLocation?
+                // 클릭할 때는 늘 새로 찾는다: tmux를 다른 터미널에서 다시 붙였을 수 있다. 메인 스레드는 막지 않는다.
+                if let terminalPid {
+                    terminal = await Task.detached(priority: .userInitiated) { SessionAppResolver.terminal(pid: pid_t(terminalPid)) }.value
+                    if terminalLookups.contains(terminalPid) { terminalsByPid[terminalPid] = terminal }
+                }
+                SessionAppLauncher.open(destination, in: terminal, at: link)
+            }
             return
         }
         // 알려진 애플리케이션 PID가 있는 인식되지 않는 IDE도 계속 지원한다.
@@ -500,11 +513,26 @@ final class ClaudeCodeManager: ObservableObject {
         }
     }
 
-    /// CLI 세션의 프로세스가 도는 터미널. 그 프로세스가 끝나면 nil.
+    /// CLI 세션의 프로세스가 도는 터미널. 그 프로세스가 끝났거나 아직 찾는 중이면 nil.
     func terminalLocation(for session: ClaudeSession) -> TerminalLocation? {
         guard let conversationId = conversationId(for: session),
-              let pid = liveSessionRecords()?[conversationId]?.terminalPid else { return nil }
-        return SessionAppResolver.terminal(pid: pid_t(pid))
+              let pid = lastLiveRecords?[conversationId]?.terminalPid else { return nil }
+        return terminalsByPid[pid]
+    }
+
+    /// 새로 보인 세션 프로세스의 터미널을 백그라운드에서 찾는다. 끝난 프로세스의 것은 잊는다(pid는 재사용된다).
+    private func lookUpTerminals(for live: [String: LiveSessionRecord]) {
+        let pids = Set(live.values.map(\.terminalPid))
+        terminalLookups.formIntersection(pids)
+        terminalsByPid = terminalsByPid.filter { pids.contains($0.key) }
+        for pid in pids.subtracting(terminalLookups) {
+            terminalLookups.insert(pid)
+            Task {
+                let terminal = await Task.detached(priority: .utility) { SessionAppResolver.terminal(pid: pid_t(pid)) }.value
+                // 찾는 사이에 프로세스가 끝났으면 버린다.
+                if terminalLookups.contains(pid) { terminalsByPid[pid] = terminal }
+            }
+        }
     }
 
     /// notch가 다음 단계 상자에 답하면(설정 › 실험 기능), 상자는 세션의 `Stop` 훅을 기다린다. 훅은 마무리
