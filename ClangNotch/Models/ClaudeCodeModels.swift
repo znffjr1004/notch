@@ -431,3 +431,28 @@ func jiraKey(inBranch branch: String) -> String? {
           let range = Range(match.range, in: branch) else { return nil }
     return String(branch[range])
 }
+
+private let parentKeyPattern = try! NSRegularExpression(pattern: "(?:^|/)_([A-Z][A-Z0-9]+-[0-9]+)(?:/|$)")
+private let crewLeadPattern = try! NSRegularExpression(pattern: "^(?:lead|arch)-([A-Z][A-Z0-9]+-[0-9]+)$")
+private let crewProbePattern = try! NSRegularExpression(pattern: "^probe-([A-Z][A-Z0-9]+-[0-9]+)-.+$")
+
+/// 세션 목록에서 세션을 묶는 작업. 세션 크루(티켓 하나에 리드·설계 세션과 레포별 하위 작업 세션)가 티켓 하나로 모인다:
+/// ⓪ 조사 세션의 이름("probe-APTS-1294-mq-server": 남의 체크아웃이나 브랜치 없는 임시 워크트리에서 뜨므로 브랜치보다 먼저)
+/// ① 부모 티켓의 브랜치("feature/_APTS-1294/APTS-1301" → "APTS-1294") ② 리드·설계 세션의 이름("lead-APTS-1294",
+/// 그 폴더는 저장소가 아니어서 브랜치가 없다) ③ 브랜치의 Jira 키 ④ 저장소 경로.
+func workGroupKey(branch: String?, sessionName: String?, repositoryPath: String) -> String {
+    func captured(_ pattern: NSRegularExpression, in text: String) -> String? {
+        guard let match = pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range(at: 1), in: text) else { return nil }
+        return String(text[range])
+    }
+    if let sessionName, let key = captured(crewProbePattern, in: sessionName) { return key }
+    if let branch, let parent = captured(parentKeyPattern, in: branch) { return parent }
+    if let sessionName, let key = captured(crewLeadPattern, in: sessionName) { return key }
+    return branch.flatMap(jiraKey(inBranch:)) ?? repositoryPath
+}
+
+/// 행에 붙이는 저장소 이름: 티켓으로 묶인 행만. 저장소로 묶인 행은 위의 묶음 줄이 이미 그 저장소를 말한다.
+func repositoryLabel(repository: String, groupKey: String) -> String? {
+    repository == groupKey ? nil : URL(fileURLWithPath: repository).lastPathComponent
+}

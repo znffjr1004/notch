@@ -1,5 +1,12 @@
 import SwiftUI
 
+private func normalizedPath(_ path: String) -> String {
+    guard !path.isEmpty else { return L("알 수 없음", "Unknown") }
+    // 워크트리의 세션은 그 저장소의 세션과 함께 놓이고, 행에 어느 브랜치인지 나온다.
+    return repositoryPath(URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path)
+}
+
+/// 같은 작업(`workGroupKey`: 티켓, 없으면 저장소)의 세션들.
 private struct UnifiedWorkspaceGroup: Identifiable {
     let path: String
     var claude: [ClaudeSession] = []
@@ -51,7 +58,7 @@ struct ClaudeSessionListView: View {
                         + group.codex.map { UnifiedWorkspaceGroup(path: group.path, codex: [$0]) }
                 })
                 let position = Dictionary(rows.enumerated().map { ($1.rowID, $0) }, uniquingKeysWith: { first, _ in first })
-                // 프로젝트 줄 아래에 세션들이 매달린 형태, 저장소마다 한 블록.
+                // 프로젝트 줄 아래에 세션들이 매달린 형태, 작업(티켓, 없으면 저장소)마다 한 블록.
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(sectionedByFolder(rows, folder: \.path), id: \.folder) { section in
                         let expanded = projectExpanded(section.rows, toggled: projectToggles[section.folder], wantsLook: needsLook)
@@ -145,13 +152,16 @@ struct ClaudeSessionListView: View {
         var grouped: [String: UnifiedWorkspaceGroup] = [:]
 
         for session in manager.availableSessions where AppSettings.shared.showSourceClaudeCode && !manager.isHidden(session.id) {
-            let path = normalizedPath(session.workspacePath ?? "")
+            let path = workGroupKey(branch: manager.sessionStates[session.id]?.gitBranch,
+                                    sessionName: manager.sessionStates[session.id]?.title,
+                                    repositoryPath: normalizedPath(session.workspacePath ?? ""))
             grouped[path, default: UnifiedWorkspaceGroup(path: path)].claude.append(session)
         }
 
         if AppSettings.shared.showSourceCodex {
             for session in codexManager.availableSessions {
-                let path = normalizedPath(session.cwd)
+                let path = workGroupKey(branch: session.gitBranch, sessionName: codexManager.threadNames[session.id],
+                                        repositoryPath: normalizedPath(session.cwd))
                 grouped[path, default: UnifiedWorkspaceGroup(path: path)].codex.append(session)
             }
         }
@@ -174,12 +184,6 @@ struct ClaudeSessionListView: View {
             }
             return lhs.path.localizedStandardCompare(rhs.path) == .orderedAscending
         }
-    }
-
-    private func normalizedPath(_ path: String) -> String {
-        guard !path.isEmpty else { return L("알 수 없음", "Unknown") }
-        // 워크트리의 세션은 그 저장소의 세션과 함께 놓이고, 행에 어느 브랜치인지 나온다.
-        return repositoryPath(URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path)
     }
 
     /// 호버 중에는 고정한 순서를 유지한다. 그 뒤에 나타난 행은 맨 뒤로.
@@ -461,6 +465,12 @@ private struct UnifiedWorkspaceSessionRow: View {
                                 // 받침(발)은 행이 아니라 글자의 한가운데에 놓인다.
                                 .offset(y: -2.5)
                                 .padding(.leading, 3)
+                            if let repositoryName {
+                                Text(repositoryName)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(.secondary)
+                                    .fixedSize()
+                            }
                             Text(placeLabel)
                                 .font(.system(size: 10))
                                 .foregroundColor(.secondary)
@@ -563,7 +573,7 @@ private struct UnifiedWorkspaceSessionRow: View {
         return destination?.label ?? group.claude.first?.ideName ?? "app"
     }
 
-    /// 세션의 이름, 있으면 행의 제목(위의 프로젝트 줄이 폴더를 말한다).
+    /// 세션의 이름, 있으면 행의 제목(위의 프로젝트 줄이 작업이나 저장소를 말한다).
     private var sessionTitle: String? {
         if let session = group.claude.first { return manager.sessionStates[session.id]?.title }
         if let session = group.codex.first { return codexManager.threadNames[session.id] }
@@ -571,8 +581,15 @@ private struct UnifiedWorkspaceSessionRow: View {
     }
 
     private var displayName: String {
+        // 티켓으로 묶인 행: 묶음 줄이 이미 티켓을 말하므로 저장소 이름.
+        if let repositoryName { return repositoryName }
         let name = URL(fileURLWithPath: group.path).lastPathComponent
         return name.isEmpty ? group.path : name
+    }
+
+    private var repositoryName: String? {
+        repositoryLabel(repository: normalizedPath(group.claude.first?.workspacePath ?? group.codex.first?.cwd ?? ""),
+                        groupKey: group.path)
     }
 
     /// 세션이 저장소 어디에서 작업하는지: 브랜치, 없으면 워크트리의 폴더 이름(SSH 세션이나 git 정보가 없는 Codex
@@ -699,7 +716,7 @@ private struct QuietSessionsFold: View {
     }
 }
 
-/// 프로젝트 줄: 세션 줄 블록이 작업하는 저장소, 그리고 세션이 몇 개인지.
+/// 프로젝트 줄: 세션 줄 블록의 작업(티켓, 없으면 저장소), 그리고 세션이 몇 개인지.
 private struct ProjectHeader: View {
     let path: String
     let count: Int
