@@ -20,6 +20,8 @@ struct ClaudeSessionListView: View {
     @State private var listAppearedAt = Date()
     /// Row order captured while the cursor is over the list, so a row never moves under it.
     @State private var frozenOrder: [String]?
+    /// 프로젝트 줄 folded by the user, kept across openings of the notch.
+    @AppStorage("collapsedSessionProjects") private var collapsedProjects = ""
 
     var body: some View {
         let groups = unifiedGroups
@@ -44,21 +46,39 @@ struct ClaudeSessionListView: View {
                     group.claude.map { UnifiedWorkspaceGroup(path: group.path, claude: [$0]) }
                         + group.codex.map { UnifiedWorkspaceGroup(path: group.path, codex: [$0]) }
                 })
-                VStack(spacing: 8) {
-                    ForEach(Array(rows.enumerated()), id: \.element.rowID) { index, row in
-                        VStack(spacing: 3) {
-                            UnifiedWorkspaceSessionRow(
-                                group: row,
-                                onSelect: onSelect, onTerminate: onTerminate,
-                                manager: manager, codexManager: codexManager
-                            )
-                            SubagentRows(subagents: row.claude.first.flatMap { manager.sessionStates[$0.id]?.subagents } ?? [])
+                let position = Dictionary(rows.enumerated().map { ($1.rowID, $0) }, uniquingKeysWith: { first, _ in first })
+                let collapsed = collapsedFolders(collapsedProjects)
+                // 프로젝트 줄 with its sessions hung under it, one block per repository.
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(sectionedByFolder(rows, folder: \.path), id: \.folder) { section in
+                        let expanded = !collapsed.contains(section.folder)
+                        VStack(alignment: .leading, spacing: 6) {
+                            ProjectHeader(path: section.folder, count: section.rows.count, expanded: expanded) {
+                                // Rows coming back into view aren't new sessions: no swell for them.
+                                listAppearedAt = Date()
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                    collapsedProjects = togglingFolder(section.folder, in: collapsedProjects)
+                                }
+                            }
+                            if expanded {
+                                ForEach(section.rows, id: \.rowID) { row in
+                                    VStack(spacing: 3) {
+                                        UnifiedWorkspaceSessionRow(
+                                            group: row,
+                                            onSelect: onSelect, onTerminate: onTerminate,
+                                            manager: manager, codexManager: codexManager
+                                        )
+                                        SubagentRows(subagents: row.claude.first.flatMap { manager.sessionStates[$0.id]?.subagents } ?? [])
+                                    }
+                                    // Rows rise in one after another as the list opens (the first eight;
+                                    // past that the wait would be noticeable). A session that shows up
+                                    // later, with the list already open, swells once to say it's new.
+                                    .popIn(.rise, delay: Double(min(position[row.rowID] ?? 0, 8)) * 0.035)
+                                    .newHighlight(cornerRadius: 9, active: Date().timeIntervalSince(listAppearedAt) > 0.6)
+                                }
+                                .padding(.leading, 10)
+                            }
                         }
-                        // Rows rise in one after another as the list opens (the first eight;
-                        // past that the wait would be noticeable). A session that shows up
-                        // later, with the list already open, swells once to say it's new.
-                        .popIn(.rise, delay: Double(min(index, 8)) * 0.035)
-                        .newHighlight(cornerRadius: 9, active: Date().timeIntervalSince(listAppearedAt) > 0.6)
                     }
                 }
                 .onAppear { listAppearedAt = Date() }
@@ -250,14 +270,15 @@ private struct UnifiedWorkspaceSessionRow: View {
         return nil
     }
 
-    /// The 미리보기 줄: what runs, or the hint; near a compaction, the note after it (or in
-    /// place of the hint when nothing runs).
+    /// The 미리보기 줄: what runs, or the hint when the title above isn't already it; near a
+    /// compaction, the note after it (or in place of the hint when nothing runs).
     private var subtitle: (text: String, warns: Bool)? {
         if let note = compactionNote {
             if let preview { return ("\(preview) · \(note.text)", true) }
             return ("\(note.agent): \(note.text)", true)
         }
-        return (preview ?? sessionHint).map { ($0, needsPermission || awaitingAnswer) }
+        // Without a title the hint is already the row's name.
+        return (preview ?? (sessionTitle == nil ? nil : sessionHint)).map { ($0, needsPermission || awaitingAnswer) }
     }
 
     /// Tells rows of one folder apart when nothing is running: the session's last prompt,
@@ -336,8 +357,9 @@ private struct UnifiedWorkspaceSessionRow: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        Text(sessionTitle ?? displayName)
-                            .font(.system(size: sessionTitle == nil ? 13 : 12, weight: .semibold))
+                        // The 프로젝트 줄 above names the folder: the row names the session.
+                        Text(sessionTitle ?? sessionHint ?? displayName)
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(.primary)
                             .lineLimit(1)
                         if !group.claude.isEmpty {
@@ -374,7 +396,7 @@ private struct UnifiedWorkspaceSessionRow: View {
                             .background(Color.teal.opacity(0.15), in: Capsule())
                             .fixedSize()
                     }
-                    if sessionTitle != nil || placeLabel != nil {
+                    if let placeLabel {
                         HStack(spacing: 4) {
                             FolderElbow()
                                 .stroke(Color.secondary.opacity(0.7), style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
@@ -382,13 +404,12 @@ private struct UnifiedWorkspaceSessionRow: View {
                                 // The foot sits at the text's middle, not the row's.
                                 .offset(y: -2.5)
                                 .padding(.leading, 3)
-                            // Without a title the folder is already the row's name above.
-                            Text([sessionTitle != nil ? displayName : nil, placeLabel].compactMap { $0 }.joined(separator: " · "))
+                            Text(placeLabel)
                                 .font(.system(size: 10))
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
-                            if let key = placeLabel.flatMap(jiraKey(inBranch:)) {
+                            if let key = jiraKey(inBranch: placeLabel) {
                                 PlanBadge(text: key, tint: .indigo)
                             }
                         }
@@ -398,7 +419,7 @@ private struct UnifiedWorkspaceSessionRow: View {
                             .font(.system(size: 11))
                             .foregroundColor(subtitle.warns ? .orange : .secondary)
                             .lineLimit(1)
-                            .padding(.top, sessionTitle == nil ? 0 : 3)
+                            .padding(.top, placeLabel == nil ? 0 : 3)
                     }
                 }
                 Spacer(minLength: 0)
@@ -471,7 +492,7 @@ private struct UnifiedWorkspaceSessionRow: View {
         return destination?.label ?? group.claude.first?.ideName ?? "app"
     }
 
-    /// The session's name; the folder then moves to a smaller line under it.
+    /// The session's name, the row's title when it has one (the 프로젝트 줄 above names the folder).
     private var sessionTitle: String? {
         if let session = group.claude.first { return manager.sessionStates[session.id]?.title }
         if let session = group.codex.first { return codexManager.threadNames[session.id] }
@@ -580,7 +601,52 @@ private struct SubagentRows: View {
     }
 }
 
-/// The └ that hangs the folder line under the session name.
+/// 프로젝트 줄: the repository a block of 세션 줄 works in, and how many there are.
+private struct ProjectHeader: View {
+    let path: String
+    let count: Int
+    let expanded: Bool
+    /// Folds or opens the sessions under it.
+    let onToggle: () -> Void
+
+    var body: some View {
+        Button(action: onToggle) {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8, weight: .bold))
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .frame(width: 10)
+                    .accessibilityHidden(true)
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 10))
+                    .accessibilityHidden(true)
+                Text(name)
+                    .font(.system(size: 11, weight: .bold))
+                    .lineLimit(1)
+                Text("\(count)")
+                    .font(.system(size: 10, weight: .medium))
+                    .monospacedDigit()
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(NotchPalette.ink.opacity(0.08), in: Capsule())
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .padding(.leading, 2)
+        .help(path)
+        .accessibilityValue(expanded ? L("펼침", "Expanded") : L("접힘", "Collapsed"))
+    }
+
+    private var name: String {
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        return name.isEmpty ? path : name
+    }
+}
+
+/// The └ that hangs the branch or worktree line under the session's title.
 private struct FolderElbow: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()

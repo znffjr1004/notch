@@ -139,6 +139,7 @@ enum SessionAppLauncher {
     private static func activate(_ identifier: String, launching: Bool = true) -> Bool {
         let workspace = NSWorkspace.shared
         if let app = NSRunningApplication.runningApplications(withBundleIdentifier: identifier).first {
+            bringWindowBack(app)
             app.activate(options: [])
             return true
         }
@@ -149,6 +150,33 @@ enum SessionAppLauncher {
             if let error { debugLog("[SessionApp] Could not open \(identifier): \(error.localizedDescription)") }
         }
         return true
+    }
+
+    /// `activate` brings an app forward but not a window put in the Dock or hidden with ⌘H:
+    /// the app came forward with nothing of it on screen. Only when none of its windows shows,
+    /// so a window the user put away beside a showing one stays put.
+    private static func bringWindowBack(_ app: NSRunningApplication) {
+        if app.isHidden { app.unhide() }
+        // ponytail: needs Accessibility (the keyboard lock and banner already ask for it); without it a minimized window stays in the Dock
+        guard AXIsProcessTrusted() else {
+            debugLog("[SessionApp] No Accessibility: a minimized \(app.localizedName ?? "app") window stays in the Dock")
+            return
+        }
+        // On the main thread: an app that doesn't answer may hold it this long, not the default 6 s.
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(element, 0.5)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement] else { return }
+        func isMinimized(_ window: AXUIElement) -> Bool {
+            AXUIElementSetMessagingTimeout(window, 0.5)
+            var flag: CFTypeRef?
+            return AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &flag) == .success
+                && flag as? Bool == true
+        }
+        guard !windows.contains(where: { !isMinimized($0) }), let window = windows.first else { return }
+        AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
     }
 
     /// A terminal's commands, in order and off the main thread. One that fails doesn't stop

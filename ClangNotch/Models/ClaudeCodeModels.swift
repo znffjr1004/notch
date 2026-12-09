@@ -332,13 +332,82 @@ struct ClaudeCodeState: Equatable {
 private let worktreeMarkers = ["/.claude/worktrees/", "/.worktrees/"]
 private let jiraKeyPattern = try! NSRegularExpression(pattern: "[A-Z][A-Z0-9]+-[0-9]+")
 
-/// The repository a worktree session belongs to: "/r/notch-app/.claude/worktrees/x" → "/r/notch-app".
-/// Any other path comes back unchanged.
+/// The repository a session's folder belongs to, so a worktree's sessions sit with their
+/// repository's: "/r/notch-app/.claude/worktrees/x" → "/r/notch-app"; a worktree beside it,
+/// "/r/notch-app-APTS-1" (its `.git` file points into "/r/notch-app/.git/worktrees/"), → "/r/notch-app";
+/// "/r/notch-app/core" → "/r/notch-app". A folder in no repository comes back unchanged.
 func repositoryPath(_ path: String) -> String {
     for marker in worktreeMarkers {
         if let range = path.range(of: marker) { return String(path[..<range.lowerBound]) }
     }
-    return path
+    // A relative path ("", "Unknown") would be read against the app's own folder.
+    guard path.hasPrefix("/") else { return path }
+    if let cached = gitRoots[path] { return cached ?? path }
+    let root = gitRoot(of: path)
+    gitRoots[path] = .some(root)
+    return root ?? path
+}
+
+// ponytail: never invalidated and main thread only (the session list); a folder that changes repository while the app runs keeps its first answer
+private var gitRoots: [String: String?] = [:]
+
+/// The main checkout of the repository holding `path`, from the nearest `.git` up the tree. A
+/// `.git` file naming "<main>/.git/worktrees/<name>" is a linked worktree: its main checkout, if
+/// that is still there (a worktree made on another Mac points at a path this one hasn't).
+private func gitRoot(of path: String) -> String? {
+    let fm = FileManager.default
+    var folder = URL(fileURLWithPath: path).standardizedFileURL
+    while folder.path != "/" {
+        let git = folder.appendingPathComponent(".git")
+        var isDirectory: ObjCBool = false
+        if fm.fileExists(atPath: git.path, isDirectory: &isDirectory) {
+            guard !isDirectory.boolValue,
+                  let pointer = try? String(contentsOf: git, encoding: .utf8),
+                  let start = pointer.range(of: "gitdir:")?.upperBound,
+                  let range = pointer.range(of: "/.git/worktrees/", range: start..<pointer.endIndex) else { return folder.path }
+            let named = pointer[start..<range.lowerBound].trimmingCharacters(in: .whitespaces)
+            // `worktree.useRelativePaths` writes the pointer relative to the worktree.
+            let main = named.hasPrefix("/") ? named : folder.appendingPathComponent(named).standardizedFileURL.path
+            return fm.fileExists(atPath: main) ? main : folder.path
+        }
+        folder.deleteLastPathComponent()
+    }
+    return nil
+}
+
+/// Rows in display order gathered under their folder, folders in the order they first appear:
+/// a row that comes later than its folder's others joins them instead of opening a second one.
+struct FolderSection<Row> {
+    let folder: String
+    var rows: [Row]
+}
+
+func sectionedByFolder<Row>(_ rows: [Row], folder: (Row) -> String) -> [FolderSection<Row>] {
+    var sections: [FolderSection<Row>] = []
+    var index: [String: Int] = [:]
+    for row in rows {
+        let key = folder(row)
+        if let at = index[key] {
+            sections[at].rows.append(row)
+        } else {
+            index[key] = sections.count
+            sections.append(FolderSection(folder: key, rows: [row]))
+        }
+    }
+    return sections
+}
+
+/// The folders the session list keeps folded, stored one path per line.
+func collapsedFolders(_ stored: String) -> Set<String> {
+    Set(stored.split(separator: "\n").map(String.init))
+}
+
+/// `stored` with `folder` folded if it was open, opened if it was folded.
+// ponytail: a folder that never comes back stays listed; a few dozen paths at most
+func togglingFolder(_ folder: String, in stored: String) -> String {
+    var folders = collapsedFolders(stored)
+    if folders.remove(folder) == nil { folders.insert(folder) }
+    return folders.sorted().joined(separator: "\n")
 }
 
 /// The worktree a path is in: "/r/app/.claude/worktrees/x/sub" → "x"; nil outside a worktree.

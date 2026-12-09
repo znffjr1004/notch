@@ -100,7 +100,14 @@ struct NotchLayoutChecks {
             CodexInputRequest(id: "layout", questions: [AgentInputQuestion(header: "Question", question: text, options: options)])
         }
         let chrome = NotchChromeFixture()
-        check(!chrome.baseNotchActive, "A closed idle notch must remain transparent")
+        check(!chrome.baseNotchActive, "A closed idle notch draws no chrome")
+        check(chrome.notchBackground == .clear, "notchBackground_idleOnNotchedScreen_isClear")
+        chrome.hasPhysicalNotch = false
+        check(chrome.notchBackground == .black, "notchBackground_idleWithoutPhysicalNotch_drawsSurface")
+        chrome.hasPhysicalNotch = true
+        chrome.isSettlingClosed = true
+        check(chrome.notchBackground == .black, "notchBackground_settlingOnNotchedScreen_drawsSurface")
+        chrome.isSettlingClosed = false
         chrome.codexManager.pendingInputRequests = [request("답변 대기")]
         check(chrome.baseNotchActive, "A Codex question must keep the closed notch background visible without active work")
         chrome.settings.showSourceCodex = false
