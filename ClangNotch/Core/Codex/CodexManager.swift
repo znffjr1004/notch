@@ -877,19 +877,10 @@ final class CodexManager: ObservableObject {
     }
 
     private func loadRecentHistoryForSession(from file: URL, sessionId: String) {
-        let maxBytesToRead: UInt64 = 50 * 1024
-
         guard let handle = try? FileHandle(forReadingFrom: file) else { return }
         defer { try? handle.close() }
-
-        let fileSize = sessionReadPositions[sessionId] ?? handle.seekToEndOfFile()
-        let startPosition = fileSize > maxBytesToRead ? fileSize - maxBytesToRead : 0
-        handle.seek(toFileOffset: startPosition)
-
-        guard var data = try? handle.read(upToCount: Int(fileSize - startPosition)) else { return }
-        if startPosition > 0, let newline = data.firstIndex(of: 0x0A) {
-            data.removeSubrange(...newline)
-        }
+        // 감시가 이미 읽기 시작한 위치까지만: 그 뒤는 감시가 실시간으로 읽는다.
+        guard let data = handle.tail(maxBytes: 50 * 1024, upTo: sessionReadPositions[sessionId]) else { return }
         var buffer = JSONLLineBuffer()
         let linesToProcess = buffer.append(data).suffix(100)
         sessionLineBuffers[sessionId] = buffer
@@ -1384,20 +1375,14 @@ final class CodexManager: ObservableObject {
     }
 
     private func loadLatestRateLimits(from file: URL) {
-        let maximumBytes: UInt64 = 256 * 1024
         guard let handle = try? FileHandle(forReadingFrom: file) else { return }
         defer { try? handle.close() }
 
-        let fileSize = handle.seekToEndOfFile()
-        handle.seek(toFileOffset: fileSize > maximumBytes ? fileSize - maximumBytes : 0)
-        guard let data = try? handle.readToEnd(),
-              let content = String(data: data, encoding: .utf8) else { return }
-
-        for line in content.components(separatedBy: .newlines).reversed() {
-            guard let lineData = line.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+        // 끝 256 KB의 줄을 새것부터 모두 훑는다. 줄 단위로 읽으므로 잘린 곳이 한글 글자 가운데여도 나머지 줄은 읽힌다.
+        _ = handle.lastLine(limit: 256 * 1024) { lineData -> Bool? in
+            guard let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   json["type"] as? String == "event_msg",
-                  let payload = json["payload"] as? [String: Any] else { continue }
+                  let payload = json["payload"] as? [String: Any] else { return nil }
             let timestamp = (json["timestamp"] as? String).flatMap {
                 Self.iso8601Formatter.date(from: $0)
             } ?? .distantPast
@@ -1406,17 +1391,18 @@ final class CodexManager: ObservableObject {
                let error = payload["error"] as? [String: Any],
                error["codex_error_info"] as? String == "usage_limit_exceeded" {
                 markUsageLimitExceeded(at: timestamp)
-                continue
+                return nil
             }
 
             guard payload["type"] as? String == "token_count",
                   let rawRateLimits = payload["rate_limits"] as? [String: Any],
-                  rawRateLimits["limit_id"] as? String == "codex" else { continue }
+                  rawRateLimits["limit_id"] as? String == "codex" else { return nil }
 
             let parsed = parseRateLimits(rawRateLimits)
             if parsed.hasData {
                 mergeRateLimits(parsed, at: timestamp)
             }
+            return nil
         }
     }
 

@@ -18,6 +18,16 @@ struct JSONLLineBuffer {
 }
 
 extension FileHandle {
+    /// `end`(없으면 파일 끝)까지의 마지막 `maxBytes` 바이트. 앞에서 잘렸을 수 있는 첫 줄은 버린다.
+    func tail(maxBytes: UInt64, upTo end: UInt64? = nil) -> Data? {
+        let end = end ?? seekToEndOfFile()
+        let start = end > maxBytes ? end - maxBytes : 0
+        seek(toFileOffset: start)
+        guard var data = try? read(upToCount: Int(end - start)) else { return nil }
+        if start > 0, let newline = data.firstIndex(of: 0x0A) { data.removeSubrange(...newline) }
+        return data
+    }
+
     /// 파일 끝에서부터 완성된 줄을 하나씩 거꾸로 건넨다(빈 줄은 건너뛴다). `body`가 값을 돌려주면 거기서 멈추고 그 값을
     /// 돌려준다. 끝에서 `limit` 바이트 넘게 거슬러 올라가면(청크 단위로) 그만 읽고 nil.
     func lastLine<T>(chunkSize: UInt64 = 256 * 1024, limit: UInt64 = .max, where body: (Data) -> T?) -> T? {

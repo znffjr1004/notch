@@ -40,11 +40,7 @@ enum ClaudeSubagents {
     private static func runningTool(in transcript: URL) -> ClaudeToolExecution? {
         guard let handle = try? FileHandle(forReadingFrom: transcript) else { return nil }
         defer { try? handle.close() }
-        let size = handle.seekToEndOfFile()
-        let start = size > tailBytes ? size - tailBytes : 0
-        handle.seek(toFileOffset: start)
-        guard var data = try? handle.readToEnd() else { return nil }
-        if start > 0, let newline = data.firstIndex(of: 0x0A) { data.removeSubrange(...newline) }
+        guard let data = handle.tail(maxBytes: tailBytes) else { return nil }
 
         var running: [ClaudeToolExecution] = []
         for line in data.split(separator: 0x0A) {
