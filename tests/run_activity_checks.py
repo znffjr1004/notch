@@ -76,6 +76,9 @@ final class ClaudeFixture {
     func holdsWrapUpForStopHook(_ sessionId: String) -> Bool { false }
     func updateSessionsNeedingPermission() {}
     var projectsDir = FileManager.default.temporaryDirectory
+    var acknowledgedAt: [String: Date] = [:]
+    var checkedIdleAt: [String: Date] = [:]
+    var launchedAt = Date()
     var sessionWatchers: [String: DispatchSourceFileSystemObject] = [:]
     func findActiveSessionFiles(in: URL) -> [URL] { [] }
     func scanForSessions() { availableSessions = Array(remoteSessions.values) }
@@ -88,10 +91,12 @@ swift += observed(claude, 'lastCompletedTurn') + '\n' + method(claude, 'acknowle
 start = claude.index('    private static let attentionNotificationTypes:')
 end = claude.index('\n    ]', start) + len('\n    ]')
 swift += claude[start:end].replace('private static let', 'static let', 1) + '\n'
-for name in ['sessionTitle', 'latestTitle', 'newestLineTimestamp']:
+start = claude.index('    private struct LiveSessionRecord {')
+swift += claude[start:claude.index('\n    }', start) + len('\n    }')].replace('private struct', 'struct', 1) + '\n'
+for name in ['sessionTitle', 'latestTitle', 'newestLineTimestamp', 'isInjected']:
     start = claude.index('    private static func ' + name + '(')
     swift += claude[start:claude.index('\n    }', start) + len('\n    }')].replace('private static', 'static', 1) + '\n'
-for name in ['captureConversation','displayableUserPrompt','appendConversationMessage','latestPrompt','startWatchingSession','parseMessageForSession','parseJSONLLineForSession','syncStateIfSelected','clearPermissionCheckForSession','handleLocalQuestionHook','handleNotificationHook','handleRemoteHook','loadRecentHistoryForSession','readNewSessionDataForSession','markAllSessionsIdle','dismissInputRequest','dismissPermission','applyTodoTool','endContinuedSession','hideUntilNextPrompt','followActiveSession']:
+for name in ['captureConversation','displayableUserPrompt','appendConversationMessage','latestPrompt','startWatchingSession','conversationId','markMissedTurnEnds','latestTurnEnd','parseMessageForSession','parseJSONLLineForSession','syncStateIfSelected','clearPermissionCheckForSession','handleLocalQuestionHook','handleNotificationHook','handleRemoteHook','loadRecentHistoryForSession','readNewSessionDataForSession','markAllSessionsIdle','dismissInputRequest','dismissPermission','applyTodoTool','endContinuedSession','hideUntilNextPrompt','followActiveSession']:
     swift += method(claude, name) + '\n'
 start = claude.index('    var hasAnySessionActivity: Bool {')
 swift += claude[start:claude.index('\n    }', start) + len('\n    }')] + '\n'
@@ -539,6 +544,7 @@ swift += '''}
                       #"{"type":"user","message":{"role":"user","content":"마지막 프롬프트"}}"#,
                       #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"\\#(longText)"}]}}"#,
                       #"{"type":"user","isMeta":true,"message":{"role":"user","content":"메타 줄"}}"#,
+                      #"{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued"}}"#,
                       #"{"type":"user","message":{"role":"user","content":"<command-name>/clear</command-name>"}}"#,
                       #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"답"}]}}"#])
         precondition(ClaudeFixture().latestPrompt(in: reverseFile) == "마지막 프롬프트", "latestPrompt_behindToolResultAndMeta_newestPromptWins")
@@ -556,6 +562,83 @@ swift += '''}
         watching.startWatchingSession(farSession)
         watching.sessionWatchers[farSession.id]?.cancel()
         precondition(watching.sessionStates[farSession.id]?.lastUserPrompt == "멀리 있는 프롬프트", "startWatchingSession_promptBeyondReplay_found")
+        // 다른 세션의 메시지와 압축 요약은 대화에 남아도 행 이름이 되지 않는다: 실시간 줄도, 지난(stale) 줄도.
+        for (age, name) in [(0.0, "parseJSONLLineForSession_injectedLive_keepsTypedPrompt"), (-3600.0, "parseJSONLLineForSession_injectedStale_keepsTypedPrompt")] {
+            let named = ClaudeFixture()
+            let stamp = timestamp.string(from: Date().addingTimeInterval(age))
+            named.parseJSONLLineForSession(#"{"type":"user","timestamp":"\\#(stamp)","message":{"role":"user","content":"직접 쓴 프롬프트"}}"#, sessionId: "s")
+            named.parseJSONLLineForSession(#"{"type":"user","isMeta":true,"timestamp":"\\#(stamp)","message":{"role":"user","content":"Another Claude session sent a message: 끝"}}"#, sessionId: "s")
+            named.parseJSONLLineForSession(#"{"type":"user","isCompactSummary":true,"timestamp":"\\#(stamp)","message":{"role":"user","content":"This session is being continued"}}"#, sessionId: "s")
+            precondition(named.sessionStates["s"]?.lastUserPrompt == "직접 쓴 프롬프트"
+                         && named.sessionStates["s"]?.recentMessages.contains { $0.text.hasPrefix("Another Claude") } == true, name)
+        }
+
+        // 실시간으로 못 읽은 턴 종료: 레지스트리가 앱이 켜진 뒤 idle이 됐고 기록의 마지막이 끝난 답이면 확인 필요.
+        let missedFile = folder.appendingPathComponent("missed.jsonl")
+        func writeMissed(_ lines: [String]) { try! Data((lines.joined(separator: "\\n") + "\\n").utf8).write(to: missedFile) }
+        let missedSession = ClaudeSession(pid: 0, workspaceFolders: ["/m#missed"], ideName: "Terminal")
+        let answerDate = Date().addingTimeInterval(-5)
+        let promptLine = #"{"type":"user","message":{"role":"user","content":"해 줘"}}"#
+        let answerLine = #"{"type":"assistant","timestamp":"\\#(timestamp.string(from: answerDate))","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"다 했어"}]}}"#
+        let injectedLine = #"{"type":"user","isMeta":true,"message":{"role":"user","content":"Another Claude session sent a message: 끝"}}"#
+        func missedFixture() -> ClaudeFixture {
+            let fixture = ClaudeFixture()
+            fixture.launchedAt = Date().addingTimeInterval(-60)
+            fixture.sessionJSONLPaths[missedSession.id] = missedFile.path
+            return fixture
+        }
+        func idle(at date: Date) -> [String: ClaudeFixture.LiveSessionRecord] {
+            ["missed": .init(pid: 1, rawEntrypoint: "cli", terminalPid: 1, isIdle: true, statusChangedAt: date, entrypoint: nil, hostSessionId: nil)]
+        }
+        writeMissed([promptLine, answerLine, injectedLine])
+        let missed = missedFixture()
+        let firstIdle = idle(at: Date())
+        missed.markMissedTurnEnds([missedSession], live: firstIdle)
+        precondition(missed.unseenTurns[missedSession.id].map { abs($0.timeIntervalSince(answerDate)) < 0.01 } == true,
+                     "markMissedTurnEnds_idleAfterAnswer_marksUnseen")
+        missed.unseenTurns.seen(missedSession.id)
+        missed.markMissedTurnEnds([missedSession], live: firstIdle)
+        precondition(!missed.unseenTurns.contains(missedSession.id), "markMissedTurnEnds_sameIdleTwice_checkedOnce")
+        let beforeLaunch = missedFixture()
+        beforeLaunch.markMissedTurnEnds([missedSession], live: idle(at: Date().addingTimeInterval(-120)))
+        precondition(!beforeLaunch.unseenTurns.contains(missedSession.id), "markMissedTurnEnds_idleBeforeLaunch_ignored")
+        let busy = missedFixture()
+        busy.markMissedTurnEnds([missedSession], live: ["missed": .init(pid: 1, rawEntrypoint: "cli", terminalPid: 1, isIdle: false, statusChangedAt: Date(), entrypoint: nil, hostSessionId: nil)])
+        precondition(!busy.unseenTurns.contains(missedSession.id), "markMissedTurnEnds_busy_ignored")
+        let acknowledged = missedFixture()
+        acknowledged.acknowledge(missedSession.id)
+        acknowledged.markMissedTurnEnds([missedSession], live: idle(at: Date()))
+        precondition(!acknowledged.unseenTurns.contains(missedSession.id), "markMissedTurnEnds_acknowledgedAfterAnswer_ignored")
+        let held = missedFixture()
+        held.heldCompletions[missedSession.id] = CompletedTurn(sessionId: missedSession.id, answer: "다 했어", elapsed: nil)
+        held.markMissedTurnEnds([missedSession], live: idle(at: Date()))
+        precondition(!held.unseenTurns.contains(missedSession.id), "markMissedTurnEnds_heldForSubagents_ignored")
+        writeMissed([answerLine, promptLine])
+        let newTurn = missedFixture()
+        newTurn.markMissedTurnEnds([missedSession], live: idle(at: Date()))
+        precondition(!newTurn.unseenTurns.contains(missedSession.id), "markMissedTurnEnds_promptAfterAnswer_ignored")
+        // 셸 명령(!)이나 슬래시 명령 줄은 프롬프트가 아니다: 그 앞의 답이 끝이다.
+        writeMissed([promptLine, answerLine, #"{"type":"user","message":{"role":"user","content":"<bash-input>ls</bash-input>"}}"#])
+        let command = missedFixture()
+        command.markMissedTurnEnds([missedSession], live: idle(at: Date()))
+        precondition(command.unseenTurns.contains(missedSession.id), "markMissedTurnEnds_commandAfterAnswer_marksUnseen")
+        // 생각만 있는 end_turn 줄은 답이 아니다.
+        writeMissed([promptLine, #"{"type":"assistant","timestamp":"\\#(timestamp.string(from: answerDate))","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"thinking","thinking":"음"}]}}"#])
+        let thinkingOnly = missedFixture()
+        thinkingOnly.markMissedTurnEnds([missedSession], live: idle(at: Date()))
+        precondition(!thinkingOnly.unseenTurns.contains(missedSession.id), "markMissedTurnEnds_thinkingOnlyEndTurn_ignored")
+        // 앱을 켜기 전에 끝난 답: resume·셸·/compact로 켠 뒤에 idle이 돼도 표시하지 않는다.
+        writeMissed([promptLine, answerLine])
+        let resumed = missedFixture()
+        resumed.launchedAt = answerDate.addingTimeInterval(1)
+        resumed.markMissedTurnEnds([missedSession], live: idle(at: Date()))
+        precondition(!resumed.unseenTurns.contains(missedSession.id), "markMissedTurnEnds_answerBeforeLaunch_ignored")
+        // 이미 확인 필요면 처음 표시한 시각을 그대로 둔다.
+        let alreadyUnseen = missedFixture()
+        let firstMark = answerDate.addingTimeInterval(-30)
+        alreadyUnseen.unseenTurns.turnEnded(missedSession.id, at: firstMark)
+        alreadyUnseen.markMissedTurnEnds([missedSession], live: idle(at: Date()))
+        precondition(alreadyUnseen.unseenTurns[missedSession.id] == firstMark, "markMissedTurnEnds_alreadyUnseen_keepsMark")
         // 답이 30개를 넘어 최근 메시지에서 프롬프트가 밀려나도 행 이름은 남는다.
         var longTurn = ClaudeCodeState()
         let capture = ClaudeFixture()

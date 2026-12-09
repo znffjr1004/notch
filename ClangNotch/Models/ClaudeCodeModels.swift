@@ -401,9 +401,10 @@ func sectionedByFolder<Row>(_ rows: [Row], folder: (Row) -> String) -> [FolderSe
     return sections
 }
 
-/// 프로젝트 줄이 펼쳐져 있는가: 사용자가 이번에 직접 펼치거나 접었으면 그대로, 아니면 확인 필요 세션이 있을 때만.
-func projectExpanded<Row>(_ rows: [Row], toggled: Bool?, needsCheck: (Row) -> Bool) -> Bool {
-    toggled ?? rows.contains(where: needsCheck)
+/// 프로젝트 줄이 펼쳐져 있는가: 사용자가 이번에 직접 펼치거나 접었으면 그대로, 아니면 볼 세션(작업 중·확인 필요)이
+/// 있을 때만.
+func projectExpanded<Row>(_ rows: [Row], toggled: Bool?, wantsLook: (Row) -> Bool) -> Bool {
+    toggled ?? rows.contains(where: wantsLook)
 }
 
 /// 경로가 속한 워크트리: "/r/app/.claude/worktrees/x/sub" → "x"; 워크트리 밖이면 nil.

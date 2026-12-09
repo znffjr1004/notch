@@ -22,7 +22,7 @@ struct ClaudeSessionListView: View {
     @State private var listAppearedAt = Date()
     /// 커서가 목록 위에 있는 동안 고정해 둔 행 순서. 행이 커서 밑에서 움직이지 않도록.
     @State private var frozenOrder: [String]?
-    /// 이번에 사용자가 펼치거나 접은 프로젝트 줄. 목록을 다시 열면 기본값으로 돌아간다: 확인 필요가 있으면 펼침, 없으면 접힘.
+    /// 이번에 사용자가 펼치거나 접은 프로젝트 줄. 목록을 다시 열면 기본값으로 돌아간다: 작업 중이거나 확인 필요인 세션이 있으면 펼침, 없으면 접힘.
     @State private var projectToggles: [String: Bool] = [:]
     /// "지난 세션"(이미 확인한 세션)을 펼쳐 둔 프로젝트. 노치를 열 때마다 접힌 채로 시작한다.
     @State private var openQuiet: Set<String> = []
@@ -54,7 +54,7 @@ struct ClaudeSessionListView: View {
                 // 프로젝트 줄 아래에 세션들이 매달린 형태, 저장소마다 한 블록.
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(sectionedByFolder(rows, folder: \.path), id: \.folder) { section in
-                        let expanded = projectExpanded(section.rows, toggled: projectToggles[section.folder], needsCheck: needsCheck)
+                        let expanded = projectExpanded(section.rows, toggled: projectToggles[section.folder], wantsLook: needsLook)
                         VStack(alignment: .leading, spacing: 6) {
                             ProjectHeader(path: section.folder, count: section.rows.count, expanded: expanded) {
                                 // 화면에 다시 들어오는 행은 새 세션이 아니다: 부풀리는 효과를 주지 않는다.

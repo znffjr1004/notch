@@ -42,11 +42,13 @@ struct SessionBranchChecks {
                      "sectioned_lateRow_joinsItsFolder")
         precondition(sectionedByFolder([String]()) { $0 }.isEmpty, "sectioned_noRows_empty")
 
-        let waiting = { (row: String) in row == "확인 필요" }
-        precondition(projectExpanded(["작업 중", "확인 필요"], toggled: nil, needsCheck: waiting), "projectExpanded_needsCheckRow_expanded")
-        precondition(!projectExpanded(["작업 중", "확인함"], toggled: nil, needsCheck: waiting), "projectExpanded_noNeedsCheckRow_collapsed")
-        precondition(!projectExpanded(["확인 필요"], toggled: false, needsCheck: waiting), "projectExpanded_toggledClosed_overridesNeedsCheck")
-        precondition(projectExpanded(["확인함"], toggled: true, needsCheck: waiting), "projectExpanded_toggledOpen_overridesDefault")
+        // 볼 세션: 작업 중이거나 확인 필요.
+        let wanted = { (row: String) in row == "작업 중" || row == "확인 필요" }
+        precondition(projectExpanded(["확인함", "작업 중"], toggled: nil, wantsLook: wanted), "projectExpanded_workingRow_expanded")
+        precondition(projectExpanded(["확인함", "확인 필요"], toggled: nil, wantsLook: wanted), "projectExpanded_needsCheckRow_expanded")
+        precondition(!projectExpanded(["확인함", "확인함"], toggled: nil, wantsLook: wanted), "projectExpanded_noWantedRow_collapsed")
+        precondition(!projectExpanded(["확인 필요"], toggled: false, wantsLook: wanted), "projectExpanded_toggledClosed_overridesDefault")
+        precondition(projectExpanded(["확인함"], toggled: true, wantsLook: wanted), "projectExpanded_toggledOpen_overridesDefault")
 
         precondition(worktreeName("/r/app/.claude/worktrees/x/sub") == "x", "The worktree's own folder")
         precondition(worktreeName("/r/app/.worktrees/APTS-9") == "APTS-9", "Under .worktrees too")
