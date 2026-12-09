@@ -17,9 +17,8 @@ struct KeyboardLockView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear { manager.refreshPermissionStatus() }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
-            // Accessibility approval can change in System Settings while this
-            // accessory app remains alive and inactive. The timer runs while this tab is
-            // shown; it only asks again while the permission is still missing.
+            // 손쉬운 사용 승인은 이 액세서리 앱이 살아 있고 비활성인 동안에도 시스템 설정에서 바뀔 수
+            // 있다. 타이머는 이 탭이 보이는 동안 돌며, 권한이 아직 없을 때만 다시 묻는다.
             if !manager.hasAccessibilityPermission {
                 manager.refreshPermissionStatus()
             }
@@ -51,7 +50,7 @@ struct KeyboardLockView: View {
     private var lockToggle: some View {
         VStack(spacing: 10) {
             Button {
-                // The lock takes the keys ahead of a running test; end the test first.
+                // 잠금은 실행 중인 테스트보다 먼저 키를 가져간다. 테스트를 먼저 끝낸다.
                 tester.stop()
                 manager.toggle()
             } label: {
@@ -82,8 +81,8 @@ struct KeyboardLockView: View {
         }
     }
 
-    /// Key Test 카드: keys light up while held, and only during a test, which keeps every key
-    /// from other apps. Leaving the tab or closing the notch ends it.
+    /// Key Test 카드: 누르는 동안 키가 켜지며, 테스트 중에만 다른 앱으로 가는 모든 키를 막는다.
+    /// 탭을 떠나거나 노치를 닫으면 끝난다.
     private var keyTestCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {

@@ -2,20 +2,20 @@
 //  ClaudeUsageModels.swift
 //  ClangNotch
 //
-//  Models for Claude API usage quota tracking
+//  Claude API 사용량 쿼터 추적용 모델
 //
 
 import Foundation
 
-// MARK: - API Response Models
+// MARK: - API 응답 모델
 
-/// Response from the OAuth usage endpoint (`api.anthropic.com/api/oauth/usage`).
+/// OAuth 사용량 엔드포인트(`api.anthropic.com/api/oauth/usage`)의 응답.
 ///
-/// Two representations of the same thing ship side by side: the legacy top-level windows
-/// (`five_hour`, `seven_day_opus`, …) and a `limits` array. Per-model caps only have a
-/// usable name in `limits` — at the top level they arrive under rotating codenames
-/// (`nimbus_quill`, `tangelo`, `cedar_ember`, …) that say nothing about which model they
-/// belong to, while `limits` carries the server's own `display_name`.
+/// 같은 내용이 두 표현으로 나란히 온다: 레거시 최상위 윈도우
+/// (`five_hour`, `seven_day_opus`, …)와 `limits` 배열. 모델별 상한은
+/// `limits`에서만 쓸 만한 이름을 가진다 — 최상위에서는 순환하는 코드명
+/// (`nimbus_quill`, `tangelo`, `cedar_ember`, …)으로 와서 어느 모델의 것인지
+/// 알 수 없지만, `limits`는 서버 자신의 `display_name`을 담는다.
 struct ClaudeUsageResponse: Codable {
     let fiveHour: LimitUsage?
     let sevenDay: LimitUsage?
@@ -31,14 +31,14 @@ struct ClaudeUsageResponse: Codable {
         case limits
     }
 
-    /// Fable's weekly cap, matched on the name the server itself displays.
+    /// Fable의 주간 상한, 서버가 직접 표시하는 이름으로 매칭.
     var fable: LimitEntry? {
         limits?.first { $0.scope?.model?.displayName == "Fable" }
     }
 
     struct LimitUsage: Codable {
-        let utilization: Double  // 0-100 percentage
-        let resetsAt: String?    // ISO 8601 format
+        let utilization: Double  // 0-100 퍼센트
+        let resetsAt: String?    // ISO 8601 형식
 
         enum CodingKeys: String, CodingKey {
             case utilization
@@ -46,8 +46,8 @@ struct ClaudeUsageResponse: Codable {
         }
     }
 
-    /// One entry of `limits`. `kind` is "session", "weekly_all" or "weekly_scoped"; a
-    /// scoped entry names the model it caps.
+    /// `limits`의 항목 하나. `kind`는 "session", "weekly_all" 또는 "weekly_scoped";
+    /// scoped 항목은 상한을 거는 모델의 이름을 담는다.
     struct LimitEntry: Codable {
         let percent: Double
         let resetsAt: String?
@@ -72,9 +72,9 @@ struct ClaudeUsageResponse: Codable {
     }
 }
 
-// MARK: - App Data Models
+// MARK: - 앱 데이터 모델
 
-/// Parsed usage data for display
+/// 표시용으로 파싱한 사용량 데이터
 struct ClaudeUsageData: Equatable {
     let fiveHour: LimitData?
     let sevenDay: LimitData?
@@ -82,9 +82,9 @@ struct ClaudeUsageData: Equatable {
     let sonnet: LimitData?
     let fable: LimitData?
 
-    /// True when any window is spent. The endpoint carries no explicit "blocked"
-    /// flag, and a low 5-hour reading says nothing about a spent weekly or
-    /// per-model cap — which is the one actually turning requests away.
+    /// 어느 윈도우든 소진되면 true. 엔드포인트에는 명시적 "blocked"
+    /// 플래그가 없고, 5시간 값이 낮다고 해서 소진된 주간 또는
+    /// 모델별 상한이 없다는 뜻은 아니다 — 실제로 요청을 막는 것은 그쪽이다.
     var limitReached: Bool {
         [fiveHour, sevenDay, opus, sonnet, fable].contains { ($0?.percentage ?? 0) >= 100 }
     }
@@ -101,13 +101,13 @@ struct ClaudeUsageData: Equatable {
         let percentage: Double       // 0-100
         let resetsAt: Date?
 
-        /// Time remaining until reset
+        /// 리셋까지 남은 시간
         var resetsIn: TimeInterval? {
             guard let resetsAt = resetsAt else { return nil }
             return resetsAt.timeIntervalSinceNow
         }
 
-        /// Formatted remaining time (e.g., "2h 30m", "3d 12h")
+        /// 포맷된 남은 시간 (예: "2h 30m", "3d 12h")
         var formattedRemaining: String {
             guard let seconds = resetsIn, seconds > 0 else { return "—" }
 
@@ -125,12 +125,12 @@ struct ClaudeUsageData: Equatable {
             }
         }
 
-        /// Compact percentage string
+        /// 간결한 퍼센트 문자열
         var formattedPercentage: String {
             return "\(Int(percentage.rounded()))%"
         }
 
-        /// Color based on usage level
+        /// 사용 수준에 따른 색
         var usageLevel: UsageLevel {
             switch percentage {
             case 0..<50: return .low
@@ -141,18 +141,18 @@ struct ClaudeUsageData: Equatable {
     }
 }
 
-// MARK: - Usage Level
+// MARK: - 사용 수준
 
 enum UsageLevel {
-    case low      // 0-50%: green
-    case medium   // 50-80%: orange
-    case high     // 80-100%: red
+    case low      // 0-50%: 초록
+    case medium   // 50-80%: 주황
+    case high     // 80-100%: 빨강
 }
 
-// MARK: - Refresh Mode
+// MARK: - 갱신 모드
 
-/// Smart refresh: every 5 minutes (the endpoint rate-limits anything faster), every 10 once
-/// usage has stopped moving for a while.
+/// 스마트 갱신: 5분마다(엔드포인트는 그보다 빠르면 요청을 제한한다), 사용량이
+/// 한동안 움직이지 않으면 10분마다.
 enum UsageMonitoringMode: String {
     case active
     case idle
@@ -165,7 +165,7 @@ enum UsageMonitoringMode: String {
     }
 }
 
-// MARK: - Errors
+// MARK: - 오류
 
 enum ClaudeUsageError: LocalizedError {
     case noData
@@ -174,11 +174,11 @@ enum ClaudeUsageError: LocalizedError {
     case unauthorized
     case rateLimited
     case httpError(statusCode: Int)
-    /// Background read couldn't reach the token without a Keychain prompt; the user must
-    /// tap refresh to authorize it interactively.
+    /// 백그라운드 읽기가 Keychain 프롬프트 없이는 토큰에 접근하지 못했다; 사용자가
+    /// 새로 고침을 눌러 대화형으로 승인해야 한다.
     case needsReauth
-    /// The stored access token is past its expiry. Only Claude Code can renew it (it holds
-    /// the refresh token), so the fix is to run the CLI — not to retry the request.
+    /// 저장된 액세스 토큰이 만료됐다. Claude Code만 갱신할 수 있으므로(리프레시 토큰을 가짐)
+    /// 해결책은 CLI를 실행하는 것이다 — 요청을 재시도하는 것이 아니다.
     case tokenExpired
 
     var errorDescription: String? {

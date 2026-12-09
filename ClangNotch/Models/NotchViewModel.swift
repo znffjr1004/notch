@@ -1,5 +1,5 @@
 // NotchViewModel.swift
-// View model for notch state and animations
+// 노치 상태와 애니메이션용 뷰 모델
 
 import SwiftUI
 import Combine
@@ -15,12 +15,12 @@ final class NotchViewModel: ObservableObject {
     @Published private(set) var notchState: NotchState = .closed
     @Published var notchSize: CGSize
     @Published var closedNotchSize: CGSize
-    /// False on a screen without a camera housing (lid shut, external display): nothing hides
-    /// the idle surface there, so the view keeps drawing it instead of clearing it.
+    /// 카메라 하우징이 없는 화면(덮개 닫힘, 외장 디스플레이)에서는 false: 거기서는 가릴 것이
+    /// 없으므로 뷰가 유휴 표면을 지우지 않고 계속 그린다.
     @Published private(set) var hasPhysicalNotch = (NotchDetector.notchScreen?.safeAreaInsets.top ?? 0) > 0
-    /// True while a collapse from the open panel or a dropdown is still travelling onto the
-    /// physical notch. The surface stays drawn until it lands, instead of being scaled away
-    /// mid-flight by the closed-notch dismiss effect.
+    /// 열린 패널이나 드롭다운에서 접히는 동작이 아직 물리적 노치로 이동하는 동안 true.
+    /// 표면은 도착할 때까지 계속 그려지며, 닫힌 노치 해제 효과로
+    /// 이동 도중에 축소돼 사라지지 않는다.
     @Published private(set) var isSettlingClosed = false
     private var settleTask: Task<Void, Never>?
 
@@ -39,8 +39,8 @@ final class NotchViewModel: ObservableObject {
         self.closedNotchSize = size
         self.closedPresentationWidth = size.width
 
-        // Recompute the notch shape when displays change (connect/disconnect external), or
-        // when another display is picked for it.
+        // 디스플레이가 바뀌거나(외장 연결/해제)
+        // 다른 디스플레이가 선택되면 노치 모양을 다시 계산한다.
         for name in [NSApplication.didChangeScreenParametersNotification, .notchDisplayDidChange] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
@@ -60,8 +60,8 @@ final class NotchViewModel: ObservableObject {
         }
     }
 
-    /// The closed wings are content-sized. Keep their rendered outer width as the
-    /// next resize animation's real starting point instead of the camera width.
+    /// 닫힌 날개는 콘텐츠 크기를 따른다. 렌더링된 바깥 너비를
+    /// 카메라 너비 대신 다음 크기 조절 애니메이션의 실제 시작점으로 유지한다.
     func updateClosedPresentationWidth(_ width: CGFloat) {
         guard notchState == .closed else { return }
         let measuredWidth = max(closedNotchSize.width, width)
@@ -82,8 +82,8 @@ final class NotchViewModel: ObservableObject {
         }
     }
 
-    /// Once the closed surface has shrunk into the camera, reset its invisible
-    /// layout so the next entrance starts from the physical notch width.
+    /// 닫힌 표면이 카메라 속으로 줄어들고 나면 보이지 않는
+    /// 레이아웃을 초기화해 다음 등장이 물리적 노치 너비에서 시작하게 한다.
     func resetClosedPresentationAfterDismiss() {
         guard notchState == .closed else { return }
         closedPresentationWidth = closedNotchSize.width
@@ -94,8 +94,8 @@ final class NotchViewModel: ObservableObject {
     func open(size: CGSize = openNotchSize) {
         peekTask?.cancel()
         endSettling()
-        // State change inside the animated transaction so header/content swaps
-        // crossfade with the resize instead of popping.
+        // 애니메이션 트랜잭션 안에서 상태를 바꿔 헤더/콘텐츠 교체가
+        // 튀지 않고 크기 조절과 함께 크로스페이드된다.
         withAnimation(animationSpring) {
             notchState = .open
             notchSize = size
@@ -107,15 +107,15 @@ final class NotchViewModel: ObservableObject {
         withAnimation(animationSpring) { notchSize = size }
     }
 
-    /// Resizes a dropdown in place; unlike `peek` it may pass `maximumPeekHeight`.
+    /// 드롭다운 크기를 제자리에서 조절한다; `peek`와 달리 `maximumPeekHeight`를 넘을 수 있다.
     func resizePeek(to size: CGSize) {
         guard notchState == .peeking else { return }
         withAnimation(animationSpring) { notchSize = size }
     }
 
-    /// How the notch is collapsing right now; the view animates its size with the same curve.
+    /// 노치가 지금 접히는 방식; 뷰는 같은 곡선으로 크기를 애니메이션한다.
     private(set) var closeAnimation = notchCloseAnimation
-    /// How long that collapse takes.
+    /// 그 접힘이 걸리는 시간.
     private(set) var closeDuration = notchCloseDuration
 
     func close() {
@@ -123,7 +123,7 @@ final class NotchViewModel: ObservableObject {
         collapseToClosed()
     }
 
-    /// Folds a dropdown away (`dropdownFoldAnimation`); the open notch still closes with `close()`.
+    /// 드롭다운을 접는다 (`dropdownFoldAnimation`); 열린 노치는 여전히 `close()`로 닫힌다.
     func fold() {
         peekTask?.cancel()
         collapseToClosed(animation: dropdownFoldAnimation, duration: dropdownFoldDuration)
@@ -152,14 +152,14 @@ final class NotchViewModel: ObservableObject {
         isSettlingClosed = false
     }
 
-    /// Briefly expand the notch to show a notification, then return to closed state
+    /// 알림을 보여 주려고 노치를 잠깐 펼쳤다가 닫힌 상태로 돌린다
     func peek(duration: TimeInterval?, additionalHeight: CGFloat = 60, width: CGFloat = questionNotchWidth) {
         guard notchState != .open else { return }
 
         peekTask?.cancel()
         endSettling()
 
-        // Expand to a smaller "peek" size
+        // 더 작은 "peek" 크기로 확장
         let peekSize = CGSize(
             width: width,
             height: min(maximumPeekHeight, closedNotchSize.height + additionalHeight)

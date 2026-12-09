@@ -2,25 +2,25 @@
 //  MissionControlDetector.swift
 //  ClangNotch
 //
-//  Detects whether Mission Control / App Exposé / Launchpad is on screen. Those put a
-//  Spaces strip along the top of the display — exactly where the notch panel lives — so
-//  reaching for a Space would hover the notch open and let it swallow those clicks.
+//  Mission Control / App Exposé / Launchpad가 화면에 떠 있는지 감지한다. 이들은
+//  디스플레이 맨 위에 Spaces 띠를 놓는데, 바로 노치 패널이 있는 자리다. Space를
+//  잡으려고 손을 뻗으면 노치가 호버로 열리고 그 클릭을 삼켜 버린다.
 //
 
 import AppKit
 import CoreGraphics
 
 enum MissionControlDetector {
-    /// `frontmostApplication` does NOT change when Mission Control opens (measured: the
-    /// previous app stays frontmost), so that common check is useless here.
+    /// `frontmostApplication`은 Mission Control이 열려도 바뀌지 않는다(측정: 이전 앱이 계속
+    /// 최전면). 그래서 흔히 하는 그 검사는 여기서 쓸모가 없다.
     ///
-    /// The Dock's own window is no help either: Mission Control and the auto-hidden Dock
-    /// revealed by hovering both show the same Dock window (layer 20, full screen), so
-    /// keying on it hid the notch whenever the cursor touched the Dock.
+    /// Dock 자체 창도 도움이 안 된다. Mission Control과, 호버로 드러난 자동 숨김 Dock은
+    /// 같은 Dock 창(layer 20, 전체 화면)을 보여 주므로, 이를 기준으로 삼으면 커서가 Dock에
+    /// 닿을 때마다 노치가 숨었다.
     ///
-    /// What only Mission Control adds: full-width `WindowManager` windows on positive
-    /// layers (19 = the overlay, 14 = the Spaces strip, measured on macOS 27.0). Stage
-    /// Manager's own strip lives on layer 0, so it doesn't count.
+    /// Mission Control만 추가하는 것: 양의 layer에 있는 전체 너비 `WindowManager` 창(19 = 오버레이,
+    /// 14 = Spaces 띠, macOS 27.0에서 측정). Stage Manager의 띠는 layer 0에 있으므로
+    /// 해당하지 않는다.
     static func isActive() -> Bool {
         guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
                 as? [[String: Any]] else { return false }

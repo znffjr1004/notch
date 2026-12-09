@@ -23,10 +23,9 @@ private func isBlockedMediaKeyEvent(_ event: CGEvent) -> Bool {
     return blockedMediaKeyCodes.contains(keyCode)
 }
 
-/// Blocks all keyboard input system-wide via a CGEventTap, so you can clean the
-/// physical keyboard without triggering keystrokes (same idea as apps like
-/// KeyboardCleanTool). Mouse/trackpad is never touched, so the toggle stays
-/// reachable — this swallows regular keys plus volume and media controls.
+/// CGEventTap으로 시스템 전체의 키보드 입력을 막아, 키 입력을 일으키지 않고 물리
+/// 키보드를 닦을 수 있게 한다(KeyboardCleanTool 같은 앱과 같은 방식). 마우스/트랙패드는
+/// 건드리지 않으므로 토글에 계속 닿을 수 있다. 일반 키와 볼륨·미디어 컨트롤을 삼킨다.
 @MainActor
 final class KeyboardLockManager: ObservableObject {
     static let shared = KeyboardLockManager()
@@ -38,9 +37,8 @@ final class KeyboardLockManager: ObservableObject {
     private var runLoopSource: CFRunLoopSource?
 
     private init() {
-        // Accessibility permission can be granted/revoked in System Settings while
-        // the app is running — catch up whenever the user comes back to it, not
-        // just when the tab happens to be reopened.
+        // 손쉬운 사용 권한은 앱이 실행 중일 때도 시스템 설정에서 부여/회수될 수 있다. 탭이
+        // 우연히 다시 열릴 때만이 아니라 사용자가 앱으로 돌아올 때마다 따라잡는다.
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -48,8 +46,8 @@ final class KeyboardLockManager: ObservableObject {
                 self?.refreshPermissionStatus()
             }
         }
-        // ClangNotch rarely becomes active while the switch is flipped in System Settings. This
-        // is posted when the Accessibility list changes; the answer catches up a moment later.
+        // 시스템 설정에서 스위치를 바꿔도 ClangNotch는 거의 활성화되지 않는다. 손쉬운 사용
+        // 목록이 바뀔 때 이것이 게시되고, 답은 잠시 뒤에 따라온다.
         DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name("com.apple.accessibility.api"), object: nil, queue: .main
         ) { [weak self] _ in
@@ -88,20 +86,20 @@ final class KeyboardLockManager: ObservableObject {
         debugLog("[KeyboardLock] unlocked")
     }
 
-    /// Triggers the system Accessibility permission prompt (only shows once per app).
+    /// 시스템 손쉬운 사용 권한 프롬프트를 띄운다(앱당 한 번만 표시된다).
     func requestPermission() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
         hasAccessibilityPermission = AXIsProcessTrustedWithOptions(options)
     }
 
-    /// Re-checks permission without prompting — call when the tab reappears in
-    /// case the user granted access in System Settings since we last checked.
+    /// 프롬프트 없이 권한을 다시 확인한다. 마지막 확인 이후 사용자가 시스템 설정에서 접근을
+    /// 허용했을 경우를 위해 탭이 다시 나타날 때 호출한다.
     func refreshPermissionStatus() {
         let trusted = AXIsProcessTrusted()
         guard trusted != hasAccessibilityPermission else { return }
         hasAccessibilityPermission = trusted
-        // Allowed after launch (or again after a signature change): the HUD's AX observer and
-        // the volume key tap failed then and are only set up at start, so set them up now.
+        // 실행 후(또는 서명 변경 후 다시) 허용되었다. 그때는 HUD의 AX 옵저버와 볼륨 키 탭이
+        // 실패했고 시작할 때만 설정되므로, 지금 설정한다.
         if trusted {
             SystemBannerCenterer.shared.syncWithSettings()
             SoftwareVolume.shared.syncWithSettings()
@@ -113,7 +111,7 @@ final class KeyboardLockManager: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
-    // MARK: - Event tap
+    // MARK: - 이벤트 탭
 
     private func startTap() -> Bool {
         let eventMask: UInt32 = (1 << CGEventType.keyDown.rawValue)
@@ -128,10 +126,9 @@ final class KeyboardLockManager: ObservableObject {
             options: .defaultTap,
             eventsOfInterest: CGEventMask(eventMask),
             callback: { _, type, event, refcon in
-                // The event tap callback must stay synchronous and allocation-free.
-                // Crossing into MainActor here can stall the tap long enough for
-                // macOS to disable it, which makes the lock appear enabled while
-                // keystrokes continue through.
+                // 이벤트 탭 콜백은 동기식이고 할당이 없어야 한다. 여기서 MainActor로 넘어가면 탭이
+                // 오래 멈춰 macOS가 이를 비활성화할 수 있고, 그러면 잠금이 켜진 것처럼 보이는데
+                // 키 입력은 계속 통과한다.
                 if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                     if let refcon {
                         let manager = Unmanaged<KeyboardLockManager>.fromOpaque(refcon).takeUnretainedValue()

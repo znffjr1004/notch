@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The travelling glow on the notch outline: a horizontal sweep on the closed notch, a trace
-/// along the outline on the open notch and dropdowns. Drawn by `NotchGlowLayers`.
+/// 노치 외곽선을 따라 이동하는 글로우: 닫힌 노치에서는 가로로 쓸고 지나가고, 열린 노치와
+/// 드롭다운에서는 외곽선을 따라 흐른다. `NotchGlowLayers`가 그린다.
 struct NotchGlowBorder: View {
     let topCornerRadius: CGFloat
     let bottomCornerRadius: CGFloat
@@ -9,15 +9,15 @@ struct NotchGlowBorder: View {
     let brightColor: Color
     let secondaryGlowColor: Color?
     let secondaryBrightColor: Color?
-    /// Travel along the outline at a constant speed instead of sweeping across it.
-    /// The open panel's tall sides would otherwise light all at once and vanish.
+    /// 가로로 쓸고 지나가는 대신 외곽선을 따라 일정한 속도로 이동한다.
+    /// 그러지 않으면 열린 패널의 높은 옆면이 한꺼번에 밝아졌다가 사라진다.
     let tracesOutline: Bool
-    /// A closed wing stepping aside fades the glow on its side with it.
+    /// 닫힌 윙이 비켜나면 그쪽의 글로우도 함께 사라진다.
     let wingFade: WingFade?
 
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var powerMonitor = PowerStateMonitor.shared
-    /// Hidden for full screen, the panel is only transparent; the glow kept animating.
+    /// 전체 화면에서는 숨겨지고 패널은 투명해질 뿐이라 글로우가 계속 애니메이션됐다.
     @ObservedObject private var ui = UICoordinator.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -41,7 +41,7 @@ struct NotchGlowBorder: View {
         self.wingFade = wingFade
     }
 
-    /// 열리는 곳 표시 is out: the glow goes round its tab.
+    /// 열리는 곳 표시가 나와 있다: 글로우가 그 탭을 돌아 지나간다.
     private var hintShown: Bool {
         guard let wingFade else { return false }
         return wingFade.hintWidth > 0 && !wingFade.isSolid
@@ -55,8 +55,8 @@ struct NotchGlowBorder: View {
             secondaryBrightColor: secondaryBrightColor.map { NSColor($0) },
             tracesOutline: tracesOutline,
             paused: reduceMotion || !ui.isVisible,
-            // Battery saver: at most 30 fps on battery. Measured 2026-11-09 on battery: GPU use
-            // +17–19%p at 60 fps (about 170 mW), +10%p at 30, +14%p for the old 15 fps SwiftUI glow.
+            // 배터리 절약: 배터리에서는 최대 30 fps. 2026-11-09 배터리에서 측정: GPU 사용률이 60 fps에서
+            // +17–19%p(약 170 mW), 30 fps에서 +10%p, 예전 15 fps SwiftUI 글로우는 +14%p.
             maxFrameRate: settings.batterySaverEnabled && !powerMonitor.isCharging ? 30 : 0,
             wingFade: wingFade,
             tabProgress: hintShown ? 1 : 0
@@ -66,8 +66,8 @@ struct NotchGlowBorder: View {
     }
 }
 
-/// A single expanding outline after the closed panel's jelly entrance settles.
-/// It owns no timeline: insertion starts one animation and removal stops all work.
+/// 닫힌 패널의 젤리 진입이 가라앉은 뒤 하나의 외곽선이 퍼져 나간다.
+/// 타임라인이 없다: 삽입되면 애니메이션 하나를 시작하고 제거되면 모든 작업이 멈춘다.
 struct ClosedNotchJellyRipple: View {
     let topCornerRadius: CGFloat
     let bottomCornerRadius: CGFloat
@@ -97,8 +97,8 @@ struct ClosedNotchJellyRipple: View {
     }
 }
 
-/// A one-shot highlight along the closed panel outline when the displayed
-/// command changes. The ordinary glow keeps its slower ambient sweep.
+/// 표시되는 명령이 바뀔 때 닫힌 패널 외곽선을 따라 한 번 지나가는 하이라이트.
+/// 일반 글로우는 더 느린 주변 스윕을 유지한다.
 struct ClosedNotchToolTransitionWipe: View {
     let trigger: String
     let topCornerRadius: CGFloat
@@ -179,8 +179,8 @@ struct ClosedNotchToolTransitionWipe: View {
         }
 
         wipeTask = Task {
-            // The closed panel may be resizing for 0.35s. Waiting for that geometry
-            // to settle keeps expansion and contraction transitions symmetrical.
+            // 닫힌 패널은 0.35s 동안 크기가 바뀔 수 있다. 그 지오메트리가 가라앉기를 기다려야
+            // 확장과 수축 전환이 대칭을 이룬다.
             try? await Task.sleep(for: .milliseconds(360))
             guard !Task.isCancelled else { return }
             if secondaryGlowColor != nil {
@@ -190,7 +190,7 @@ struct ClosedNotchToolTransitionWipe: View {
                 try? await Task.sleep(for: .milliseconds(325))
                 guard !Task.isCancelled else { return }
                 withAnimation(.easeInOut(duration: 0.325)) {
-                    // Animated with the sweep so the colour fades over rather than flips.
+                    // 스윕과 함께 애니메이션해서 색이 뒤집히지 않고 서서히 바뀌게 한다.
                     useSecondaryColor = true
                     progress = 1
                 }
@@ -206,14 +206,13 @@ struct ClosedNotchToolTransitionWipe: View {
     }
 }
 
-/// 날개 알약: the tool name over a thin running line in the agent's colour (picked
-/// 2026-10-29 over upstream's grey capsule). A source-colored highlight still reveals the
-/// next command from leading to trailing.
+/// 날개 알약: 에이전트 색의 가는 진행선 위에 도구 이름이 놓인다(2026-10-29에 upstream의 회색
+/// 캡슐 대신 골랐다). 원본 색의 하이라이트가 다음 명령을 앞에서 뒤로 드러낸다.
 struct ClosedToolTransitionLabel: View {
     let label: String
     let foregroundOpacity: Double
     let glowColor: Color
-    /// Waiting on the user: the line holds still.
+    /// 사용자를 기다리는 중: 선이 멈춰 있다.
     var isPaused = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -283,17 +282,17 @@ struct ClosedToolTransitionLabel: View {
     }
 }
 
-/// The line under the 날개 알약, with a segment running along it every 1.4s; still under Reduce Motion.
-/// Paused, the segment stops where the running one was: the phase comes from the clock, so
-/// the paused track (a new view once the wing switches to "Waiting") reads the same spot.
+/// 날개 알약 아래의 선으로, 1.4s마다 세그먼트 하나가 그 위를 달린다. 동작 줄이기에서는 정지.
+/// 일시정지되면 세그먼트가 달리던 위치에서 멈춘다: 위상이 시계에서 나오므로 일시정지된 트랙
+/// (윙이 "Waiting"으로 바뀌면 새 뷰)도 같은 자리를 읽는다.
 private struct ClosedToolTrack: View {
     let color: Color
     var isPaused = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// A hidden notch (full-screen app, Mission Control) is only at alpha 0: the timeline would
-    /// keep redrawing the wing 25 times a second with nobody to see it.
+    /// 숨겨진 노치(전체 화면 앱, Mission Control)는 알파 0일 뿐이다: 타임라인이 보는 사람도 없는
+    /// 윙을 초당 25번 계속 다시 그리게 된다.
     @ObservedObject private var ui = UICoordinator.shared
-    /// Taken when the view is created, so a track that starts paused has it from its first frame.
+    /// 뷰가 만들어질 때 취하므로, 일시정지 상태로 시작하는 트랙도 첫 프레임부터 이 값을 갖는다.
     @State private var frozenPhase = ClosedToolTrack.phase(at: Date())
 
     private static func phase(at date: Date) -> Double {
@@ -302,7 +301,7 @@ private struct ClosedToolTrack: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 25.0, paused: reduceMotion || isPaused || !ui.isVisible)) { timeline in
-            // Near either end the segment is mostly clipped; a stopped one stays whole.
+            // 양 끝 근처에서는 세그먼트가 대부분 잘리고, 멈춘 세그먼트는 온전하게 남는다.
             let phase = isPaused ? min(max(frozenPhase, 0.26), 0.74) : Self.phase(at: timeline.date)
             GeometryReader { proxy in
                 let width = proxy.size.width

@@ -2,14 +2,14 @@
 //  ClaudeCodeModels.swift
 //  ClangNotch
 //
-//  Created for Claude Code JSONL integration
+//  Claude Code JSONL 연동용으로 작성
 //
 
 import Foundation
 
-// MARK: - Session Discovery
+// MARK: - 세션 탐색
 
-/// Represents an active Claude Code IDE session from ~/.claude/ide/*.lock
+/// ~/.claude/ide/*.lock 의 활성 Claude Code IDE 세션을 나타낸다
 struct ClaudeSession: Identifiable, Codable, Equatable {
     var id: String { "\(ideName):\(workspaceFolders.first ?? "\(pid)")" }
 
@@ -17,45 +17,45 @@ struct ClaudeSession: Identifiable, Codable, Equatable {
     let workspaceFolders: [String]
     let ideName: String
 
-    /// Real working directory of a terminal session. The project-dir name is a lossy
-    /// encoding (both "/" and "_" become "-"), so `workspaceFolders` is kept in its
-    /// lossy-decoded form for project-key lookup while the real path (from the JSONL
-    /// `cwd` field) is stored here for display. Optional → absent in IDE lock files.
+    /// 터미널 세션의 실제 작업 디렉터리. 프로젝트 디렉터리 이름은 손실 인코딩이라
+    /// ("/"와 "_"가 모두 "-"가 됨) `workspaceFolders`는 프로젝트 키 조회용으로 손실
+    /// 디코딩된 형태를 유지하고, 표시용 실제 경로(JSONL `cwd` 필드)는 여기에 저장한다.
+    /// Optional → IDE lock 파일에는 없다.
     var cwd: String? = nil
 
-    /// SSH host alias for a session running on a remote server (fed by hook events over
-    /// the reverse tunnel, not by a local JSONL). nil for every local session.
+    /// 원격 서버에서 실행 중인 세션의 SSH 호스트 별칭(로컬 JSONL이 아니라 역방향 터널로
+    /// 들어온 훅 이벤트로 채워짐). 로컬 세션은 항상 nil.
     var remoteHost: String? = nil
 
-    /// Derived from workspace path for project JSONL lookup
-    /// Claude Code uses path with "/" replaced by "-" as the project directory name
+    /// 워크스페이스 경로에서 파생, 프로젝트 JSONL 조회용
+    /// Claude Code는 경로의 "/"를 "-"로 바꾼 것을 프로젝트 디렉터리 이름으로 쓴다
     var projectKey: String? {
         guard let workspace = workspaceFolders.first else { return nil }
-        // Strip session fragment if present (e.g., /path#sessionId -> /path)
+        // 세션 프래그먼트가 있으면 제거 (예: /path#sessionId -> /path)
         let cleanPath = workspace.components(separatedBy: "#").first ?? workspace
-        // Claude Code escapes the path by replacing every character that isn't an ASCII
-        // letter/digit or "-" with "-". So "/", "_", ".", spaces, "~" all become "-".
-        // e.g. /Users/foo/my_app -> -Users-foo-my-app
+        // Claude Code는 ASCII 영문자·숫자나 "-"가 아닌 모든 문자를 "-"로 바꿔 경로를 이스케이프한다.
+        // 따라서 "/", "_", ".", 공백, "~" 모두 "-"가 된다.
+        // 예: /Users/foo/my_app -> -Users-foo-my-app
         return String(cleanPath.map { ch in
             (ch.isASCII && (ch.isLetter || ch.isNumber)) || ch == "-" ? ch : "-"
         })
     }
 
-    /// Folder path for display and grouping: the real `cwd` when known, otherwise the
-    /// workspace path with any session fragment stripped (e.g., /path#sessionId -> /path).
+    /// 표시·그룹화용 폴더 경로: 알고 있으면 실제 `cwd`, 아니면 세션 프래그먼트를 뺀
+    /// 워크스페이스 경로 (예: /path#sessionId -> /path).
     var workspacePath: String? {
         if let cwd, !cwd.isEmpty { return cwd }
         guard let workspace = workspaceFolders.first else { return nil }
         return workspace.components(separatedBy: "#").first ?? workspace
     }
 
-    /// Display name for UI (last folder component)
+    /// UI 표시 이름 (마지막 폴더 구성요소)
     var displayName: String {
         guard let workspacePath else { return L("알 수 없음", "Unknown") }
         return URL(fileURLWithPath: workspacePath).lastPathComponent
     }
 
-    /// Terminal session ID extracted from workspace fragment (nil for IDE sessions)
+    /// 워크스페이스 프래그먼트에서 추출한 터미널 세션 ID (IDE 세션은 nil)
     var terminalSessionId: String? {
         guard let workspace = workspaceFolders.first else { return nil }
         let parts = workspace.components(separatedBy: "#")
@@ -63,18 +63,18 @@ struct ClaudeSession: Identifiable, Codable, Equatable {
     }
 }
 
-// MARK: - Token Usage
+// MARK: - 토큰 사용량
 
-/// Token usage data from JSONL message.usage field
+/// JSONL message.usage 필드의 토큰 사용량 데이터
 struct ClaudeTokenUsage: Equatable {
     var inputTokens: Int = 0
     var cacheReadInputTokens: Int = 0
     var cacheCreationInputTokens: Int = 0
 }
 
-// MARK: - Tool Execution
+// MARK: - 도구 실행
 
-/// Represents a tool call in progress or completed
+/// 진행 중이거나 완료된 도구 호출을 나타낸다
 struct ClaudeToolExecution: Identifiable, Equatable {
     let id: String
     let toolName: String
@@ -83,14 +83,14 @@ struct ClaudeToolExecution: Identifiable, Equatable {
     var endTime: Date?
     var isRunning: Bool { endTime == nil }
 
-    // New fields from JSONL
+    // JSONL의 새 필드
     var description: String?
-    /// Edit/Write's removed and added lines, for the 세션 화면.
+    /// Edit/Write의 삭제·추가 줄 수, 세션 화면용.
     var change: ToolChange?
 
-    /// The name the wings and lists show: an MCP tool without its "mcp__<server>__" prefix.
-    /// The Claude app's own tools came through whole (mcp__ccd_turn__update_plan) and
-    /// stretched the wings into a bar (2026-11-11). `toolName` stays whole for the logic.
+    /// 날개와 목록에 보여 주는 이름: "mcp__<server>__" 접두사를 뗀 MCP 도구 이름.
+    /// Claude 앱 자체 도구는 전체 이름(mcp__ccd_turn__update_plan)으로 들어와
+    /// 날개가 막대처럼 늘어났다 (2026-11-11). 로직에는 `toolName`을 그대로 쓴다.
     var displayName: String {
         guard toolName.hasPrefix("mcp__"), let cut = toolName.range(of: "__", options: .backwards),
               cut.lowerBound > toolName.index(toolName.startIndex, offsetBy: 3) else { return toolName }
@@ -123,7 +123,7 @@ struct ClaudeToolExecution: Identifiable, Equatable {
         }
     }
 
-    /// The one input worth showing next to a tool's name.
+    /// 도구 이름 옆에 보여 줄 만한 입력 하나.
     static func argument(from input: Any?) -> String? {
         guard let input = input as? [String: Any] else { return nil }
 
@@ -137,35 +137,35 @@ struct ClaudeToolExecution: Identifiable, Equatable {
     }
 }
 
-// MARK: - Subagent
+// MARK: - 서브에이전트
 
-/// A subagent a session started with its Agent tool, while it runs (서브에이전트 줄).
+/// 세션이 Agent 도구로 시작한 서브에이전트, 실행되는 동안 (서브에이전트 줄).
 struct ClaudeSubagent: Identifiable, Equatable {
-    /// Its agent id, as in its transcript's file name.
+    /// 서브에이전트의 에이전트 ID, 트랜스크립트 파일 이름에 쓰인 그대로.
     let id: String
-    /// The short task name the session gave it.
+    /// 세션이 붙여 준 짧은 작업 이름.
     let description: String
-    /// "general-purpose", "Explore", a project agent's name.
+    /// "general-purpose", "Explore", 프로젝트 에이전트의 이름.
     let agentType: String
-    /// The session's own Agent tool call that waits for it; nil for one in the background
-    /// (that call returned at once) or one started by another subagent.
+    /// 서브에이전트를 기다리는 세션 자신의 Agent 도구 호출; 백그라운드 서브에이전트(그 호출이
+    /// 즉시 반환됨)나 다른 서브에이전트가 시작한 것이면 nil.
     let awaitedToolUseId: String?
-    /// The tool it is running; nil while it thinks.
+    /// 실행 중인 도구; 생각 중이면 nil.
     var tool: ClaudeToolExecution?
-    /// When it started (its transcript's creation), where its row's tracing outline counts from.
+    /// 시작 시각(트랜스크립트 생성 시점), 그 행의 추적 윤곽선이 여기서부터 시간을 센다.
     var startTime: Date? = nil
 }
 
-// MARK: - Todo Item
+// MARK: - 할 일 항목
 
-/// Claude Code todo item from TodoWrite tool
-/// One line of the Current Tasks 카드: a TodoWrite entry, or a task from TaskCreate that
-/// TaskUpdate then moves along by `taskId`.
+/// TodoWrite 도구에서 온 Claude Code 할 일 항목
+/// Current Tasks 카드의 한 줄: TodoWrite 항목, 또는 TaskCreate로 만든 작업을
+/// TaskUpdate가 `taskId`로 이어서 갱신한 것.
 struct ClaudeTodoItem: Identifiable, Equatable {
     let id = UUID()
     var content: String
     var status: TodoStatus
-    /// TaskCreate's tool_use id, until its result names the task.
+    /// TaskCreate의 tool_use id, 결과가 작업 이름을 알려 줄 때까지.
     var createdBy: String? = nil
     var taskId: String? = nil
 
@@ -176,15 +176,15 @@ struct ClaudeTodoItem: Identifiable, Equatable {
     }
 }
 
-// MARK: - Entrypoint (input environment)
+// MARK: - 진입점 (입력 환경)
 
-/// Where the Claude Code input originated, from the JSONL top-level `entrypoint` field.
+/// Claude Code 입력이 시작된 곳, JSONL 최상위 `entrypoint` 필드 기준.
 enum ClaudeEntrypoint: Equatable {
     case terminal   // "cli"
     case desktop    // "claude-desktop"
     case vscode     // "claude-vscode"
     case sdk        // "sdk-ts", "sdk-cli"
-    case ssh        // remote server session (never read from JSONL)
+    case ssh        // 원격 서버 세션 (JSONL에서는 읽지 않음)
     case unknown
 
     init(raw: String) {
@@ -198,9 +198,9 @@ enum ClaudeEntrypoint: Equatable {
     }
 }
 
-// MARK: - Conversation Message
+// MARK: - 대화 메시지
 
-/// A single conversation message parsed from JSONL (user prompt or assistant text)
+/// JSONL에서 파싱한 단일 대화 메시지 (사용자 프롬프트 또는 어시스턴트 텍스트)
 struct ClaudeMessage: Identifiable, Equatable {
     enum Role: String { case user, assistant }
 
@@ -215,21 +215,21 @@ struct ClaudeMessage: Identifiable, Equatable {
     }
 }
 
-// MARK: - Interactive Input
+// MARK: - 대화형 입력
 
 struct ClaudeInputRequest: Identifiable, Equatable {
     let id: String
     let questions: [AgentInputQuestion]
-    /// The Claude desktop app's next-step box (`mcp__ccd_turn__wrap_up` with an `ask`). Its
-    /// tool result comes back at once, so only the user's next message ends it.
+    /// Claude 데스크톱 앱의 다음 단계 상자(`ask`가 있는 `mcp__ccd_turn__wrap_up`). 도구 결과가
+    /// 즉시 돌아오므로 사용자의 다음 메시지만이 이를 끝낸다.
     var isWrapUp = false
-    /// The box's explanation above its question.
+    /// 질문 위에 있는 상자의 설명.
     var recap: String?
 
-    /// A box asking the user something, or nil for a plain recap. Its buttons only send a
-    /// prepared message in the app, so the notch shows them without answering.
+    /// 사용자에게 무언가를 묻는 상자, 단순 요약이면 nil. 버튼은 앱에서 준비된 메시지를
+    /// 보낼 뿐이라 노치는 응답 없이 버튼만 보여 준다.
     static func wrapUp(id: String, input: Any?) -> ClaudeInputRequest? {
-        // Most boxes with a question carry no `blocked` at all; only `ask` marks one.
+        // 질문이 있는 상자는 대부분 `blocked`가 아예 없고, `ask`만 그것을 표시한다.
         guard let raw = input as? [String: Any], let ask = raw["ask"] as? String,
               !ask.isEmpty else { return nil }
         let options = (raw["actions"] as? [[String: Any]] ?? []).compactMap { action -> AgentInputOption? in
@@ -265,40 +265,40 @@ struct ClaudeInputRequest: Identifiable, Equatable {
     }
 }
 
-// MARK: - Complete State
+// MARK: - 전체 상태
 
-/// Complete Claude Code state for display
+/// 표시용 전체 Claude Code 상태
 struct ClaudeCodeState: Equatable {
     var model: String = ""
     var cwd: String = ""
     var entrypoint: ClaudeEntrypoint = .unknown
-    /// The session's name: one set with /rename or in the desktop app, else Claude's own.
+    /// 세션 이름: /rename이나 데스크톱 앱에서 설정한 것, 없으면 Claude 자체 이름.
     var title: String?
-    /// The git branch its transcript lines carry (`gitBranch`), following a switch mid-session.
+    /// 트랜스크립트 줄이 담고 있는 git 브랜치(`gitBranch`), 세션 도중 전환도 따라간다.
     var gitBranch: String?
 
     var tokenUsage: ClaudeTokenUsage = ClaudeTokenUsage()
 
     var activeTools: [ClaudeToolExecution] = []
     var recentTools: [ClaudeToolExecution] = []
-    /// Subagents the session started that are still running, oldest first. A background one
-    /// keeps working after the turn that started it has ended.
+    /// 세션이 시작해 아직 실행 중인 서브에이전트, 오래된 순. 백그라운드 서브에이전트는
+    /// 시작한 턴이 끝난 뒤에도 계속 일한다.
     var subagents: [ClaudeSubagent] = []
 
-    /// Recent conversation messages (user prompts + assistant text), oldest first
+    /// 최근 대화 메시지 (사용자 프롬프트 + 어시스턴트 텍스트), 오래된 순
     var recentMessages: [ClaudeMessage] = []
 
     var todos: [ClaudeTodoItem] = []
 
     var lastUpdateTime: Date?
 
-    /// Questions waiting for answers, separate from tool execution approval.
+    /// 답변을 기다리는 질문, 도구 실행 승인과는 별개.
     var pendingInputRequests: [ClaudeInputRequest] = []
     var isAwaitingInput: Bool { !pendingInputRequests.isEmpty }
 
-    /// The next-step box of a turn that is still being written. Claude makes the box before
-    /// its closing message, but the app draws it once the turn has ended, so it joins
-    /// `pendingInputRequests` only then.
+    /// 아직 쓰는 중인 턴의 다음 단계 상자. Claude는 마무리 메시지보다 먼저 상자를 만들지만
+    /// 앱은 턴이 끝난 뒤에야 그리므로, 그때에야 `pendingInputRequests`에
+    /// 합류한다.
     var stagedWrapUp: ClaudeInputRequest?
 
     mutating func showStagedWrapUp() {
@@ -307,40 +307,40 @@ struct ClaudeCodeState: Equatable {
         if !pendingInputRequests.contains(where: { $0.id == box.id }) { pendingInputRequests.append(box) }
     }
 
-    /// True when Claude is waiting for user permission to execute a tool
+    /// Claude가 도구 실행 권한을 사용자에게 기다리는 중이면 true
     var needsPermission: Bool = false
 
-    /// True when Claude is actively generating a response (thinking)
+    /// Claude가 응답을 적극적으로 생성(생각) 중이면 true
     var isThinking: Bool = false
 
-    /// When the current turn started (set on user/assistant activity, cleared on end_turn).
-    /// nil = no turn in progress. Keeps the active indicator alive across silent
-    /// thinking gaps where no JSONL is written.
+    /// 현재 턴이 시작된 시각 (사용자/어시스턴트 활동 시 설정, end_turn 시 해제).
+    /// nil = 진행 중인 턴 없음. JSONL이 기록되지 않는 조용한 생각 구간
+    /// 에서도 활성 표시를 유지한다.
     var turnStartTime: Date?
 
-    // Convenience accessors
+    // 편의 접근자
     var hasActiveTools: Bool { !activeTools.isEmpty }
     var currentToolName: String? { activeTools.first?.toolName }
 
-    /// True when the session is actively processing (thinking, running tools, or waiting
-    /// on its subagents)
+    /// 세션이 적극적으로 처리 중(생각, 도구 실행, 또는 서브에이전트 대기)이면
+    /// true
     var isActive: Bool { turnStartTime != nil || isThinking || hasActiveTools || !subagents.isEmpty }
 }
 
-// MARK: - Repository, worktree and branch
+// MARK: - 저장소, 워크트리, 브랜치
 
 private let worktreeMarkers = ["/.claude/worktrees/", "/.worktrees/"]
 private let jiraKeyPattern = try! NSRegularExpression(pattern: "[A-Z][A-Z0-9]+-[0-9]+")
 
-/// The repository a session's folder belongs to, so a worktree's sessions sit with their
-/// repository's: "/r/notch-app/.claude/worktrees/x" → "/r/notch-app"; a worktree beside it,
-/// "/r/notch-app-APTS-1" (its `.git` file points into "/r/notch-app/.git/worktrees/"), → "/r/notch-app";
-/// "/r/notch-app/core" → "/r/notch-app". A folder in no repository comes back unchanged.
+/// 세션 폴더가 속한 저장소, 워크트리의 세션이 그 저장소의 세션과 함께 놓이게 한다:
+/// "/r/notch-app/.claude/worktrees/x" → "/r/notch-app"; 옆에 둔 워크트리
+/// "/r/notch-app-APTS-1"(`.git` 파일이 "/r/notch-app/.git/worktrees/"를 가리킴)도 → "/r/notch-app";
+/// "/r/notch-app/core" → "/r/notch-app". 저장소에 속하지 않은 폴더는 그대로 반환한다.
 func repositoryPath(_ path: String) -> String {
     for marker in worktreeMarkers {
         if let range = path.range(of: marker) { return String(path[..<range.lowerBound]) }
     }
-    // A relative path ("", "Unknown") would be read against the app's own folder.
+    // 상대 경로("", "Unknown")는 앱 자신의 폴더 기준으로 읽힐 것이다.
     guard path.hasPrefix("/") else { return path }
     if let cached = gitRoots[path] { return cached ?? path }
     let root = gitRoot(of: path)
@@ -348,12 +348,12 @@ func repositoryPath(_ path: String) -> String {
     return root ?? path
 }
 
-// ponytail: never invalidated and main thread only (the session list); a folder that changes repository while the app runs keeps its first answer
+// ponytail: 무효화하지 않고 메인 스레드 전용(세션 목록); 앱이 도는 동안 저장소가 바뀐 폴더는 처음 답을 유지한다
 private var gitRoots: [String: String?] = [:]
 
-/// The main checkout of the repository holding `path`, from the nearest `.git` up the tree. A
-/// `.git` file naming "<main>/.git/worktrees/<name>" is a linked worktree: its main checkout, if
-/// that is still there (a worktree made on another Mac points at a path this one hasn't).
+/// `path`가 속한 저장소의 메인 체크아웃, 트리를 올라가며 가장 가까운 `.git`에서 찾는다.
+/// "<main>/.git/worktrees/<name>"을 가리키는 `.git` 파일은 연결된 워크트리이며, 그 메인 체크아웃이
+/// 아직 있으면 그것을 돌려준다 (다른 Mac에서 만든 워크트리는 이 Mac에 없는 경로를 가리킨다).
 private func gitRoot(of path: String) -> String? {
     let fm = FileManager.default
     var folder = URL(fileURLWithPath: path).standardizedFileURL
@@ -366,7 +366,7 @@ private func gitRoot(of path: String) -> String? {
                   let start = pointer.range(of: "gitdir:")?.upperBound,
                   let range = pointer.range(of: "/.git/worktrees/", range: start..<pointer.endIndex) else { return folder.path }
             let named = pointer[start..<range.lowerBound].trimmingCharacters(in: .whitespaces)
-            // `worktree.useRelativePaths` writes the pointer relative to the worktree.
+            // `worktree.useRelativePaths`는 포인터를 워크트리 기준 상대 경로로 기록한다.
             let main = named.hasPrefix("/") ? named : folder.appendingPathComponent(named).standardizedFileURL.path
             return fm.fileExists(atPath: main) ? main : folder.path
         }
@@ -375,8 +375,8 @@ private func gitRoot(of path: String) -> String? {
     return nil
 }
 
-/// Rows in display order gathered under their folder, folders in the order they first appear:
-/// a row that comes later than its folder's others joins them instead of opening a second one.
+/// 폴더별로 모은 표시 순서의 행들, 폴더는 처음 나타난 순서대로:
+/// 폴더의 다른 행보다 뒤에 오는 행은 새 그룹을 열지 않고 그 폴더에 합류한다.
 struct FolderSection<Row> {
     let folder: String
     var rows: [Row]
@@ -397,20 +397,20 @@ func sectionedByFolder<Row>(_ rows: [Row], folder: (Row) -> String) -> [FolderSe
     return sections
 }
 
-/// The folders the session list keeps folded, stored one path per line.
+/// 세션 목록에서 접어 둔 폴더, 한 줄에 경로 하나씩 저장.
 func collapsedFolders(_ stored: String) -> Set<String> {
     Set(stored.split(separator: "\n").map(String.init))
 }
 
-/// `stored` with `folder` folded if it was open, opened if it was folded.
-// ponytail: a folder that never comes back stays listed; a few dozen paths at most
+/// `stored`에서 `folder`가 열려 있었으면 접고, 접혀 있었으면 연 결과.
+// ponytail: 다시 돌아오지 않는 폴더는 목록에 남는다; 많아야 수십 개 경로
 func togglingFolder(_ folder: String, in stored: String) -> String {
     var folders = collapsedFolders(stored)
     if folders.remove(folder) == nil { folders.insert(folder) }
     return folders.sorted().joined(separator: "\n")
 }
 
-/// The worktree a path is in: "/r/app/.claude/worktrees/x/sub" → "x"; nil outside a worktree.
+/// 경로가 속한 워크트리: "/r/app/.claude/worktrees/x/sub" → "x"; 워크트리 밖이면 nil.
 func worktreeName(_ path: String) -> String? {
     for marker in worktreeMarkers {
         if let range = path.range(of: marker) {
@@ -420,15 +420,15 @@ func worktreeName(_ path: String) -> String? {
     return nil
 }
 
-/// A branch worth showing: nil for none, "" or a detached "HEAD".
+/// 보여 줄 만한 브랜치: 없음, "" 또는 분리된 "HEAD"이면 nil.
 func gitBranchName(_ raw: String?) -> String? {
     guard let raw, !raw.isEmpty, raw != "HEAD" else { return nil }
     return raw
 }
 
-/// The Jira key a branch names, the last when it names several:
+/// 브랜치 이름이 가리키는 Jira 키, 여러 개면 마지막 것:
 /// "feature/_APTS-1190/APTS-1234" → "APTS-1234", "fix/APTS-77-login" → "APTS-77", "main" → nil.
-/// An all-caps word with a number reads as one too ("fix/UTF-8-bug" → "UTF-8").
+/// 숫자가 붙은 대문자 단어도 키로 읽는다 ("fix/UTF-8-bug" → "UTF-8").
 func jiraKey(inBranch branch: String) -> String? {
     guard let match = jiraKeyPattern.matches(in: branch, range: NSRange(branch.startIndex..., in: branch)).last,
           let range = Range(match.range, in: branch) else { return nil }

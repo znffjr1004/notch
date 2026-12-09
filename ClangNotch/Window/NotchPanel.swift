@@ -1,9 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The borderless, see-through window the notch is drawn in. It is far larger than the
-/// visible notch; `UICoordinator` lets clicks through everywhere outside
-/// `notchInteractiveSize` / `notchInteractiveShape`.
+/// 노치를 그리는 테두리 없는 투명 창. 보이는 노치보다 훨씬 크며, `UICoordinator`가
+/// `notchInteractiveSize` / `notchInteractiveShape` 밖의 모든 곳에서 클릭을 통과시킨다.
 final class NotchPanel: NSPanel {
     var notchInteractiveSize = CGSize(width: 250, height: 40)
     var notchInteractiveShape: NotchShape?
@@ -19,11 +18,11 @@ final class NotchPanel: NSPanel {
         isMovable = false
         isReleasedWhenClosed = false
         appearance = NSAppearance(named: .darkAqua)
-        // Above the menu bar, so the notch can cover it.
+        // 메뉴 막대 위에 두어 노치가 그것을 덮을 수 있게 한다.
         level = .mainMenu + 3
-        // On every Space and fixed in place while Spaces slide. Not on full-screen Spaces:
-        // the notch hides there anyway (`UICoordinator.applyFullScreenVisibility`).
-        // `NotchOverlaySpace` then takes it out of the desktop Spaces for Stage Manager.
+        // 모든 Space에 있고 Spaces가 미끄러지는 동안 제자리에 고정된다. 전체 화면 Space에는 없다:
+        // 거기서는 노치가 어차피 숨는다(`UICoordinator.applyFullScreenVisibility`).
+        // 이후 `NotchOverlaySpace`가 Stage Manager를 위해 데스크탑 Spaces에서 빼낸다.
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
     }
 
@@ -33,9 +32,8 @@ final class NotchPanel: NSPanel {
         let container = NSView(frame: frame)
         hosting.frame = container.bounds
         container.addSubview(hosting)
-        // Top centre, behind the notch: a window screenshot crops to what the window draws, and
-        // in the bottom-left corner it stretched the shot to that corner, the notch pushed to
-        // one side (user, 2026-11-12).
+        // 위 중앙, 노치 뒤: 창 스크린샷은 창이 그리는 영역으로 잘리는데, 왼쪽 아래 구석에서는
+        // 그 구석까지 스크린샷이 늘어나 노치가 한쪽으로 밀렸다(사용자, 2026-11-12).
         let keepalive = StageSwitchKeepalive(frame: NSRect(x: container.bounds.midX, y: container.bounds.maxY - 1,
                                                           width: 1, height: 1))
         keepalive.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]

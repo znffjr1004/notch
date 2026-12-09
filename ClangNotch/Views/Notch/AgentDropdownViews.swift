@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The agent's logo at wing size: Claude in its own colours, Codex tinted white.
+/// 윙 크기의 에이전트 로고: Claude는 고유 색, Codex는 흰색 틴트.
 private struct AgentIcon: View {
     let agent: PermissionRequestItem.Agent
 
@@ -20,7 +20,7 @@ struct DropdownButton: View {
     let title: String
     let tint: Color
     var filled = false
-    /// The enlarged 질문 드롭다운 draws everything this much bigger.
+    /// 확대된 질문 드롭다운은 모든 것을 이만큼 크게 그린다.
     var scale: CGFloat = 1
     let action: () -> Void
     @State private var hovering = false
@@ -40,17 +40,17 @@ struct DropdownButton: View {
     }
 }
 
-/// 닫기 알약: a dropdown's X. The first click closes nothing; it opens leftward into a
-/// capsule with two choices. 창만 닫기 lands where the X was, so clicking twice in place
-/// still just folds the dropdown. Moving the cursor off the capsule folds it back into the X.
-/// The X takes the caller's foreground colour.
+/// 닫기 알약: 드롭다운의 X. 첫 클릭은 아무것도 닫지 않고, 왼쪽으로 열리며 선택지가 둘인
+/// 캡슐이 된다. 창만 닫기는 X가 있던 자리에 오므로 같은 자리를 두 번 눌러도
+/// 드롭다운이 접힐 뿐이다. 커서가 캡슐을 벗어나면 다시 X로 접힌다.
+/// X는 호출한 쪽의 전경색을 쓴다.
 struct DismissPill: View {
     @Binding var expanded: Bool
-    /// The enlarged 질문 드롭다운 draws everything this much bigger.
+    /// 확대된 질문 드롭다운은 모든 것을 이만큼 크게 그린다.
     var scale: CGFloat = 1
-    /// 창만 닫기: folds the dropdown, the notice stays.
+    /// 창만 닫기: 드롭다운을 접고 알림은 남긴다.
     let onCollapse: () -> Void
-    /// 알림도 지우기: drops the notice as well.
+    /// 알림도 지우기: 알림까지 지운다.
     let onClear: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -68,7 +68,7 @@ struct DismissPill: View {
                 }
                 .background(NotchPalette.ink.opacity(0.09))
                 .clipShape(Capsule())
-                // Leaving the capsule without choosing puts the X back.
+                // 고르지 않고 캡슐을 벗어나면 X로 되돌아간다.
                 .onHover { inside in
                     guard !inside else { return }
                     withAnimation(reduceMotion ? .easeOut(duration: 0.12) : notchCloseAnimation) { expanded = false }
@@ -91,8 +91,8 @@ struct DismissPill: View {
     }
 }
 
-/// One half of the open 닫기 알약. At the usual size it is as tall as the X's frame, so
-/// the header keeps its height.
+/// 열린 닫기 알약의 한쪽 절반. 평소 크기에서는 X의 프레임만큼 높아서
+/// 헤더의 높이가 유지된다.
 private struct DismissPillOption: View {
     let title: String
     let scale: CGFloat
@@ -115,14 +115,14 @@ private struct DismissPillOption: View {
     }
 }
 
-/// 권한 드롭다운: one tool approval at a time, oldest first, with the time left before the
-/// request goes back to the agent's own dialog.
+/// 권한 드롭다운: 한 번에 도구 승인 하나씩, 오래된 것부터, 요청이 에이전트 자체 대화상자로
+/// 돌아가기까지 남은 시간과 함께.
 struct PermissionDropdownView: View {
     let item: PermissionRequestItem
     let position: Int
     let total: Int
     let accent: Color
-    /// Where the agent's own prompt shows: its terminal, or a GUI app.
+    /// 에이전트 자체 프롬프트가 보이는 곳: 터미널 또는 GUI 앱.
     var inTerminal = true
     let onDecide: (PermissionRequestCenter.Decision) -> Void
     @State private var timeLeft: CGFloat = 1
@@ -187,7 +187,7 @@ struct PermissionDropdownView: View {
             }
             .popIn(delay: 0.07)
 
-            // Drains over the wait; empty means the agent asks in its own prompt instead.
+            // 대기 시간 동안 줄어든다. 비어 있으면 에이전트가 자체 프롬프트에서 대신 묻는다.
             Capsule()
                 .fill(accent.opacity(0.55))
                 .frame(height: 2)
@@ -203,21 +203,21 @@ struct PermissionDropdownView: View {
     }
 }
 
-/// 다음 단계 드롭다운: the Claude desktop app's next-step box, drawn like the 권한 드롭다운.
-/// Its buttons send a prepared message in the app, so here they only show what each would
-/// say and the way to answer is the app itself, unless `onPick` is set.
+/// 다음 단계 드롭다운: Claude 데스크톱 앱의 다음 단계 박스로, 권한 드롭다운처럼 그린다.
+/// 버튼은 앱에서 준비된 메시지를 보내므로, 여기서는 각 버튼이 무엇을 말할지 보여 줄 뿐이고
+/// `onPick`이 설정되지 않은 한 답하는 방법은 앱 자체다.
 struct WrapUpDropdownView: View {
     let request: ClaudeInputRequest
     let projectName: String
     let accent: Color
     let openTitle: String
     let onOpen: () -> Void
-    /// The 닫기 알약: whether it is open, its 창만 닫기 and its 알림도 지우기.
+    /// 닫기 알약: 열려 있는지, 그리고 그 창만 닫기와 알림도 지우기.
     @Binding var dismissOpen: Bool
     let onDismiss: () -> Void
     let onClear: () -> Void
-    /// Set while the session's next-step hook waits on the notch (설정 › 실험 기능): the
-    /// buttons can be pressed, and the pick goes to Claude.
+    /// 세션의 다음 단계 훅이 노치에서 기다리는 동안 설정된다(설정 › 실험 기능):
+    /// 버튼을 누를 수 있고 선택은 Claude로 간다.
     var onPick: ((AgentInputOption) -> Void)? = nil
 
     var body: some View {
@@ -256,8 +256,8 @@ struct WrapUpDropdownView: View {
             .popIn(delay: 0.035)
 
             HStack(spacing: 6) {
-                // The app's buttons: hovering shows the message each one sends. They are
-                // labels until the notch can answer, then buttons in the agent's colour.
+                // 앱의 버튼: 가리키면 각 버튼이 보내는 메시지가 보인다. 노치가 답할 수 있을 때까지는
+                // 레이블이고, 그 뒤에는 에이전트 색의 버튼이다.
                 ForEach(Array((question?.options ?? []).enumerated()), id: \.offset) { _, option in
                     Button { onPick?(option) } label: {
                         Text(option.label)
@@ -275,7 +275,7 @@ struct WrapUpDropdownView: View {
                     .help(option.description)
                 }
                 Spacer(minLength: 0)
-                // Filled as in the 완료 드롭다운, unless the buttons beside it are the ones to press.
+                // 완료 드롭다운처럼 채우되, 옆의 버튼이 눌러야 할 대상이면 그렇지 않다.
                 DropdownButton(title: openTitle, tint: accent, filled: onPick == nil, action: onOpen)
                     .newHighlight(cornerRadius: 12, delay: 0.25)
             }
@@ -286,7 +286,7 @@ struct WrapUpDropdownView: View {
     }
 }
 
-/// 완료 드롭다운: what a turn ended with, and the way back to its terminal or app.
+/// 완료 드롭다운: 한 턴이 어떻게 끝났는지, 그리고 터미널이나 앱으로 돌아가는 길.
 struct DoneDropdownView: View {
     let agent: PermissionRequestItem.Agent
     let projectName: String
@@ -304,7 +304,7 @@ struct DoneDropdownView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 12) {
-                // The wing's Done mark, drawn large: ring, tick, one pop.
+                // 윙의 Done 마크를 크게 그린 것: 링, 체크, 한 번의 팝.
                 DoneCheckmarkView(color: accent, size: 34)
                     .padding(.top, 1)
 

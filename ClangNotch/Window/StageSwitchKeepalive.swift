@@ -2,13 +2,13 @@ import AppKit
 import Metal
 import QuartzCore
 
-/// An invisible 1pt Metal layer that keeps the notch animating through Stage Manager switches.
+/// Stage Manager 전환 중에도 노치가 계속 애니메이션되게 하는 보이지 않는 1pt Metal 레이어.
 ///
-/// While Stage Manager swaps stages, WindowServer stops showing new frames from other apps'
-/// windows: the glow froze for 0.1–0.7s on every app switch even though the app kept
-/// drawing (measured 2026-10-30). A window that holds a Metal layer which has presented a
-/// drawable is exempt, and so is everything else in it. One transparent present is enough;
-/// level, collection behavior and a private CGS space all made no difference.
+/// Stage Manager가 스테이지를 바꾸는 동안 WindowServer는 다른 앱 창의 새 프레임을 보여 주지
+/// 않는다. 앱이 계속 그리고 있어도 앱을 바꿀 때마다 글로우가 0.1–0.7초 멈췄다(2026-10-30
+/// 측정). drawable을 present한 적 있는 Metal 레이어를 가진 창은 여기서 제외되며, 그 안의
+/// 나머지도 마찬가지다. 투명한 present 한 번이면 충분하다. 레벨, collection behavior,
+/// 비공개 CGS space는 모두 차이가 없었다.
 final class StageSwitchKeepalive: NSView {
     private let metalLayer = CAMetalLayer()
     private let queue: MTLCommandQueue?
@@ -39,7 +39,7 @@ final class StageSwitchKeepalive: NSView {
         presentClearFrame()
     }
 
-    /// Again for a window that was ordered out and comes back (the 에어팟 드롭다운's panel).
+    /// order out됐다가 돌아오는 창을 위해 다시 한다(에어팟 드롭다운의 패널).
     func presentClearFrame() {
         guard window != nil, let queue, let drawable = metalLayer.nextDrawable(),
               let buffer = queue.makeCommandBuffer() else { return }

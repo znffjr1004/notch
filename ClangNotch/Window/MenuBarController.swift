@@ -14,15 +14,15 @@ final class MenuBarController: NSObject {
     private var animationFrames: [NSImage] = []
     private var animationIndex = 0
     private var frameCache: [String: [NSImage]] = [:]
-    /// The still glyph on the button, so a session list refresh doesn't redraw it.
+    /// 버튼에 올리는 정지 상태 글리프. 세션 목록이 갱신돼도 다시 그리지 않는다.
     private var staticIconKey: String?
 
-    // Working-state palettes; each flows left to right while that agent runs.
+    // 작업 중 팔레트. 에이전트가 실행되는 동안 각각 왼쪽에서 오른쪽으로 흐른다.
     private static let claudeColors = [NSColor(srgbRed: 1.0, green: 0.62, blue: 0.18, alpha: 1), NSColor(srgbRed: 1.0, green: 0.31, blue: 0.48, alpha: 1)]
     private static let codexColors = [NSColor(srgbRed: 0.18, green: 0.49, blue: 1.0, alpha: 1), NSColor(srgbRed: 0.15, green: 0.83, blue: 0.90, alpha: 1)]
     private static let bothColors: [NSColor] = [.systemOrange, .systemBlue]
-    // Idle is the same notch in a mid grey: a thin outline vanished next to the white
-    // template icons around it. Colour alone separates idle from the flowing states.
+    // 대기는 중간 회색의 같은 노치다. 가는 윤곽선은 주변의 흰색 템플릿 아이콘 옆에서
+    // 사라졌다. 대기와 흐르는 상태는 색만으로 구분한다.
     private static let idleGray = NSColor(white: 0.75, alpha: 1)
     private static let frameCount = 10
     private static let frameInterval: TimeInterval = 0.2
@@ -35,15 +35,14 @@ final class MenuBarController: NSObject {
                 self?.updateMenuBarVisibility()
             }
 
-        // Tethering at a saved place turns the icon red.
+        // 저장된 장소에서 테더링 중이면 아이콘이 빨개진다.
         TetherPlaceMonitor.shared.$activePlaceName
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateIconForCurrentState() }
             .store(in: &cancellables)
 
-        // Force the menu bar icon visible while the keyboard is locked, even if the
-        // user normally keeps it hidden — it's the fallback toggle when the notch
-        // itself isn't reachable (e.g. behind a full-screen app).
+        // 키보드가 잠긴 동안에는 사용자가 평소 숨겨 두었더라도 메뉴 막대 아이콘을 강제로
+        // 보이게 한다. 노치에 닿을 수 없을 때(예: 전체 화면 앱 뒤) 쓰는 예비 토글이다.
         KeyboardLockManager.shared.$isLocked
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -52,8 +51,8 @@ final class MenuBarController: NSObject {
             }
             .store(in: &cancellables)
 
-        // The icon follows what the agents are doing.
-        // objectWillChange fires before the mutation, so settle briefly before reading.
+        // 아이콘은 에이전트가 하는 일을 따른다.
+        // objectWillChange는 변경 전에 발생하므로, 읽기 전에 잠시 안정시킨다.
         Publishers.MergeMany(
             ClaudeCodeManager.shared.objectWillChange.eraseToAnyPublisher(),
             CodexManager.shared.objectWillChange.eraseToAnyPublisher()
@@ -66,9 +65,9 @@ final class MenuBarController: NSObject {
     }
 
     private func updateMenuBarVisibility() {
-        // The switch decides; a locked keyboard brings the icon back only while locked, as
-        // the way to unlock when the notch can't be reached. Keeping it up whenever the
-        // feature was merely enabled made the switch do nothing.
+        // 스위치가 결정한다. 잠긴 키보드는 잠겨 있는 동안에만 아이콘을 되살리며, 노치에 닿을
+        // 수 없을 때 잠금을 푸는 수단이 된다. 기능이 켜져 있기만 해도 계속 띄웠더니 스위치가
+        // 아무 일도 하지 않았다.
         let shouldShow = AppSettings.shared.showMenuBarItem || KeyboardLockManager.shared.isLocked
         if shouldShow {
             if statusItem == nil {
@@ -102,7 +101,7 @@ final class MenuBarController: NSObject {
         popover.contentSize = NSSize(width: 300, height: 400)
         popover.behavior = .transient
         popover.animates = true
-        // The usage cards are shared with the notch and drawn for a dark surface.
+        // 사용량 카드는 노치와 공유하며 어두운 표면에 맞춰 그려진다.
         popover.appearance = NSAppearance(named: .darkAqua)
         popover.contentViewController = NSHostingController(rootView: AgentMenuBarContentView())
         self.popover = popover
@@ -120,10 +119,9 @@ final class MenuBarController: NSObject {
     private func updateIcon(for activity: MenuBarActivity) {
         guard let button = statusItem?.button else { return }
 
-        // Keyboard-locked takes priority — you want to see this at a glance without
-        // opening the dropdown.
+        // 키보드 잠금이 우선한다. 드롭다운을 열지 않고도 한눈에 보이길 원하기 때문이다.
         if KeyboardLockManager.shared.isLocked {
-            // Or the working gradient's next frame paints over the lock.
+            // 안 그러면 작업 그라디언트의 다음 프레임이 잠금 위에 덧그려진다.
             stopAnimation()
             var lockConfig = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
             lockConfig = lockConfig.applying(.init(paletteColors: [.systemGreen]))
@@ -133,7 +131,7 @@ final class MenuBarController: NSObject {
             return
         }
 
-        // Tethering at a saved place stays red until it ends — easy to miss otherwise.
+        // 저장된 장소에서의 테더링은 끝날 때까지 빨갛게 유지된다. 안 그러면 놓치기 쉽다.
         if TetherPlaceMonitor.shared.activePlaceName != nil {
             stopAnimation()
             if staticIconKey != "red" {
@@ -143,10 +141,10 @@ final class MenuBarController: NSObject {
             return
         }
 
-        // A grey notch means idle. While an agent works it takes on a gradient
-        // that flows across it — orange→pink for Claude, blue→cyan for Codex, orange↔blue
-        // when both run — and it turns solid red when one is waiting on you. Colours are
-        // baked in: this status button ignores template masking and contentTintColor.
+        // 회색 노치는 대기를 뜻한다. 에이전트가 작업하는 동안에는 노치를 가로질러 흐르는
+        // 그라디언트가 입혀진다. Claude는 주황→분홍, Codex는 파랑→청록, 둘 다 실행 중이면
+        // 주황↔파랑이고, 하나가 사용자를 기다리면 단색 빨강으로 바뀐다. 색은 이미지에 구워져
+        // 있다. 이 상태 버튼은 템플릿 마스킹과 contentTintColor를 무시하기 때문이다.
         switch activity {
         case .idle:
             stopAnimation()
@@ -171,10 +169,10 @@ final class MenuBarController: NSObject {
         }
     }
 
-    /// Frames are rendered once per palette and only swapped afterwards, but each swap still
-    /// makes the menu bar redraw its copies of the button: at 10 fps that was the app's largest
-    /// CPU cost while an agent worked. 5 fps over the same 2 s loop (2026-10-29). Deliberately
-    /// not paused by battery saver: the user wants the motion to stay.
+    /// 프레임은 팔레트마다 한 번만 렌더링하고 이후에는 교체만 하지만, 교체할 때마다 메뉴
+    /// 막대가 버튼의 복사본을 다시 그린다. 10 fps에서는 에이전트가 작업하는 동안 앱에서 가장
+    /// 큰 CPU 비용이었다. 같은 2초 루프를 5 fps로 돌린다(2026-10-29). 절전 모드로는 일부러
+    /// 멈추지 않는다. 사용자가 움직임이 유지되길 원한다.
     private func startAnimation(key: String, colors: [NSColor]) {
         if animationKey == key, animationTimer != nil { return }
         stopAnimation()
@@ -190,14 +188,14 @@ final class MenuBarController: NSObject {
         guard animationFrames.count > 1 else { return }
         let timer = Timer(timeInterval: Self.frameInterval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                // stopAnimation() can empty the frames between the timer firing and this
-                // task running; `% 0` here trapped the whole UI on 2026-09-22.
+                // stopAnimation()이 타이머 발화와 이 태스크 실행 사이에 프레임을 비울 수 있다.
+                // 여기서 `% 0`이 2026-09-22에 UI 전체를 트랩시켰다.
                 guard let self, let button = self.statusItem?.button, !self.animationFrames.isEmpty else { return }
                 self.animationIndex = (self.animationIndex + 1) % self.animationFrames.count
                 button.image = self.animationFrames[self.animationIndex]
             }
         }
-        // .common keeps it moving while menus and the popover are tracking events.
+        // .common은 메뉴와 팝오버가 이벤트를 추적하는 동안에도 계속 움직이게 한다.
         RunLoop.main.add(timer, forMode: .common)
         animationTimer = timer
     }
@@ -209,9 +207,9 @@ final class MenuBarController: NSObject {
         animationFrames = []
     }
 
-    /// The app's own silhouette: a strip of menu bar with the notch hanging from it,
-    /// rasterised at 1x and 2x. Two colours fill as a left-to-right gradient that repeats;
-    /// `phase` (0..<1) slides it one full period so consecutive frames loop seamlessly.
+    /// 앱 자체의 실루엣. 노치가 매달린 메뉴 막대 한 조각을 1x, 2x로 래스터라이즈한다.
+    /// 두 색이 왼쪽에서 오른쪽으로 반복되는 그라디언트로 채워지며, `phase`(0..<1)가 이를
+    /// 한 주기만큼 밀어 연속 프레임이 끊김 없이 루프된다.
     private static func notchGlyph(colors: [NSColor], phase: CGFloat = 0) -> NSImage {
         let side: CGFloat = 18
         let image = NSImage(size: NSSize(width: side, height: side))
@@ -224,7 +222,7 @@ final class MenuBarController: NSObject {
             rep.size = image.size
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = context
-            // Path coordinates below are y-down; the bitmap context is y-up.
+            // 아래 경로 좌표는 y 아래 방향이고, 비트맵 컨텍스트는 y 위 방향이다.
             context.cgContext.translateBy(x: 0, y: CGFloat(pixels))
             context.cgContext.scaleBy(x: scale, y: -scale)
             let path = NSBezierPath()
@@ -241,8 +239,8 @@ final class MenuBarController: NSObject {
             if colors.count > 1,
                let gradient = NSGradient(colorsAndLocations: (colors[0], 0), (colors[1], 0.25), (colors[0], 0.5),
                                          (colors[1], 0.75), (colors[0], 1)) {
-                // Two periods across 4× the glyph width, starting one period to the left so the
-                // visible window never leaves it; increasing phase slides the pattern rightward.
+                // 글리프 너비의 4배에 걸친 두 주기. 보이는 창이 그 밖으로 나가지 않도록 한 주기만큼
+                // 왼쪽에서 시작하며, phase가 커지면 패턴이 오른쪽으로 밀린다.
                 path.addClip()
                 let bounds = path.bounds
                 let period = bounds.width * 2

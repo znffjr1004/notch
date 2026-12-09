@@ -2,69 +2,69 @@
 //  CodexModels.swift
 //  ClangNotch
 //
-//  Created for OpenAI Codex CLI JSONL integration
+//  OpenAI Codex CLI JSONL 연동용으로 작성
 //
 
 import Foundation
 
-// MARK: - Session Discovery
+// MARK: - 세션 탐색
 
-/// Represents an active Codex CLI session from ~/.codex/sessions/
+/// ~/.codex/sessions/의 활성 Codex CLI 세션을 나타낸다
 struct CodexSession: Identifiable, Equatable {
-    let id: String  // session_id from session_meta
+    let id: String  // session_meta의 session_id
     let cwd: String
     let timestamp: Date
     let jsonlFile: URL
     var originator: String = ""
     var source: String = ""
-    /// The git branch from `session_meta` (`payload.git.branch`); Codex Desktop often has none.
+    /// `session_meta`의 git 브랜치 (`payload.git.branch`); Codex Desktop은 없는 경우가 많다.
     var gitBranch: String? = nil
 
-    /// Display name for UI (last folder component of cwd)
+    /// UI 표시 이름 (cwd의 마지막 폴더 구성요소)
     var displayName: String {
         URL(fileURLWithPath: cwd).lastPathComponent
     }
 
-    /// Where `RemoteCodexManager` keeps the session files it mirrors from SSH hosts: one folder
-    /// per host, emptied when the host's connection ends and at launch.
+    /// `RemoteCodexManager`가 SSH 호스트에서 미러링한 세션 파일을 두는 곳: 호스트마다 폴더 하나,
+    /// 호스트 연결이 끝날 때와 실행 시 비운다.
     static let remoteMirrorRoot: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("com.clangerror.ClangNotch", isDirectory: true)
         .appendingPathComponent("RemoteCodex", isDirectory: true)
 
-    /// The SSH host a mirrored session file came from; nil for one of this Mac's own.
+    /// 미러링된 세션 파일이 온 SSH 호스트; 이 Mac의 것이면 nil.
     static func remoteHost(of file: URL) -> String? {
         let root = remoteMirrorRoot.path + "/"
         guard file.path.hasPrefix(root) else { return nil }
         return file.path.dropFirst(root.count).split(separator: "/").first.map(String.init)
     }
 
-    /// The SSH host this session runs on, when its file is a mirror.
+    /// 파일이 미러일 때 이 세션이 실행되는 SSH 호스트.
     var remoteHost: String? { Self.remoteHost(of: jsonlFile) }
 }
 
-// MARK: - Token Usage
+// MARK: - 토큰 사용량
 
-/// Token usage data from Codex token_count event
+/// Codex token_count 이벤트의 토큰 사용량 데이터
 struct CodexTokenUsage: Equatable {
-    /// What the last turn sent and got back (`last_token_usage`) — the part sitting in the
-    /// context window. `total_token_usage` adds up every turn, so it outgrows the window.
+    /// 마지막 턴이 보내고 받은 것(`last_token_usage`) — 컨텍스트 윈도우를 차지하는 부분.
+    /// `total_token_usage`는 모든 턴을 합산하므로 윈도우보다 커진다.
     var contextTokens: Int = 0
     var modelContextWindow: Int = 200_000
 }
 
-// MARK: - Tool Execution
+// MARK: - 도구 실행
 
-/// Represents a Codex function call in progress or completed
+/// 진행 중이거나 완료된 Codex 함수 호출을 나타낸다
 struct CodexToolExecution: Identifiable, Equatable {
-    let id: String  // call_id from function_call
+    let id: String  // function_call의 call_id
     let toolName: String
     let argument: String?
     let startTime: Date
     var endTime: Date?
     var isRunning: Bool { endTime == nil }
 
-    // Additional info
-    /// apply_patch's removed and added lines, for the 세션 화면.
+    // 추가 정보
+    /// apply_patch가 지운 줄과 추가한 줄, 세션 화면용.
     var change: ToolChange?
     var exitCode: Int?
 
@@ -95,16 +95,16 @@ struct CodexToolExecution: Identifiable, Equatable {
     }
 }
 
-// MARK: - Interactive Input
+// MARK: - 대화형 입력
 
 struct CodexInputRequest: Identifiable, Equatable {
-    let id: String  // call_id from the input request
+    let id: String  // 입력 요청의 call_id
     let questions: [AgentInputQuestion]
     var isAsync = false
     var answeredQuestionIndices: Set<Int> = []
 }
 
-// MARK: - Usage Limits
+// MARK: - 사용량 한도
 
 struct CodexRateLimitWindow: Equatable {
     let usedPercent: Double
@@ -116,17 +116,17 @@ struct CodexRateLimits: Equatable {
     var primary: CodexRateLimitWindow?
     var secondary: CodexRateLimitWindow?
     var planType: String?
-    /// Whether the account is out of ordinary quota right now. The window
-    /// percentages alone don't say this: the 5h window can read well under
-    /// 100% while the spent weekly window is what's actually blocking.
+    /// 계정이 지금 일반 쿼터를 다 썼는지 여부. 윈도우
+    /// 퍼센트만으로는 알 수 없다: 5h 윈도우가 100%보다 한참 낮게 읽혀도
+    /// 실제로 막고 있는 것은 소진된 주간 윈도우일 수 있다.
     var limitReached = false
 
     var hasData: Bool { primary != nil || secondary != nil }
 }
 
-// MARK: - Complete State
+// MARK: - 전체 상태
 
-/// Complete Codex session state for display
+/// 표시용 전체 Codex 세션 상태
 struct CodexState: Equatable {
     var model: String = ""
 
@@ -137,26 +137,26 @@ struct CodexState: Equatable {
 
     var lastUpdateTime: Date?
 
-    /// True when Codex is actively thinking/reasoning
+    /// Codex가 적극적으로 생각/추론 중이면 true
     var isThinking: Bool = false
 
-    /// A started turn remains active across gaps in JSONL output.
+    /// 시작된 턴은 JSONL 출력이 끊겨도 활성으로 남는다.
     var isTurnInProgress: Bool = false
 
-    /// When this run of work began (the line that made it active); nil while idle. The 세션 줄's
-    /// tracing outline counts its lap from here.
+    /// 이 작업 구간이 시작된 시점(활성으로 만든 줄); 유휴 중에는 nil. 세션 줄의
+    /// 추적 윤곽선이 여기서부터 한 바퀴를 센다.
     var turnStartTime: Date?
 
-    /// Interactive question waiting for an answer in Codex
+    /// Codex에서 답을 기다리는 대화형 질문
     var pendingInputRequest: CodexInputRequest?
 
-    /// Last prompt the user typed, to tell idle sessions of one folder apart in the list
+    /// 사용자가 마지막으로 입력한 프롬프트, 목록에서 한 폴더의 유휴 세션을 구별하기 위함
     var lastUserPrompt: String?
 
-    // Convenience accessors
+    // 편의 접근자
     var hasActiveTools: Bool { !activeTools.isEmpty }
     var currentToolName: String? { activeTools.first?.toolName }
 
-    /// True when actively processing
+    /// 적극적으로 처리 중이면 true
     var isActive: Bool { isTurnInProgress || isThinking || hasActiveTools }
 }

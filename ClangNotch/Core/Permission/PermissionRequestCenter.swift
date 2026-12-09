@@ -1,30 +1,30 @@
 import Foundation
 import Combine
 
-/// A tool approval waiting on the 권한 드롭다운.
+/// 권한 드롭다운에서 기다리는 도구 승인.
 struct PermissionRequestItem: Identifiable, Equatable {
     enum Agent { case claude, codex }
 
     let id = UUID()
     let agent: Agent
-    /// The watched session's id in its manager, when the transcript is one we watch.
+    /// 감시 중인 세션의 매니저 내 id, 트랜스크립트가 우리가 보는 것일 때.
     let sessionId: String?
     let projectName: String
     let toolName: String
-    /// The command, file or URL being asked about.
+    /// 묻고 있는 명령, 파일 또는 URL.
     let detail: String
     let receivedAt: Date
-    /// Claude suggested rules to save for it, so "항상 허용" can offer them.
+    /// Claude가 저장하라고 제안한 규칙, "항상 허용"이 그것을 제시할 수 있도록.
     var canAlwaysAllow = false
 }
 
-/// Holds `PermissionRequest` hooks from Claude Code and Codex until the notch answers.
+/// Claude Code와 Codex의 `PermissionRequest` 훅을 노치가 답할 때까지 붙들어 둔다.
 ///
-/// Measured 2026-10-22 (Claude Code 2.1.308, Codex 0.163): Claude shows its own terminal
-/// dialog while the hook waits and keeps the hook running after the user answers there,
-/// so a Claude request also ends when its tool lands in the transcript. Codex shows
-/// nothing until the hook returns, so every request answers "no decision" after
-/// `waitLimit` and Codex falls back to its own dialog.
+/// 2026-10-22 측정 (Claude Code 2.1.308, Codex 0.163): Claude는 훅이 기다리는 동안 자체 터미널
+/// 대화상자를 띄우고 사용자가 거기서 답한 뒤에도 훅을 계속 실행하므로,
+/// Claude 요청은 그 도구가 트랜스크립트에 나타날 때도 끝난다. Codex는 훅이 반환될 때까지
+/// 아무것도 표시하지 않으므로, 모든 요청은 `waitLimit` 뒤에 "결정 없음"으로 답하고
+/// Codex는 자체 대화상자로 돌아간다.
 @MainActor
 final class PermissionRequestCenter: ObservableObject {
     static let shared = PermissionRequestCenter()
@@ -34,37 +34,37 @@ final class PermissionRequestCenter: ObservableObject {
     static let waitLimit: TimeInterval = 30
     private static let maxQueued = 6
     private static let questionTool = "AskUserQuestion"
-    /// Plan approval has its own choices; it stays in the agent's own prompt.
+    /// 플랜 승인은 자체 선택지가 있어, 에이전트 자신의 프롬프트에 남는다.
     private static let passThroughTools: Set<String> = ["ExitPlanMode"]
-    /// Under the Claude hook's 600s curl limit.
+    /// Claude 훅의 600초 curl 한도 미만.
     private static let questionWaitLimit: TimeInterval = 590
 
     @Published private(set) var queue: [PermissionRequestItem] = []
     private var replies: [UUID: HookReply] = [:]
-    /// "항상 허용"'s rules per request: the allow rules among Claude's `permission_suggestions`.
+    /// "항상 허용"의 요청별 규칙: Claude `permission_suggestions` 중 허용 규칙.
     private var alwaysRules: [UUID: [Any]] = [:]
     private var timeouts: [UUID: Task<Void, Never>] = [:]
     private var transcriptWatch: AnyCancellable?
 
-    /// Claude sessions whose AskUserQuestion the 질문 드롭다운 can answer right now.
+    /// 지금 질문 드롭다운이 답할 수 있는 AskUserQuestion이 있는 Claude 세션.
     @Published private(set) var answerableQuestionSessions: Set<String> = []
     private struct HeldQuestion {
         let input: [String: Any]
         let reply: HookReply
         let timeout: Task<Void, Never>
-        /// Set once the question shows in the session; its disappearing then means answered.
+        /// 질문이 세션에 표시되면 설정; 그 뒤 사라지면 답한 것이다.
         var seenPending = false
     }
     private var heldQuestions: [String: HeldQuestion] = [:]
 
-    /// Claude sessions whose next-step box the 다음 단계 드롭다운 can answer right now.
+    /// 지금 다음 단계 드롭다운이 답할 수 있는 다음 단계 상자가 있는 Claude 세션.
     @Published private(set) var answerableNextStepSessions: Set<String> = []
     private struct HeldNextStep {
         let reply: HookReply
         let timeout: Task<Void, Never>
     }
     private var heldNextSteps: [String: HeldNextStep] = [:]
-    /// Under the next-step hook's 600s curl limit.
+    /// 다음 단계 훅의 600초 curl 한도 미만.
     private static let nextStepWaitLimit: TimeInterval = 590
 
     private init() {}
@@ -73,7 +73,7 @@ final class PermissionRequestCenter: ObservableObject {
         guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
               let toolName = json["tool_name"] as? String,
               !Self.passThroughTools.contains(toolName),
-              // Hidden in full screen or Mission Control: nobody would see the dropdown.
+              // 전체 화면이나 Mission Control에서는 숨김: 아무도 드롭다운을 보지 못한다.
               UICoordinator.shared.isVisible,
               queue.count < Self.maxQueued else {
             reply.send(nil)
@@ -82,9 +82,9 @@ final class PermissionRequestCenter: ObservableObject {
         let transcript = json["transcript_path"] as? String ?? ""
         let agent: PermissionRequestItem.Agent = transcript.contains("/.codex/") ? .codex : .claude
         if toolName == Self.questionTool {
-            // A question on an SSH host, held by the hook script there (`RemoteClaudeManager`).
-            // Its session is made by the PreToolUse event, which is posted in the background
-            // and can land a moment later.
+            // SSH 호스트의 질문, 그곳 훅 스크립트가 붙들고 있다 (`RemoteClaudeManager`).
+            // 그 세션은 PreToolUse 이벤트로 만들어지는데, 이 이벤트는 백그라운드로 전송되므로
+            // 잠시 늦게 도착할 수 있다.
             if let conversation = json["session_id"] as? String, json["clangnotch_host"] is String {
                 let input = json["tool_input"] as? [String: Any] ?? [:]
                 Task { [weak self] in
@@ -99,7 +99,7 @@ final class PermissionRequestCenter: ObservableObject {
                 }
                 return
             }
-            // Claude asks its questions through here too; the answer goes back as the input.
+            // Claude는 질문도 여기를 통해 하며, 답은 입력으로 돌아간다.
             if agent == .claude, let sessionId = ClaudeCodeManager.shared.sessionId(forTranscript: transcript) {
                 holdQuestion(sessionId: sessionId, input: json["tool_input"] as? [String: Any] ?? [:], reply: reply)
             } else {
@@ -159,7 +159,7 @@ final class PermissionRequestCenter: ObservableObject {
         stopWatchingIfIdle()
     }
 
-    // MARK: Questions
+    // MARK: 질문
 
     private func holdQuestion(sessionId: String, input: [String: Any], reply: HookReply) {
         releaseQuestion(sessionId)
@@ -177,8 +177,8 @@ final class PermissionRequestCenter: ObservableObject {
         watchTranscripts()
     }
 
-    /// `answers` maps each question's text to its option label, or to a list of labels
-    /// for a multi-select question — Claude Code takes them as the tool's own input.
+    /// `answers`는 각 질문 텍스트를 선택지 라벨에, 다중 선택 질문은 라벨 목록에
+    /// 대응시킨다 — Claude Code는 이를 도구 자체의 입력으로 받는다.
     func answerQuestion(sessionId: String, answers: [String: Any]) {
         if DemoMode.isActive {
             answerableQuestionSessions.remove(sessionId)
@@ -197,7 +197,7 @@ final class PermissionRequestCenter: ObservableObject {
         dropQuestion(sessionId, ifReply: held.reply)
     }
 
-    /// Hands the question back to Claude's own picker without an answer.
+    /// 답 없이 질문을 Claude 자체 선택기로 되돌린다.
     private func releaseQuestion(_ sessionId: String) {
         guard let held = heldQuestions[sessionId] else { return }
         held.reply.send(nil)
@@ -212,11 +212,11 @@ final class PermissionRequestCenter: ObservableObject {
         stopWatchingIfIdle()
     }
 
-    // MARK: Next steps
+    // MARK: 다음 단계
 
-    /// A `Stop` hook that stays behind after the turn (`NextStepHooks`). It is held only
-    /// while the session shows a next-step box with buttons; the answer goes back as the
-    /// hook's output, which wakes the session.
+    /// 턴이 끝난 뒤에도 남아 있는 `Stop` 훅 (`NextStepHooks`). 세션이 버튼이 있는
+    /// 다음 단계 상자를 보여 주는 동안에만 붙들며, 답은
+    /// 훅의 출력으로 돌아가 세션을 깨운다.
     func receiveNextStep(_ body: Data, reply: HookReply) {
         guard AppSettings.shared.experimentalClaudeNextStepAnswers,
               let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
@@ -226,8 +226,8 @@ final class PermissionRequestCenter: ObservableObject {
             return
         }
         Task { [weak self] in
-            // The box is written before the turn's last message, but the transcript watcher
-            // can be a beat behind the hook. The box was waiting for this hook to show.
+            // 상자는 턴의 마지막 메시지보다 먼저 쓰이지만, 트랜스크립트 감시자는
+            // 훅보다 한 박자 늦을 수 있다. 상자는 이 훅이 표시해 주기를 기다리고 있었다.
             for _ in 0..<10 {
                 ClaudeCodeManager.shared.showStagedWrapUp(for: sessionId)
                 if Self.nextStepBox(in: sessionId) != nil {
@@ -261,18 +261,18 @@ final class PermissionRequestCenter: ObservableObject {
         watchTranscripts()
     }
 
-    /// The pick goes to Claude as the hook's output. Claude Code hands it over as a Stop hook
-    /// "blocking error", so the text says what it really is.
+    /// 선택은 훅의 출력으로 Claude에 전달된다. Claude Code는 이를 Stop 훅
+    /// "blocking error"로 넘기므로, 텍스트가 실제로 무엇인지 말해 준다.
     func answerNextStep(sessionId: String, requestId: String, label: String, message: String) {
-        // `--demo`: no hook is held; the script takes the pick and drops its box.
+        // `--demo`: 붙들린 훅이 없다; 스크립트가 선택을 받고 상자를 지운다.
         if DemoMode.isActive {
             answerableNextStepSessions.remove(sessionId)
             DemoDriver.shared.answerNextStep(sessionId: sessionId)
             return
         }
         guard let held = heldNextSteps[sessionId] else { return }
-        // Without a new box the app keeps drawing the answered one, buttons and all (seen
-        // 2026-11-11 with a "no" that led to no work), so Claude is asked to close with one.
+        // 새 상자가 없으면 앱은 답한 상자를 버튼째 계속 그린다 (2026-11-11 작업으로
+        // 이어지지 않은 "no"에서 확인), 그래서 Claude에게 상자로 마무리하라고 요청한다.
         let text = "This is not an error. The user answered your next-step question from ClangNotch, "
             + "the notch app they use to reply without opening this window. "
             + "They picked \"\(label)\"\(message.isEmpty || message == label ? "." : ": \(message)") "
@@ -280,11 +280,11 @@ final class PermissionRequestCenter: ObservableObject {
             + "mcp__ccd_turn__wrap_up as you normally do (the recap alone when nothing is pending) to replace it."
         held.reply.send(Data(text.utf8))
         dropNextStep(sessionId, ifReply: held.reply)
-        // The wake-up is not a user message in the transcript, so the box is cleared here.
+        // 깨우는 것은 트랜스크립트의 사용자 메시지가 아니므로 상자는 여기서 지운다.
         ClaudeCodeManager.shared.dismissInputRequest(id: requestId)
     }
 
-    /// Lets the hook end without waking the session.
+    /// 세션을 깨우지 않고 훅을 끝내게 한다.
     private func releaseNextStep(_ sessionId: String) {
         guard let held = heldNextSteps[sessionId] else { return }
         held.reply.send(nil)
@@ -305,8 +305,8 @@ final class PermissionRequestCenter: ObservableObject {
         }
     }
 
-    /// Claude keeps a hook running after its own dialog was answered; the tool's result in
-    /// the transcript is the sign that the terminal won.
+    /// Claude는 자체 대화상자에 답한 뒤에도 훅을 계속 실행한다; 트랜스크립트의 도구 결과가
+    /// 터미널이 이겼다는 신호다.
     private func watchTranscripts() {
         guard transcriptWatch == nil else { return }
         transcriptWatch = ClaudeCodeManager.shared.objectWillChange
@@ -318,7 +318,7 @@ final class PermissionRequestCenter: ObservableObject {
 
     private func dropAnsweredInTerminal() {
         let states = ClaudeCodeManager.shared.sessionStates
-        // A question answered in Claude's own picker leaves the session's pending list.
+        // Claude 자체 선택기에서 답한 질문은 세션의 대기 목록에서 빠진다.
         for (sessionId, held) in heldQuestions {
             let pending = states[sessionId]?.pendingInputRequests.isEmpty == false
             if pending, !held.seenPending {
@@ -327,7 +327,7 @@ final class PermissionRequestCenter: ObservableObject {
                 releaseQuestion(sessionId)
             }
         }
-        // A box answered in the app, or cleared, is gone from the session.
+        // 앱에서 답했거나 지워진 상자는 세션에서 사라진다.
         for sessionId in heldNextSteps.keys where Self.nextStepBox(in: sessionId) == nil {
             releaseNextStep(sessionId)
         }
@@ -343,7 +343,7 @@ final class PermissionRequestCenter: ObservableObject {
 
     private static func detail(of input: [String: Any]) -> String {
         if let command = input["command"] as? String {
-            // Codex sends apply_patch as the patch itself; its file lines say what changes.
+            // Codex는 apply_patch를 패치 자체로 보낸다; 그 파일 줄이 무엇이 바뀌는지 알려 준다.
             let files = command.split(separator: "\n").compactMap { line -> String? in
                 for prefix in ["*** Add File: ", "*** Update File: ", "*** Delete File: "] where line.hasPrefix(prefix) {
                     return URL(fileURLWithPath: String(line.dropFirst(prefix.count))).lastPathComponent
@@ -360,11 +360,11 @@ final class PermissionRequestCenter: ObservableObject {
     }
 }
 
-// MARK: - Demo
+// MARK: - 데모
 
 extension PermissionRequestCenter {
-    /// `--demo`: the demo's Claude questions and next-step boxes can be answered from the notch,
-    /// as if their hooks were held (the next-step one as with 실험 기능 on).
+    /// `--demo`: 데모의 Claude 질문과 다음 단계 상자는 노치에서 답할 수 있다,
+    /// 훅이 붙들려 있는 것처럼 (다음 단계 쪽은 실험 기능을 켠 것처럼).
     func demoSetAnswerable(_ sessionIds: Set<String>, nextSteps: Set<String> = []) {
         if answerableQuestionSessions != sessionIds { answerableQuestionSessions = sessionIds }
         if answerableNextStepSessions != nextSteps { answerableNextStepSessions = nextSteps }

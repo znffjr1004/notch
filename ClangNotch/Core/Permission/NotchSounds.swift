@@ -1,7 +1,7 @@
 import AppKit
 
-/// The two notch sounds: `done` when a turn finishes, `attention` when a permission request
-/// or a question drops in. Both follow `AppSettings.notchSoundsEnabled` and skip muted sessions.
+/// 노치의 두 소리: 턴이 끝나면 `done`, 권한 요청이나 질문이
+/// 들어오면 `attention`. 둘 다 `AppSettings.notchSoundsEnabled`를 따르고 음소거한 세션은 건너뛴다.
 @MainActor
 enum NotchSounds {
     private static let done = load("done")
@@ -33,7 +33,7 @@ enum NotchSounds {
         sound.play()
     }
 
-    /// Read on demand from the login session, so nothing has to watch lock notifications.
+    /// 로그인 세션에서 필요할 때 읽으므로 잠금 알림을 지켜볼 필요가 없다.
     private static var screenIsLocked: Bool {
         (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
     }

@@ -1,9 +1,9 @@
 import Foundation
 
-/// Which process "세션 종료" may signal: only a local terminal session's own claude process.
+/// "세션 종료"가 신호를 보낼 수 있는 프로세스: 로컬 터미널 세션 자신의 claude 프로세스뿐이다.
 enum SessionTermination {
-    /// Registry `entrypoint` values of a claude process running in a terminal (a plain
-    /// terminal, or Orca's). The desktop app's and the IDE extensions' stay out.
+    /// 터미널에서 도는 claude 프로세스의 레지스트리 `entrypoint` 값(일반 터미널 또는 Orca).
+    /// 데스크톱 앱과 IDE 확장은 제외한다.
     static let terminalEntrypoints: Set<String> = ["cli", "orca"]
 
     static func pid(entrypoint: String?, isRemote: Bool, pid: Int?, ownPid: Int32) -> pid_t? {
@@ -12,37 +12,36 @@ enum SessionTermination {
         return pid_t(pid)
     }
 
-    /// Whether a row's context menu offers "세션 종료" (enabled): a local session whose
-    /// transcript says it runs in a terminal ("orca" reads as `.unknown`). `pid` decides for
-    /// real, from the registry, once it is picked.
+    /// 행의 컨텍스트 메뉴가 "세션 종료"를 제공하는지(활성): transcript상 터미널에서 도는 로컬 세션
+    /// ("orca"는 `.unknown`으로 읽힌다). 실제 판정은 대상을 고른 뒤 레지스트리의 `pid`로 한다.
     static func offersEnd(entrypoint: ClaudeEntrypoint?, isRemote: Bool) -> Bool {
         guard !isRemote, let entrypoint else { return false }
         return entrypoint == .terminal || entrypoint == .unknown
     }
 }
 
-/// How long a terminal session's 세션 줄 stays: while its claude process runs, and after
-/// that until the user has seen how it ended.
+/// 터미널 세션의 세션 줄이 유지되는 기간: claude 프로세스가 도는 동안, 그리고 끝난 뒤
+/// 사용자가 어떻게 끝났는지 확인할 때까지.
 enum SessionRowRetention {
     enum Decision: Equatable { case keep, hide, usual }
 
-    /// `alive` nil: the registry has never been read.
+    /// `alive`가 nil: 레지스트리를 한 번도 읽지 못했다.
     static func decide(alive: Bool?, seenLive: Bool, acknowledged: Bool) -> Decision {
         guard let alive else { return .usual }
         if alive { return .keep }
-        // Never seen in the registry: a host that may not register at all, so a missing
-        // record proves nothing. Its row keeps the usual rules (working/waiting, 5 minutes).
+        // 레지스트리에서 본 적 없음: 아예 등록하지 않을 수도 있는 호스트이므로, 기록이 없다는 것이
+        // 아무것도 증명하지 않는다. 그 행은 평소 규칙(working/waiting, 5분)을 따른다.
         guard seenLive else { return .usual }
-        // ponytail: no cap on ended rows nobody has looked at yet; add a "clear ended" menu
-        // item if headless runs pile up.
+        // ponytail: 아직 아무도 보지 않은 종료 행에는 상한이 없다. headless 실행이 쌓이면 "종료 항목 지우기"
+        // 메뉴 항목을 추가한다.
         return acknowledged ? .hide : .keep
     }
 }
 
-/// "다음 명령까지 숨기기": a hidden session comes back on the first prompt typed after it was hidden.
+/// "다음 명령까지 숨기기": 숨겨진 세션은 숨긴 뒤 처음 입력된 프롬프트에서 돌아온다.
 enum SessionHiding {
-    /// `contentIsText`: a typed prompt's `content` is a string; tool results come as an array.
-    /// `isPrompt`: `displayableUserPrompt` kept it (slash commands and other internal lines don't count).
+    /// `contentIsText`: 입력된 프롬프트의 `content`는 문자열이고, tool result는 배열로 온다.
+    /// `isPrompt`: `displayableUserPrompt`가 남긴 것(슬래시 명령과 그 밖의 내부 줄은 세지 않는다).
     static func revealsHidden(role: String?, contentIsText: Bool, isPrompt: Bool,
                               hiddenAt: Date?, lineDate: Date) -> Bool {
         guard let hiddenAt, role == "user", contentIsText, isPrompt else { return false }

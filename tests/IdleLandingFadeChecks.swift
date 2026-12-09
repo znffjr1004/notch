@@ -2,7 +2,7 @@ import Foundation
 
 @main
 struct IdleLandingFadeChecks {
-    /// y of a cubic Bezier timing curve at time fraction `x`.
+    /// 시간 비율 `x`에서의 3차 베지어 타이밍 곡선의 y.
     static func curve(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double, at x: Double) -> Double {
         var low = 0.0, high = 1.0
         for _ in 0..<60 {
@@ -22,8 +22,8 @@ struct IdleLandingFadeChecks {
         precondition(opacity(closed) == 0 && opacity(closed - 2) == 0, "Gone when it lands")
         precondition(abs(opacity(closed + IdleLandingFade.reach / 2) - 0.5) < 1e-9, "Halfway through the reach, half faded")
 
-        // The panel closing (`notchCloseAnimation`) and a dropdown folding (`dropdownFoldAnimation`),
-        // from 200pt above the closed notch: solid for as long as the surface is still large.
+        // 패널 닫힘(`notchCloseAnimation`)과 드롭다운 접힘(`dropdownFoldAnimation`), 닫힌 노치 위
+        // 200pt에서: 표면이 아직 큰 동안은 계속 불투명하다.
         for (name, x1, y1, x2, y2) in [("close", 0.25, 0.8, 0.35, 1.0), ("fold", 0.4, 0.0, 0.2, 1.0)] {
             var last = 1.0
             for step in 0...100 {

@@ -3,7 +3,7 @@ import SwiftUI
 struct TWorldUsageView: View {
     @ObservedObject private var session = TWorldSession.shared
     @State private var spinning = false
-    /// Nothing publishes when the manual cooldown expires, so the view has to re-evaluate on its own.
+    /// 수동 쿨다운이 끝나도 게시되는 것이 없으므로, 뷰가 스스로 다시 평가해야 한다.
     @State private var now = Date()
     private let accent = Color(red: 0.3, green: 0.85, blue: 0.55)
 
@@ -36,7 +36,7 @@ struct TWorldUsageView: View {
                         .font(.system(size: 10))
                         .foregroundColor(NotchPalette.ink.opacity(0.7))
                 }
-                // Drawn by hand: macOS ProgressView ignores .tint and paints the system accent.
+                // 직접 그린다: macOS ProgressView는 .tint를 무시하고 시스템 강조색으로 칠한다.
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule()
@@ -80,8 +80,8 @@ struct TWorldUsageView: View {
         .background(NotchPalette.ink.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(NotchPalette.ink.opacity(0.1)))
         .task {
-            // Speed shows this only on the configured SSID; the menu bar popover shows it whenever
-            // connected. Either way the session's 10-minute cooldown bounds the traffic.
+            // Speed는 설정된 SSID에서만 이것을 보여 주고, 메뉴 막대 팝오버는 연결되어 있으면 항상
+            // 보여 준다. 어느 쪽이든 세션의 10분 쿨다운이 트래픽을 제한한다.
             while !Task.isCancelled {
                 await session.refresh()
                 now = Date()
@@ -90,7 +90,7 @@ struct TWorldUsageView: View {
         }
     }
 
-    /// The shared pool's size changes month to month, so warn by share left, not by GB.
+    /// 공유 풀의 크기는 달마다 바뀌므로, GB가 아니라 남은 비율로 경고한다.
     private func remainingColor(_ fraction: Double) -> Color {
         if fraction <= 0.2 { return .red }
         if fraction <= 0.4 { return .yellow }
@@ -107,7 +107,7 @@ struct TWorldUsageView: View {
         Task {
             withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: false)) { spinning = true }
             await session.refresh(force: true)
-            // The query itself takes about half a second, too short to read as feedback.
+            // 쿼리 자체는 0.5초쯤 걸려, 피드백으로 읽히기엔 너무 짧다.
             try? await Task.sleep(for: .milliseconds(400))
             withAnimation(.linear(duration: 0.2)) { spinning = false }
         }
@@ -127,7 +127,7 @@ struct TWorldSettingsView: View {
                             "For SKT (Korea) subscribers. Reads how much of the data your plan lets you share (통합공유 데이터) is left from T world every 10 min, shown in the menu bar popover while connected to the hotspot below"),
                           isOn: $settings.enableTWorld)
                 .onChange(of: settings.enableTWorld) { _, _ in Task { await session.syncWithSettings() } }
-            // Tethering detection reads the same SSID, so it stays editable with the switch off.
+            // 테더링 감지도 같은 SSID를 읽으므로, 스위치가 꺼져 있어도 편집할 수 있다.
             TextField(L("아이폰 핫스팟 SSID", "iPhone hotspot SSID"), text: $settings.tworldHotspotSSID)
             Text(L("맥이 이 이름의 Wi-Fi(아이폰 개인용 핫스팟)에 연결되면 테더링 중으로 봄. 잔량 표시와 아래 테더링 장소 알림이 함께 씀",
                    "The Mac counts as tethering while it is on the Wi-Fi with this name (the iPhone's Personal Hotspot). Used by the balance and by the tethering place alerts below"))

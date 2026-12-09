@@ -26,8 +26,8 @@ struct AudioMixerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Shown only when an app holds the mic *and* output is Bluetooth — lowering a tapped
-    /// app's volume can stutter the call. We warn but never lock; the user decides.
+    /// 앱이 마이크를 쓰고 *그리고* 출력이 블루투스일 때만 보인다. 탭한 앱의 볼륨을 낮추면
+    /// 통화가 끊길 수 있다. 경고만 하고 잠그지는 않는다. 결정은 사용자가 한다.
     private func micWarningBanner(_ app: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "mic.fill")
@@ -80,16 +80,16 @@ private struct AppVolumeRow: View {
         .padding(.horizontal, 10).padding(.vertical, 6)
         .notchCard(cornerRadius: 8)
         .padding(.horizontal, 4)
-        // Reflect external refreshes (app list re-poll keeps the model gain authoritative).
+        // 외부 갱신을 반영한다(앱 목록을 다시 조회해도 모델 게인이 우선한다).
         .onChange(of: app.gain) { _, newValue in
             if abs(newValue - gain) > 0.001 { gain = newValue }
         }
     }
 }
 
-/// Sapphire's pill slider: the app name and % sit inside the track, and the part under
-/// the fill is redrawn dark so the text flips colour exactly where the fill ends. Drag or
-/// click anywhere on it; the gain is applied when the finger lifts, as the old Slider did.
+/// Sapphire의 알약 슬라이더: 앱 이름과 %가 트랙 안에 있고, 채움 아래 부분은 어둡게 다시 그려
+/// 글자 색이 채움이 끝나는 정확한 지점에서 뒤집힌다. 어디든 드래그하거나 클릭한다. 게인은
+/// 예전 Slider처럼 손가락을 뗄 때 적용된다.
 private struct VolumePill: View {
     let name: String
     @Binding var gain: Float

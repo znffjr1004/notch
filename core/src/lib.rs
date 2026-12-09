@@ -4,12 +4,7 @@ mod shelf;
 
 use std::path::Path;
 
-#[uniffi::export]
-pub fn core_greeting(name: String) -> String {
-    format!("notch-core {}: hello, {}", env!("CARGO_PKG_VERSION"), name)
-}
-
-/// One path on the file shelf, and whether a file is still there.
+/// 파일 선반의 경로 하나와, 파일이 아직 있는지 여부.
 #[derive(Debug, PartialEq, uniffi::Record)]
 pub struct ShelfEntry {
     pub path: String,
@@ -53,8 +48,8 @@ fn update(store: &str, change: impl FnOnce(Vec<String>) -> Vec<String>) -> Resul
     Ok(entries(list))
 }
 
-/// The shelf saved at `store` (one path per line), newest first. Each lookup touches the disk:
-/// ponytail: a path on an unreachable network volume can stall this; move it off the main thread if that bites.
+/// `store`에 저장된 선반(한 줄에 경로 하나), 최신순. 조회할 때마다 디스크에 닿는다:
+/// ponytail: 연결할 수 없는 네트워크 볼륨의 경로는 이를 멈추게 할 수 있다. 문제가 되면 메인 스레드 밖으로 옮긴다.
 #[uniffi::export]
 pub fn shelf_list(store: String) -> Vec<ShelfEntry> {
     entries(shelf::load(Path::new(&store)))
@@ -80,19 +75,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn core_greeting_with_korean_name_keeps_utf8() {
-        assert_eq!(
-            core_greeting("노치 🎵".into()),
-            format!("notch-core {}: hello, 노치 🎵", env!("CARGO_PKG_VERSION"))
-        );
-    }
-
-    #[test]
-    fn core_greeting_with_empty_name_keeps_trailing_space() {
-        assert!(core_greeting(String::new()).ends_with("hello, "));
-    }
-
-    #[test]
     fn shelf_list_reports_exists() {
         let folder = std::env::temp_dir().join(format!("notch-core-lib-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -114,7 +96,7 @@ mod tests {
 
     #[test]
     fn shelf_add_unwritable_store_returns_io_error() {
-        // A folder can't be made under /dev/null, so saving fails.
+        // /dev/null 아래에는 폴더를 만들 수 없으므로 저장이 실패한다.
         let result = shelf_add("/dev/null/notch/shelf.txt".into(), vec!["/a".into()]);
         assert!(matches!(result, Err(ShelfError::Io { .. })));
     }

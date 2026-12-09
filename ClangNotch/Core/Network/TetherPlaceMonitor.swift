@@ -1,6 +1,6 @@
 // TetherPlaceMonitor.swift
-// Nags from the notch while the Mac is on the iPhone hotspot at a saved place
-// (home, work…) — somewhere real Wi-Fi exists and mobile data is being burned.
+// Mac 이 저장된 장소(집, 회사…)의 iPhone 핫스팟에 붙어 있는 동안 노치가 잔소리한다 — 진짜 Wi-Fi 가 있는 곳에서
+// 모바일 데이터를 태우고 있는 것이다.
 
 import AppKit
 import CoreLocation
@@ -15,7 +15,7 @@ struct TetherPlace: Identifiable, Codable, Equatable {
     var radius: Double = 200
 }
 
-/// A new value per detection, so the notch fires even when the place is unchanged.
+/// 감지할 때마다 새 값이므로, 장소가 같아도 노치가 알린다.
 struct TetherAlert: Equatable {
     let id = UUID()
     let placeName: String
@@ -29,12 +29,10 @@ final class TetherPlaceMonitor: NSObject, ObservableObject {
         didSet { save() }
     }
     @Published private(set) var alert: TetherAlert?
-    /// The saved place the Mac is tethering at right now; stays set until tethering ends,
-    /// so the warning survives a missed notch alert.
+    /// Mac 이 지금 테더링 중인 저장된 장소. 테더링이 끝날 때까지 유지되므로, 노치 알림을 놓쳐도 경고가 남는다.
     @Published private(set) var activePlaceName: String?
-    /// Whole minutes tethering at the current place, for the closed notch's "집 · 12분". Counted
-    /// from when this app judged the Mac to be there — arriving home already on the hotspot
-    /// starts from 0, not from the start of the connection — and from 0 after an app relaunch.
+    /// 현재 장소에서 테더링한 총 분(分), 닫힌 노치의 "집 · 12분" 용. 이 앱이 Mac 이 거기 있다고 판단한 때부터 센다 — 이미
+    /// 핫스팟에 붙은 채로 집에 도착하면 연결이 시작된 때가 아니라 0 에서 시작하고, 앱을 다시 실행해도 0 에서 시작한다.
     @Published private(set) var connectedMinutes = 0
     private var placeSince: Date?
 
@@ -50,19 +48,19 @@ final class TetherPlaceMonitor: NSObject, ObservableObject {
     @Published private(set) var isLocating = false
     @Published private(set) var lastError: String?
 
-    /// The fallback timer's pace (a new connection itself arrives through `pathMonitor`); the
-    /// location fix and the alert repeat on the slower cadence while tethering lasts.
+    /// 대체 타이머의 간격(새 연결 자체는 `pathMonitor` 로 온다). 위치 확인과 알림은 테더링이 이어지는 동안 더 느린 주기로
+    /// 반복한다.
     private let pollInterval: TimeInterval = 60
     private let alertInterval: TimeInterval = 10 * 60
-    /// Leaving a place on the same hotspot changes nothing on the network, so only a location
-    /// check notices it. While warning at a place, check this often; the alert keeps its pace.
+    /// 같은 핫스팟에서 장소를 떠나도 네트워크에는 아무 변화가 없으므로 위치 확인만이 알아챈다. 한 장소에서 경고하는 동안에는
+    /// 이 간격으로 확인한다. 알림은 제 주기를 유지한다.
     private let placeRecheckInterval: TimeInterval = 2 * 60
     private var lastAlert: Date?
     private static let storageKey = "tetherPlaces"
 
     private let location = CLLocationManager()
-    /// Network changes (hotspot ↔ Wi-Fi) arrive here the moment they happen; the timer is
-    /// only the fallback. The OS wakes us on a change, so this costs nothing while idle.
+    /// 네트워크 변화(핫스팟 ↔ Wi-Fi)는 일어나는 즉시 여기로 온다. 타이머는 대체일 뿐이다. 변화가 있을 때 OS 가 우리를
+    /// 깨우므로, 유휴 시에는 비용이 없다.
     private let pathMonitor = NWPathMonitor()
     private var timer: Timer?
     private var lastCheck: Date?
@@ -79,8 +77,8 @@ final class TetherPlaceMonitor: NSObject, ObservableObject {
         }
     }
 
-    /// Called at launch — the alert has to fire without any tab being open.
-    /// `--demo --demo-scene tether`: tethering at a saved place, with no location or network read.
+    /// 실행할 때 호출된다 — 알림이 어떤 탭도 열려 있지 않아도 울려야 한다.
+    /// `--demo --demo-scene tether`: 위치나 네트워크를 읽지 않고, 저장된 장소에서 테더링 중인 상태.
     func demoTether(place: String) {
         activePlaceName = place
         connectedMinutes = 12
@@ -88,7 +86,7 @@ final class TetherPlaceMonitor: NSObject, ObservableObject {
     }
 
     func start() {
-        // The demo reads no location or network; `demoTether` sets what it shows.
+        // 데모는 위치나 네트워크를 읽지 않는다. `demoTether` 가 보여 줄 것을 정한다.
         guard timer == nil, !DemoMode.isActive else { return }
         timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -97,8 +95,8 @@ final class TetherPlaceMonitor: NSObject, ObservableObject {
             Task { @MainActor in self?.tick() }
         }
         pathMonitor.start(queue: .main)
-        // Sleeping at one place and waking at another can keep the same hotspot connection,
-        // so the last verdict can't stand until the next 10-minute check.
+        // 한 장소에서 잠들고 다른 장소에서 깨어나도 같은 핫스팟 연결이 유지될 수 있으므로, 직전 판정을 다음 10분 확인까지
+        // 그대로 둘 수 없다.
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -131,7 +129,7 @@ final class TetherPlaceMonitor: NSObject, ObservableObject {
         recheck()
     }
 
-    /// The place list changed while tethering — judge it now, not at the next 10-minute check.
+    /// 테더링 중에 장소 목록이 바뀌었다 — 다음 10분 확인이 아니라 지금 판정한다.
     private func recheck() {
         lastCheck = nil
         tick()
@@ -148,7 +146,7 @@ final class TetherPlaceMonitor: NSObject, ObservableObject {
             return
         }
         guard isOnHotspot else {
-            // Off the hotspot: the next connection alerts right away.
+            // 핫스팟에서 벗어났다: 다음 연결은 곧바로 알린다.
             lastCheck = nil
             setActivePlace(nil)
             return
@@ -164,9 +162,9 @@ final class TetherPlaceMonitor: NSObject, ObservableObject {
         requestFreshFix()
     }
 
-    /// `requestLocation()` hands back whatever fix locationd has cached, and after a wake that
-    /// is where the Mac last was — home, while it is now somewhere else. Updates run until a
-    /// fresh fix arrives (`handleFix` skips the cached one), or the timeout gives up.
+    /// `requestLocation()` 은 locationd 가 캐시한 위치를 그대로 돌려주는데, 깨어난 직후에는 그것이 Mac 이 마지막에 있던
+    /// 곳이다 — 지금은 다른 곳인데 집으로 나온다. 새 위치가 올 때까지(`handleFix` 가 캐시된 것을 건너뛴다) 또는 타임아웃이
+    /// 포기할 때까지 업데이트가 이어진다.
     private func requestFreshFix() {
         location.startUpdatingLocation()
         fixTimeoutTask?.cancel()
@@ -191,8 +189,8 @@ final class TetherPlaceMonitor: NSObject, ObservableObject {
             places.append(TetherPlace(name: name, latitude: coordinate.latitude, longitude: coordinate.longitude))
             pendingPlaceName = nil
             isLocating = false
-            // Adding the place you're tethering at should warn right away. This fix is where
-            // you stand, so judge it now instead of waiting for the next 10-minute check.
+            // 지금 테더링 중인 장소를 추가하면 곧바로 경고해야 한다. 이 위치는 지금 서 있는 곳이므로, 다음 10분 확인을 기다리지
+            // 말고 바로 판정한다.
             if isOnHotspot {
                 lastCheck = Date()
                 awaitingCheck = true
@@ -201,13 +199,13 @@ final class TetherPlaceMonitor: NSObject, ObservableObject {
         if awaitingCheck {
             awaitingCheck = false
             let here = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-            // The hotspot can drop while the fix is on its way.
+            // 위치를 기다리는 동안 핫스팟이 끊길 수 있다.
             let place = isOnHotspot ? places.first(where: {
                 here.distance(from: CLLocation(latitude: $0.latitude, longitude: $0.longitude)) <= $0.radius
             }) : nil
             let previousPlaceName = activePlaceName
             setActivePlace(place?.name)
-            // A new place alerts at once; staying put repeats it only every `alertInterval`.
+            // 새 장소는 즉시 알리고, 같은 곳에 머물면 `alertInterval` 마다만 반복한다.
             if let place, place.name != previousPlaceName
                 || lastAlert.map({ Date().timeIntervalSince($0) >= alertInterval }) ?? true {
                 lastAlert = Date()
@@ -216,7 +214,7 @@ final class TetherPlaceMonitor: NSObject, ObservableObject {
         }
     }
 
-    /// Only publishes real changes — the menu bar redraws its icon on every emission.
+    /// 실제로 바뀐 것만 발행한다 — 메뉴 막대는 발행될 때마다 아이콘을 다시 그린다.
     private func setActivePlace(_ name: String?) {
         guard activePlaceName != name else { return }
         activePlaceName = name
@@ -230,7 +228,7 @@ final class TetherPlaceMonitor: NSObject, ObservableObject {
             lastError = L("현재 위치를 받지 못했습니다. 잠시 후 다시 시도하세요.", "Couldn't get the current location. Try again shortly.")
         }
         if awaitingCheck {
-            // Unconfirmed is not "still at the place": drop the warning until the next check.
+            // 확인되지 않았다고 해서 "아직 그 장소"인 것은 아니다: 다음 확인까지 경고를 내린다.
             setActivePlace(nil)
         }
         pendingPlaceName = nil
@@ -251,7 +249,7 @@ extension TetherPlaceMonitor: CLLocationManagerDelegate {
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        // Updates keep trying after this one; the timeout decides when to give up.
+        // 이번 것 뒤에도 업데이트는 계속 시도한다. 타임아웃이 포기 시점을 정한다.
         if (error as? CLError)?.code == .locationUnknown { return }
         Task { @MainActor in self.handleFailure() }
     }

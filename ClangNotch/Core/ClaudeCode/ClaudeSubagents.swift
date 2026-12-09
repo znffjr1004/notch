@@ -1,13 +1,12 @@
 import Foundation
 
-/// Reads the subagents a Claude session is running from their own files. An Agent tool
-/// call's work is not in the session's transcript: it goes to
-/// `<conversation>/subagents/agent-<id>.jsonl`, with `agent-<id>.meta.json` beside it
-/// (`description`, `agentType`, and `finished` once it has ended).
+/// Claude 세션이 실행 중인 서브에이전트를 그들 자신의 파일에서 읽는다. Agent 도구 호출의 작업은
+/// 세션 transcript에 없고 `<conversation>/subagents/agent-<id>.jsonl`로 간다. 옆에
+/// `agent-<id>.meta.json`이 있다(`description`, `agentType`, 끝나면 `finished`).
 enum ClaudeSubagents {
-    /// Subagents in `directory` that have not finished, oldest first. One whose transcript
-    /// has been silent for `quietLimit` is left out: a subagent that was stopped never gets
-    /// `finished`, and it would otherwise stay listed for good.
+    /// `directory` 안에서 아직 끝나지 않은 서브에이전트, 오래된 순. transcript가 `quietLimit` 동안
+    /// 조용했던 것은 뺀다. 중단된 서브에이전트는 `finished`가 절대 붙지 않아서, 그대로 두면
+    /// 영영 목록에 남기 때문이다.
     static func unfinished(in directory: URL, quietLimit: TimeInterval) -> [ClaudeSubagent] {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .creationDateKey]
         guard let files = try? FileManager.default.contentsOfDirectory(
@@ -36,8 +35,8 @@ enum ClaudeSubagents {
         return found.sorted { ($0.started, $0.subagent.id) < ($1.started, $1.subagent.id) }.map(\.subagent)
     }
 
-    /// The tool a subagent is running: the last tool_use in its transcript's tail that has
-    /// no result yet. The tail is enough, since nothing is written while a tool runs.
+    /// 서브에이전트가 실행 중인 도구: transcript 끝부분에서 아직 결과가 없는 마지막 tool_use.
+    /// 도구가 도는 동안에는 아무것도 기록되지 않으므로 끝부분이면 충분하다.
     private static func runningTool(in transcript: URL) -> ClaudeToolExecution? {
         guard let handle = try? FileHandle(forReadingFrom: transcript) else { return nil }
         defer { try? handle.close() }
@@ -49,8 +48,8 @@ enum ClaudeSubagents {
 
         var running: [ClaudeToolExecution] = []
         for line in data.split(separator: 0x0A) {
-            // Only transcript messages with a tool block. The request dumps are the big lines,
-            // replay earlier tool_use blocks, and are told by how they begin without parsing.
+            // tool 블록이 있는 transcript 메시지만 본다. 큰 줄은 요청 덤프이고 앞선 tool_use 블록을
+            // 다시 재생하는데, 파싱 없이 줄의 시작 모양으로 가려낸다.
             guard !line.starts(with: requestDump), line.range(of: toolBlock) != nil,
                   let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   let type = json["type"] as? String, type == "assistant" || type == "user",
@@ -59,7 +58,7 @@ enum ClaudeSubagents {
                 switch block["type"] as? String {
                 case "tool_use":
                     guard let id = block["id"] as? String, let name = block["name"] as? String else { continue }
-                    // The line's own time, so the same tool reads the same on every scan.
+                    // 줄 자신의 시각을 쓴다. 그래야 같은 도구가 스캔마다 똑같이 읽힌다.
                     let started = (json["timestamp"] as? String).flatMap { timestamps.date(from: $0) } ?? .distantPast
                     var tool = ClaudeToolExecution(id: id, toolName: name,
                                                    argument: ClaudeToolExecution.argument(from: block["input"]),

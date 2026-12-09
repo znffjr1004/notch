@@ -1,9 +1,9 @@
 import Foundation
 
-/// Copies the JSON Claude Code feeds the user's status line to `/claude-hook`, for the one
-/// thing its JSONL never says: the session's real context window (`context_window_size`,
-/// 200k or 1M). The user's own status line command keeps running after it, unchanged.
-/// Without a status line nothing is installed — adding one would replace Claude's footer hints.
+/// Claude Code가 사용자의 상태 줄에 넘기는 JSON을 `/claude-hook`으로 복사한다. JSONL이 알려주지
+/// 않는 단 하나, 세션의 실제 컨텍스트 윈도우(`context_window_size`, 200k 또는 1M)를 얻기 위해서다.
+/// 사용자의 상태 줄 명령은 그 뒤에 변경 없이 계속 실행된다. 상태 줄이 없으면 아무것도 설치하지
+/// 않는다. 새로 추가하면 Claude의 푸터 힌트를 대체하게 되기 때문이다.
 enum StatuslineBridge {
     static let marker = ": ClangNotch statusline;"
 
@@ -18,7 +18,7 @@ enum StatuslineBridge {
               statusLine["type"] as? String == "command",
               var command = statusLine["command"] as? String else { return }
 
-        // Already wrapped (perhaps for another port): unwrap back to the user's command first.
+        // 이미 감싸져 있음(다른 포트용일 수 있음): 먼저 사용자의 명령으로 되돌려 푼다.
         if command.hasPrefix(marker), let range = command.range(of: "& printf '%s' \"$input\" | ") {
             command = String(command[range.upperBound...])
         }

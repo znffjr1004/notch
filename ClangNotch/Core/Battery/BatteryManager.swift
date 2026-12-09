@@ -8,7 +8,7 @@ struct BatteryPart: Equatable, Codable {
     let label: String   // "L" / "R" / "케이스"
     let percent: Int
 
-    /// `label` doubles as a stored key ("케이스"), so translate only for display.
+    /// `label`은 저장 키("케이스")로도 쓰이므로 번역은 표시할 때만 한다.
     var displayLabel: String { label == "케이스" ? L("케이스", "Case") : label }
 }
 
@@ -152,7 +152,7 @@ final class BatteryManager: ObservableObject {
                         AirPodsDropdown.shared.headsetConnected(address: address, name: device.name ?? address)
                     }
                 case .disconnection:
-                    // Lid closed on the buds: fold their card now.
+                    // 버드 위로 뚜껑이 닫혔다: 지금 그 카드를 접는다.
                     AirPodsDropdown.shared.caseClosed(address: address)
                     AirPodsLidWatcher.shared.forget(address: address)
                 case .knownConnection:
@@ -168,7 +168,7 @@ final class BatteryManager: ObservableObject {
         }
     }
 
-    /// Class of device Audio (0x04) with minor Headset, Hands-free or Headphones: no speakers or car kits.
+    /// 기기 클래스가 Audio(0x04)이고 보조 클래스가 Headset, Hands-free, Headphones인 경우: 스피커나 카 키트는 제외한다.
     private static func isHeadset(_ device: IOBluetoothDevice) -> Bool {
         device.deviceClassMajor == 0x04 && [0x01, 0x02, 0x06].contains(device.deviceClassMinor)
     }
@@ -284,11 +284,11 @@ final class BatteryManager: ObservableObject {
         rearmLowBatteryBadge()
     }
 
-    /// iPhone·iPad levels come from Homebrew's libimobiledevice; without it they just don't show.
+    /// iPhone·iPad 잔량은 Homebrew의 libimobiledevice에서 가져온다. 없으면 표시되지 않는다.
     static var hasIOSTools: Bool { Collector.tool("idevice_id") != nil && Collector.tool("ideviceinfo") != nil }
 
-    /// 아이폰 도구 줄's button: Homebrew (if missing) and libimobiledevice in a Terminal window.
-    /// A `.command` file opens in Terminal without asking for Automation permission.
+    /// 아이폰 도구 줄의 버튼: Homebrew(없으면)와 libimobiledevice를 Terminal 창에서 설치한다.
+    /// `.command` 파일은 Automation 권한을 묻지 않고 Terminal에서 열린다.
     static func installIOSTools() {
         let script = """
         #!/bin/zsh
@@ -316,7 +316,7 @@ final class BatteryManager: ObservableObject {
         return AppSettings.shared.closedBatteryPriorityIDs.split(separator: "\n").map(String.init)
     }
 
-    /// `--demo`: the 닫힌 노치 순위 in place of the saved one (which names this Mac's devices).
+    /// `--demo`: 저장된 순위(이 Mac의 기기 이름이 들어 있다) 대신 쓰는 닫힌 노치 순위.
     @Published var demoPriorityIDs: [String] = []
 
     /// 순위 기기 중 지금 부족한 것, 순위 순. 충전 중이면 곧 회복되므로 제외한다(알림과 같은 기준).
@@ -593,7 +593,7 @@ private enum Collector {
                   let max = desc[kIOPSMaxCapacityKey] as? Int, max > 0
             else { continue }
             let charging = desc[kIOPSIsChargingKey] as? Bool ?? false
-            // -1 while macOS is still estimating.
+            // macOS가 아직 추정하는 중이면 -1.
             let minutes = desc[charging ? kIOPSTimeToFullChargeKey : kIOPSTimeToEmptyKey] as? Int ?? -1
             return [BatteryDevice(
                 id: "mac", name: "MacBook", symbol: "macbook",
@@ -649,14 +649,14 @@ private enum Collector {
 
     // MARK: 블루투스 액세서리 (IOPS)
 
-    /// Third-party headsets and keyboards (B&W Px8, NuPhy Kick75) report their level only as an
-    /// IOPS "Accessory Source" that bluetoothd publishes from the device's own reports. The
-    /// Batteries widget and `pmset -g accps` read the same list; IOBluetooth and system_profiler
-    /// don't carry it. Its changes arrive through the IOPS notification the fast path listens to.
-    /// Apple's are skipped (IOBluetooth has them by address, which the AirPods card keys on), and
-    /// so is any device IOBluetooth already returned under the same name.
+    /// 서드파티 헤드셋과 키보드(B&W Px8, NuPhy Kick75)는 잔량을 IOPS "Accessory Source"로만
+    /// 보고하며, 이는 bluetoothd가 기기 자체의 보고를 바탕으로 게시한다.
+    /// Batteries 위젯과 `pmset -g accps`도 같은 목록을 읽으며, IOBluetooth와 system_profiler는
+    /// 여기에 담지 않는다. 변경 사항은 빠른 경로가 듣는 IOPS 알림으로 들어온다.
+    /// Apple 기기는 건너뛰며(IOBluetooth가 주소로 갖고 있고, AirPods 카드가 그 주소를 키로 쓴다),
+    /// IOBluetooth가 이미 같은 이름으로 돌려준 기기도 건너뛴다.
     static func accessories(skipping bluetooth: [BatteryDevice]) -> [BatteryDevice] {
-        // 4 lists accessories too; IOPSCopyPowerSourcesInfo gives only the Mac's own battery.
+        // 4는 액세서리도 나열한다. IOPSCopyPowerSourcesInfo는 Mac 자체 배터리만 준다.
         guard let info = IOPSCopyPowerSourcesByType(4)?.takeRetainedValue(),
               let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef]
         else { return [] }
@@ -754,7 +754,7 @@ private enum Collector {
     private static func symbol(for device: IOBluetoothDevice, b: BTBatteryDevice) -> String {
         if AirPodsArt.kind(for: b.productID) != nil { return AirPodsArt.deviceSymbol(for: b.productID) }
         switch device.deviceClassMajor {
-        case 4:  return "headphones"                        // Audio
+        case 4:  return "headphones"                        // 오디오
         case 5:  return device.deviceClassMinor == 1 ? "keyboard" : "magicmouse"
         default: return "questionmark.circle"
         }
@@ -896,22 +896,22 @@ private final class BluetoothEvents: NSObject {
     }
 }
 
-/// IOKit SPI behind `pmset -g accps`: power sources of a kind, accessories included for 4.
+/// `pmset -g accps` 뒤에 있는 IOKit SPI: 종류별 전원 소스이며, 4는 액세서리를 포함한다.
 @_silgen_name("IOPSCopyPowerSourcesByType")
 private func IOPSCopyPowerSourcesByType(_ type: Int32) -> Unmanaged<CFTypeRef>?
 
-// MARK: - Demo
+// MARK: - 데모
 
 extension BatteryManager {
-    /// `--demo`: made-up devices in place of this Mac's own (and its cached ones).
+    /// `--demo`: 이 Mac 자체의 기기(와 캐시된 기기) 대신 쓰는 가상의 기기.
     func demoApply(_ devices: [BatteryDevice]) {
         self.devices = devices
         lastUpdated = Date()
     }
 }
 
-/// Battery alerts show as banners even while ClangNotch is the active app; with no delegate
-/// macOS keeps them quiet then. The center holds its delegate weakly, so it lives here.
+/// 배터리 알림은 ClangNotch가 활성 앱일 때도 배너로 표시된다. 델리게이트가 없으면
+/// macOS는 그때 알림을 조용히 둔다. 센터는 델리게이트를 약하게 참조하므로 여기에 둔다.
 private final class BannerWhileActive: NSObject, UNUserNotificationCenterDelegate {
     static let shared = BannerWhileActive()
     func userNotificationCenter(_ center: UNUserNotificationCenter,

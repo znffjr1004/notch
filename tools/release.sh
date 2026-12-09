@@ -1,15 +1,15 @@
 #!/bin/bash
-# Builds a notarized ClangNotch release at ~/Desktop/ClangNotch/ClangNotch.dmg (or $OUT).
+# 공증된 ClangNotch 릴리스를 ~/Desktop/ClangNotch/ClangNotch.dmg에 만든다($OUT으로 변경 가능).
 #
-# Needs, once:
-#   - a "Developer ID Application" certificate in the keychain (Apple Developer Program;
+# 한 번만 필요한 것:
+#   - 키체인의 "Developer ID Application" 인증서(Apple Developer Program;
 #     Xcode > Settings > Accounts > Manage Certificates > + > Developer ID Application)
-#   - notarytool credentials stored under the profile "clangnotch" (or $NOTARY_PROFILE):
+#   - "clangnotch" 프로필(또는 $NOTARY_PROFILE) 아래 저장된 notarytool 자격 증명:
 #       xcrun notarytool store-credentials clangnotch --apple-id <Apple ID> --team-id <team ID>
 #
-# The version comes from the project (MARKETING_VERSION / CURRENT_PROJECT_VERSION); bump it
-# before running. The app and the disk image are each notarized and stapled, so the app
-# opens without a warning even offline and the in-app updater accepts it.
+# 버전은 프로젝트(MARKETING_VERSION / CURRENT_PROJECT_VERSION)에서 가져오므로 실행 전에
+# 올려 둔다. 앱과 디스크 이미지는 각각 공증하고 스테이플링하므로, 앱은 오프라인에서도
+# 경고 없이 열리고 앱 내 업데이터가 받아들인다.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,7 +22,7 @@ if [ -z "$identity_line" ]; then
     exit 1
 fi
 identity=$(sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' <<<"$identity_line")
-# By hash: two certificates with one name (a renewal) make the name ambiguous to codesign.
+# 해시로 지정한다: 같은 이름의 인증서가 둘(갱신) 있으면 codesign에서 이름이 모호해진다.
 identity_hash=$(awk '{print $2}' <<<"$identity_line")
 team=$(sed -n 's/.*(\([A-Z0-9]*\))$/\1/p' <<<"$identity")
 if ! xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
@@ -37,7 +37,7 @@ for check in "$ROOT"/tests/*.py; do
 done
 
 work=$(mktemp -d)
-# The app copies in here get registered with LaunchServices; take them out with the folder.
+# 여기에 만든 앱 복사본은 LaunchServices에 등록된다. 폴더를 지울 때 함께 없앤다.
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 cleanup() {
     find "$work" -name "*.app" -type d -prune -exec "$lsregister" -u {} \; 2>/dev/null || true
@@ -45,8 +45,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The status says how it went: notarytool can exit 0 for a rejected submission, and
-# non-zero for one whose log is still worth reading.
+# 상태가 어떻게 끝났는지 알려 준다: notarytool은 거부된 제출에도 0으로 종료할 수 있고,
+# 로그를 볼 가치가 있는 제출에는 0이 아닌 값으로 종료할 수 있다.
 notarize() {
     local result status id
     result=$(xcrun notarytool submit "$1" --keychain-profile "$PROFILE" --wait --output-format json) || true
@@ -61,8 +61,8 @@ notarize() {
     echo "Notarized: $(basename "$1")"
 }
 
-# Derived data inside the work folder: the archive's intermediates hold a copy of the app that
-# LaunchServices registers, and in the shared DerivedData it outlived the run.
+# 파생 데이터를 작업 폴더 안에 둔다: 아카이브 중간 산출물에 LaunchServices가 등록하는 앱
+# 복사본이 들어 있는데, 공유 DerivedData에서는 실행이 끝난 뒤에도 남았다.
 xcodebuild -project "$ROOT/ClangNotch.xcodeproj" -scheme ClangNotch -configuration Release \
     -archivePath "$work/ClangNotch.xcarchive" -derivedDataPath "$work/dd" DEVELOPMENT_TEAM="$team" \
     -allowProvisioningUpdates -quiet archive
@@ -78,7 +78,7 @@ cat > "$work/export.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-# Re-signs with the Developer ID, a secure timestamp and no get-task-allow.
+# Developer ID, 보안 타임스탬프, get-task-allow 없음으로 다시 서명한다.
 xcodebuild -exportArchive -archivePath "$work/ClangNotch.xcarchive" -exportPath "$work/export" \
     -exportOptionsPlist "$work/export.plist" -allowProvisioningUpdates -quiet
 app="$work/export/ClangNotch.app"
@@ -87,8 +87,8 @@ ditto -c -k --keepParent "$app" "$work/ClangNotch.zip"
 notarize "$work/ClangNotch.zip"
 xcrun stapler staple -q "$app"
 
-# Made in the work folder and moved out only once it passes, so a failed run never leaves
-# an unnotarized image under the release's name.
+# 작업 폴더에서 만들고 통과한 뒤에만 옮겨, 실패한 실행이 공증되지 않은 이미지를
+# 릴리스 이름으로 남기지 않게 한다.
 image="$work/ClangNotch.dmg"
 mkdir "$work/dmg"
 ditto "$app" "$work/dmg/ClangNotch.app"

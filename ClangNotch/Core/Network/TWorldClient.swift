@@ -28,7 +28,7 @@ struct TWorldBalance: Equatable {
         }
         let sharing = (result.spclData + result.gnrlData).filter { $0.skipNm.hasPrefix("통합공유 데이터") }
         guard sharing.count == 1, let item = sharing.first else { throw TWorldError.noSharingBalance }
-        // T world's unit 140 is KiB; its UI calls 1024 MiB one GB.
+        // T world 의 단위 140 은 KiB 이고, UI 는 1024 MiB 를 1 GB 라고 부른다.
         guard item.unit == "140", let total = Double(item.total), let used = Double(item.used),
               let remaining = Double(item.remained),
               total.isFinite, used.isFinite, remaining.isFinite,
@@ -72,7 +72,7 @@ enum TWorldError: LocalizedError {
     }
 }
 
-/// Native HTTP only. No web view, JavaScript, Safari automation or password is needed here.
+/// 네이티브 HTTP 만. 여기서는 웹 뷰, JavaScript, Safari 자동화, 비밀번호가 필요 없다.
 final class TWorldClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     static let balanceURL = URL(string: "https://www.tworld.co.kr/core-balance/v1/balances")!
     static let pageURL = URL(string: "https://www.tworld.co.kr/web/myt-data/balance")!
@@ -85,11 +85,11 @@ final class TWorldClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable 
         super.init()
     }
 
-    /// `headers` are whatever the T world page itself sent to this endpoint the last time
-    /// a WebView saw it (captured by `TWorldHeaderCapture`): since 2026-09-23 the API rejects
-    /// requests without `T-SvcMgmtNum` and `T-DubScrbInfo`, values only the page knows.
+    /// `headers` 는 T world 페이지 자신이 이 엔드포인트로 마지막에 보낸, WebView 가 본 그대로의 값이다
+    /// (`TWorldHeaderCapture` 가 가로챈다): 2026-09-23 부터 API 는 `T-SvcMgmtNum` 과 `T-DubScrbInfo` 가 없는 요청을
+    /// 거부하는데, 이 값은 페이지만 안다.
     func fetch(cookies: [HTTPCookie], headers: [String: String] = [:], endpoint: URL? = nil) async throws -> (TWorldBalance, [HTTPCookie]) {
-        // The page's own URL wins when it is on T world; otherwise the known endpoint.
+        // T world 위에 있으면 페이지 자신의 URL 이 우선, 아니면 알려진 엔드포인트.
         let url = endpoint.flatMap { $0.host.map(Self.isTWorldHost) == true ? $0 : nil } ?? Self.balanceURL
         let applicable = cookies.filter { Self.applies($0, to: url) }
         guard !applicable.isEmpty else { throw TWorldError.loginRequired }
@@ -114,7 +114,7 @@ final class TWorldClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable 
         do {
             balance = try TWorldBalance.decode(data, status: http.statusCode)
         } catch {
-            // Status and the API's own code/msg only — never the body, cookies or account data.
+            // 상태와 API 자신의 code/msg 만 — 본문, 쿠키, 계정 데이터는 절대 안 넣는다.
             let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             let summary = ["code", "msg", "message", "error", "clientDebug", "traceId"].compactMap { key -> String? in
                 guard let value = envelope[key] else { return nil }
@@ -134,7 +134,7 @@ final class TWorldClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable 
         return (balance, Self.merge(cookies, updates: updates))
     }
 
-    /// Cookie names with their remaining lifetime — no values.
+    /// 쿠키 이름과 남은 수명 — 값은 없다.
     static func describe(_ cookies: [HTTPCookie]) -> String {
         cookies.map { cookie in
             guard let expires = cookie.expiresDate else { return "\(cookie.name)(session)" }
@@ -142,7 +142,7 @@ final class TWorldClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable 
         }.sorted().joined(separator: ",")
     }
 
-    /// Never overridden by captured page headers.
+    /// 가로챈 페이지 헤더가 덮어쓰는 일은 없다.
     static let reservedHeaders: Set<String> = ["cookie", "host", "content-length", "user-agent", "referer", "origin", "accept"]
 
     static func isTWorldCookie(_ cookie: HTTPCookie) -> Bool {
@@ -178,7 +178,7 @@ final class TWorldClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable 
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        // A redirect to sign-in is an expired session, never a JSON balance.
+        // 로그인으로의 리디렉트는 만료된 세션이지, JSON 잔여량이 아니다.
         completionHandler(nil)
     }
 }
@@ -188,7 +188,7 @@ struct TWorldCredentials: Codable, Equatable {
     let password: String
 }
 
-/// Actor isolation keeps potentially blocking Keychain operations off the UI thread.
+/// 액터 격리가 막힐 수 있는 키체인 작업을 UI 스레드 밖에 둔다.
 actor TWorldCookieVault {
     private let service = "com.clangerror.ClangNotch.tworld"
     private let sessionAccount = "session-v1"
@@ -214,7 +214,7 @@ actor TWorldCookieVault {
         if let decoded = try? decoder.decode(StoredSession.self, from: data) {
             stored = decoded
         } else {
-            // Older items hold a bare cookie array.
+            // 오래된 항목은 쿠키 배열만 담고 있다.
             stored = StoredSession(cookies: try decoder.decode([CookieRecord].self, from: data))
         }
         return (TWorldClient.merge(stored.cookies.compactMap(\.cookie), updates: []), stored.headers, stored.endpoint.flatMap(URL.init(string:)))

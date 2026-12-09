@@ -3,58 +3,58 @@ import IOBluetooth
 import SwiftUI
 
 extension Notification.Name {
-    /// The 에어팟 드롭다운 was clicked: open the notch on the Battery tab.
+    /// 에어팟 드롭다운을 클릭했다: 노치를 Battery 탭으로 연다.
     static let notchOpenBattery = Notification.Name("notchOpenBattery")
 }
 
-/// 에어팟 드롭다운: when AirPods connect, a blob stretches down out of the notch and snaps
-/// off into a rounded card with the name and battery levels. It lives in its own panel, like
-/// the 조절창, so the closed notch's wings can change width under it without redrawing it.
+/// 에어팟 드롭다운: AirPods가 연결되면 방울이 노치에서 아래로 늘어나다가 끊어져
+/// 이름과 배터리 잔량이 담긴 둥근 카드가 된다. 자체 패널에 들어 있어서 조절창처럼
+/// 닫힌 노치의 윙이 너비를 바꿔도 카드를 다시 그리지 않는다.
 @MainActor
 final class AirPodsDropdown: ObservableObject {
-    /// AirPods, headsets and this Mac.
+    /// AirPods, 헤드셋, 그리고 이 Mac.
     static let shared = AirPodsDropdown(isMedia: false)
-    /// The 미디어 드롭다운, a card of its own (user, 2026-11-12): a pinned player no longer keeps
-    /// the AirPods and battery cards from coming down.
+    /// 미디어 드롭다운은 별도의 카드다(사용자, 2026-11-12): 핀으로 고정한 플레이어가 더는
+    /// AirPods와 배터리 카드가 내려오는 것을 막지 않는다.
     static let media = AirPodsDropdown(isMedia: true)
 
     let isMedia: Bool
-    /// The other one of the two cards, for stacking under it.
+    /// 두 카드 중 다른 쪽. 그 아래에 쌓기 위해 쓴다.
     private var other: AirPodsDropdown { isMedia ? .shared : .media }
 
     struct Card: Equatable {
         let address: String
         let productID: UInt16
         let name: String
-        /// Lower of the two buds, or the headphones' single level.
+        /// 두 버드 중 낮은 쪽, 또는 헤드폰의 단일 잔량.
         let level: Int?
         let caseLevel: Int?
-        /// AirPods Max colour code, from its advertisement.
+        /// 광고에서 읽은 AirPods Max 색상 코드.
         var color: UInt8? = nil
-        /// "L" or "R" when only that bud is in an ear: the card shows just that bud and its level.
+        /// 그 버드만 귀에 있을 때의 "L" 또는 "R": 카드가 그 버드와 잔량만 보여 준다.
         var side: String? = nil
-        /// A headset that isn't AirPods: drawn with this SF Symbol, since there's no render of it.
+        /// AirPods가 아닌 헤드셋: 렌더가 없으므로 이 SF Symbol로 그린다.
         var symbol: String? = nil
-        /// Each bud's own level, and which of the buds and the case are charging. Known only from
-        /// the case's advertisement; a card from the connection alone shows no charging.
+        /// 각 버드의 잔량과, 버드와 케이스 중 어느 것이 충전 중인지. 케이스의 광고로만
+        /// 알 수 있으며, 연결만으로 내려온 카드는 충전 표시가 없다.
         var leftLevel: Int? = nil
         var rightLevel: Int? = nil
         var leftCharging = false
         var rightCharging = false
         var caseCharging = false
-        /// This Mac (`AirPodsArt.thisMac`) instead of a headset.
+        /// 헤드셋 대신 이 Mac(`AirPodsArt.thisMac`).
         var isThisMac = false
-        /// The 미디어 드롭다운: what started playing, instead of a device.
+        /// 미디어 드롭다운: 기기 대신 방금 재생이 시작된 것.
         var media: NowPlaying? = nil
 
-        /// A low battery card: buds 10 points or more apart split too, so it shows which one is low.
+        /// 배터리 부족 카드: 버드 간 차이가 10포인트 이상이면 따로 나누어 어느 쪽이 부족한지 보여 준다.
         var splitsOnLevels = false
-        /// Dropped by the connection alone (`deviceConnected`), drawn as the pair from the Mac's
-        /// levels: no frame has said yet how it is worn.
+        /// 연결만으로 내려왔고 Mac이 가진 잔량으로 페어로 그린 카드:
+        /// 착용 상태를 알려 주는 프레임이 아직 없다.
         var awaitsFrame = false
 
-        /// One bud charging in the case and the other out: the card shows each bud with its own
-        /// battery instead of the pair.
+        /// 한 버드는 케이스에서 충전 중이고 다른 버드는 밖에 있다: 카드는 페어 대신 각 버드를
+        /// 자신의 배터리와 함께 보여 준다.
         var splitsBuds: Bool {
             guard let left = leftLevel, let right = rightLevel else { return false }
             return leftCharging != rightCharging || (splitsOnLevels && abs(left - right) >= 10)
@@ -66,16 +66,16 @@ final class AirPodsDropdown: ObservableObject {
     @Published private(set) var card: Card? { didSet { tellMediaCard() } }
     @Published private(set) var phase: Phase = .hidden { didSet { tellMediaCard() } }
 
-    /// The notch's media wings hide while the 미디어 드롭다운 is out, and spring back once it has
-    /// gone all the way back into the notch: coming back as it started to rise, they showed
-    /// beside the blob still going up (user's recording, 2026-11-12).
+    /// 노치의 미디어 윙은 미디어 드롭다운이 나와 있는 동안 숨겨지며, 드롭다운이
+    /// 노치 안으로 완전히 들어간 뒤에 다시 나온다: 올라가기 시작할 때 돌아오면
+    /// 아직 올라가는 방울 옆에 보였다(사용자 녹화, 2026-11-12).
     private func tellMediaCard() {
         guard isMedia else { return }
         NowPlayingMonitor.shared.setCardIsDown(phase != .hidden && card?.media != nil)
     }
 
-    /// Where the other card's bottom edge is while it is down under the notch (not pinned away),
-    /// so this one comes down under it; 0 when it isn't there.
+    /// 다른 카드가 노치 아래에 내려와 있는 동안(핀으로 치워진 것이 아닌 경우) 그 카드의 아래 가장자리 위치.
+    /// 이 카드가 그 아래로 내려오도록 쓴다. 그 카드가 없으면 0.
     var stackDepth: CGFloat = 0 {
         didSet {
             guard stackDepth != oldValue, phase == .settled, !pinned, let panel, let screen = NotchDetector.notchScreen else { return }
@@ -88,41 +88,41 @@ final class AirPodsDropdown: ObservableObject {
         }
     }
 
-    /// This card's bottom edge from the top of the screen while it is down in its place.
+    /// 이 카드가 제자리에 내려와 있는 동안, 화면 상단에서 이 카드의 아래 가장자리까지의 거리.
     private var occupiedDepth: CGFloat {
         switch phase {
         case .dropping, .settled: return pinned ? 0 : cardTop + cardSize.height
         case .hidden, .rising: return 0
         }
     }
-    /// Name, renders and levels fade in just before the blob settles.
+    /// 이름, 렌더, 잔량은 방울이 자리 잡기 직전에 페이드 인한다.
     @Published private(set) var contentVisible = false
 
     static let cardSize = CGSize(width: 340, height: 192)
     static let mediaCardSize = CGSize(width: 340, height: 168)
     private var cardSize: CGSize { card?.media != nil ? Self.mediaCardSize : Self.cardSize }
-    /// Room around the card while it drops, for its overshoot.
+    /// 카드가 내려오는 동안 오버슈트를 위해 주변에 두는 여유 공간.
     static let margin: CGFloat = 24
     static let gapBelowMenuBar: CGFloat = 10
     static let dropDuration: TimeInterval = 0.9
     static let riseDuration: TimeInterval = 0.65
-    /// 설정 › 노치 › 드롭다운 머무는 시간, counted from when the card has settled.
+    /// 설정 › 노치 › 드롭다운 머무는 시간, 카드가 자리 잡은 때부터 센다.
     private static var visibleDuration: TimeInterval { TimeInterval(AppSettings.shared.foldSecondsAirPods) }
-    /// Headphones (a Max, another headset) fold after this even with 자동으로 접기 off: they're on
-    /// the head by then (user, 2026-11-10). Other cards then stay until closed.
+    /// 헤드폰(Max, 다른 헤드셋)은 자동으로 접기가 꺼져 있어도 이 시간 뒤에 접힌다: 그때쯤이면
+    /// 머리에 쓰고 있기 때문이다(사용자, 2026-11-10). 다른 카드는 그 뒤에도 닫을 때까지 남는다.
     private static var headphonesDuration: TimeInterval { TimeInterval(AppSettings.shared.foldSecondsHeadphones) }
     private static var macDuration: TimeInterval { TimeInterval(AppSettings.shared.foldSecondsMac) }
 
-    /// Buds put in the ears with the lid shut fold the same way: no lid will close on their card
-    /// (user, 2026-11-12: with 자동으로 접기 off it stayed up for good).
+    /// 뚜껑을 닫은 채 귀에 넣은 버드도 같은 방식으로 접힌다: 그 카드 위로 닫아 줄 뚜껑이 없다
+    /// (사용자, 2026-11-12: 자동으로 접기가 꺼져 있으면 영영 떠 있었다).
     private var foldsAnyway: Bool {
         card.map { $0.symbol != nil || AirPodsArt.kind(for: $0.productID) == .headphones
             || AirPodsLidWatcher.shared.wornWithLidShut($0.address) } ?? false || foldsSoon
     }
 
-    /// Both buds in the ears (`AirPodsLidWatcher`): no bud is left in the case to tell its lid,
-    /// so the card folds 2 s after the second bud went in, whatever 자동으로 접기 says, with no
-    /// setting of its own (user, 2026-11-12).
+    /// 두 버드가 모두 귀에 있다(`AirPodsLidWatcher`): 케이스에 뚜껑을 알려 줄 버드가 남아 있지 않으므로
+    /// 두 번째 버드가 들어간 지 2초 뒤에 자동으로 접기 설정과 상관없이 카드가 접히며,
+    /// 이를 위한 별도 설정은 없다(사용자, 2026-11-12).
     private var bothWorn: String?
     private var foldsSoon: Bool { card != nil && card?.address == bothWorn }
     private static let bothWornDuration: TimeInterval = 2
@@ -132,11 +132,11 @@ final class AirPodsDropdown: ObservableObject {
         if worn { keepAlive(address: address) }
     }
 
-    /// This Mac's low battery card has its own switch (맥 배터리 부족 시 드롭다운 › 자동으로 접기):
-    /// 10 s, or until closed.
+    /// 이 Mac의 배터리 부족 카드에는 자체 스위치가 있다(맥 배터리 부족 시 드롭다운 › 자동으로 접기):
+    /// 10초, 또는 닫을 때까지.
     private var isMacCard: Bool { card?.isThisMac ?? false }
 
-    /// The 미디어 드롭다운 always folds, whatever 자동으로 접기 says: it isn't about a device.
+    /// 미디어 드롭다운은 자동으로 접기와 상관없이 항상 접힌다: 기기에 관한 것이 아니기 때문이다.
     private var isMediaCard: Bool { card?.media != nil }
     private static var mediaDuration: TimeInterval { TimeInterval(AppSettings.shared.foldSecondsMedia) }
 
@@ -147,15 +147,15 @@ final class AirPodsDropdown: ObservableObject {
         return foldsAnyway ? Self.headphonesDuration : Self.visibleDuration
     }
 
-    /// Set by the notch view. The card skips while the notch is open and leaves when it opens;
-    /// a dropdown coming down only pushes it lower (`peekDepth`).
+    /// 노치 뷰가 설정한다. 카드는 노치가 열려 있는 동안 건너뛰고 노치가 열리면 사라지며,
+    /// 내려오는 드롭다운은 카드를 더 아래로 밀기만 한다(`peekDepth`).
     var notchState: NotchState = .closed {
         didSet { if notchState == .open, !pinned { dismiss() } }
     }
 
-    /// The 미디어 드롭다운's 핀: pinned, it doesn't fold and can be dragged anywhere on screen;
-    /// unpinned, it glides back under the notch and folds after its usual time. A device's card
-    /// waits meanwhile (2026-11-12, a first version; `shared` and `media` each have a panel).
+    /// 미디어 드롭다운의 핀: 핀을 꽂으면 접히지 않고 화면 어디로든 끌 수 있으며,
+    /// 핀을 빼면 노치 아래로 미끄러져 돌아가 평소 시간 뒤에 접힌다. 그동안 기기의 카드는
+    /// 기다린다(2026-11-12, 첫 버전. `shared`와 `media`가 각각 패널을 가진다).
     @Published private(set) var pinned = false
     private var dragStart: (mouse: NSPoint, origin: NSPoint)?
 
@@ -165,11 +165,11 @@ final class AirPodsDropdown: ObservableObject {
         if pinned {
             hideWork?.cancel()
             hideDeadline = nil
-            // Its place under the notch is free for the other card.
+            // 노치 아래의 자기 자리가 다른 카드에게 비었다.
             if other.stackDepth > 0 { other.stackDepth = 0 }
             return
         }
-        // Back to its place, under the other card if that one is down there now.
+        // 제자리로 돌아가되, 다른 카드가 지금 그곳에 내려와 있으면 그 아래로 간다.
         stackDepth = other.occupiedDepth
         layOut(on: screen)
         NSAnimationContext.runAnimationGroup { context in
@@ -180,7 +180,7 @@ final class AirPodsDropdown: ObservableObject {
         if !hovering { scheduleHide(after: visibleTime) }
     }
 
-    /// Dragging a pinned card: it follows the pointer, wherever it goes.
+    /// 핀으로 고정한 카드를 끈다: 포인터가 어디로 가든 따라간다.
     func drag(ended: Bool) {
         guard pinned, let panel else { return }
         if ended { dragStart = nil; return }
@@ -191,8 +191,8 @@ final class AirPodsDropdown: ObservableObject {
                                      y: start.origin.y + mouse.y - start.mouse.y))
     }
 
-    /// How far a dropdown (완료, 질문, 권한 …) reaches down from the top of the screen, 0 when
-    /// none is down. The card sits under it, and goes back up when it folds.
+    /// 드롭다운(완료, 질문, 권한 …)이 화면 상단에서 얼마나 아래까지 닿는지. 내려온 것이
+    /// 없으면 0. 카드는 그 아래에 놓이고, 그것이 접히면 다시 올라간다.
     var peekDepth: CGFloat = 0 {
         didSet {
             guard peekDepth != oldValue, phase == .settled, !pinned, let panel, let screen = NotchDetector.notchScreen else { return }
@@ -202,14 +202,14 @@ final class AirPodsDropdown: ObservableObject {
                 context.timingFunction = CAMediaTimingFunction(controlPoints: 0.3, 1.1, 0.4, 1)
                 panel.animator().setFrame(cardFrame(on: screen), display: true)
             }
-            // The card stacked under this one moves with it.
+            // 이 카드 아래에 쌓인 카드는 함께 움직인다.
             if other.stackDepth > 0 { other.stackDepth = occupiedDepth }
         }
     }
 
     private var panel: NSPanel?
     private var container: AirPodsDropdownContainer?
-    /// Where the notch ends and how far the card's top sits below the top of the screen.
+    /// 노치가 끝나는 곳과, 카드의 윗면이 화면 상단에서 얼마나 아래에 있는지.
     private var menuBar: CGFloat = 32
     private var cardTop: CGFloat = 42
     private var waitTask: Task<Void, Never>?
@@ -217,11 +217,11 @@ final class AirPodsDropdown: ObservableObject {
     private var hideDeadline: Date?
     private var hovering = false
     private var generation = 0
-    /// When a case opening last dropped a card, by address.
+    /// 케이스 열림이 카드를 마지막으로 내린 시각을 주소별로.
     private var openedByCase: [String: Date] = [:]
-    /// AirPods Max colour codes seen in advertisements, by address. Kept across launches: a worn
-    /// Max stops the scan, so after a relaunch its low battery card came in the default
-    /// Starlight until it was taken off and put on again (2026-11-12).
+    /// 광고에서 본 AirPods Max 색상 코드를 주소별로. 실행 간에 유지한다: 착용한 Max는
+    /// 스캔을 멈추므로, 다시 실행하면 벗었다가 다시 쓸 때까지 배터리 부족 카드가 기본 색인
+    /// 스타라이트로 나왔다(2026-11-12).
     var knownColors: [String: UInt8] = (UserDefaults.standard.dictionary(forKey: AirPodsDropdown.colorsKey)
         as? [String: Int] ?? [:]).mapValues { UInt8(truncatingIfNeeded: $0) } {
         didSet {
@@ -235,24 +235,24 @@ final class AirPodsDropdown: ObservableObject {
         self.isMedia = isMedia
     }
 
-    // MARK: - Trigger
+    // MARK: - 트리거
 
-    /// A Bluetooth device connected after launch (BatteryManager filters out the ones already
-    /// connected then). AirPods report their levels a few seconds late, so wait for
-    /// BatteryManager's next reading and go with whatever it has after a few seconds.
+    /// 실행 뒤에 Bluetooth 기기가 연결되었다(그때 이미 연결되어 있던 기기는 BatteryManager가
+    /// 걸러 낸다). AirPods는 잔량을 몇 초 늦게 보고하므로, BatteryManager의 다음 읽기를
+    /// 기다렸다가 몇 초 뒤 그것이 가진 값으로 진행한다.
     func deviceConnected(address: String, productID: UInt16) {
         let settings = AppSettings.shared
         guard settings.enableAirPodsDropdown, settings.enableBattery, !DemoMode.isActive,
               AirPodsArt.kind(for: productID) != nil else { return }
-        // A Max drops its card as it goes on the head (`AirPodsLidWatcher`), seconds before it
-        // connects. Off the head it reconnects by itself every few minutes (bluetoothd: out of
-        // ear, 2026-11-10), and each of those dropped a card that 자동으로 접기 off kept up.
+        // Max는 머리에 쓸 때 카드를 내리며(`AirPodsLidWatcher`), 연결되기 몇 초 전이다. 벗은 상태에서는
+        // 몇 분마다 스스로 다시 연결되며(bluetoothd: out of ear, 2026-11-10),
+        // 그때마다 자동으로 접기가 꺼진 채 떠 있던 카드를 내렸다.
         if AirPodsArt.kind(for: productID) == .headphones { return }
-        // The advertisement just showed it (case opened, bud put in); the connection follows.
+        // 광고가 방금 이를 보였고(케이스가 열림, 버드 착용), 연결이 뒤따른다.
         if let opened = openedByCase[address], Date().timeIntervalSince(opened) < 5 { return }
-        // The lid shut on the buds while the connection it started was still being made.
+        // 시작된 연결이 아직 이루어지는 중에 버드 위로 뚜껑이 닫혔다.
         if AirPodsLidWatcher.shared.caseShut(address) { return }
-        // Missed by the scan: drop it now with the levels last known, and fill in fresh ones below.
+        // 스캔이 놓쳤다: 마지막으로 알려진 잔량으로 지금 내리고, 새 잔량은 아래에서 채운다.
         _ = AirPodsArt.device(for: productID, color: knownColors[address])
         _ = AirPodsArt.chargingCase
         frameSaid = nil
@@ -272,25 +272,25 @@ final class AirPodsDropdown: ObservableObject {
                 if device != nil { break }
             }
             guard let device else { return }
-            // What a frame said meanwhile (which bud is worn, what charges) stays, drawn again
-            // with the fresh levels.
+            // 그 사이 프레임이 알린 내용(어느 버드를 착용했는지, 무엇이 충전되는지)은 유지되며,
+            // 새 잔량으로 다시 그려진다.
             if let said = frameSaid, said.address == address { said.again() } else { refresh(card(device)) }
         }
     }
 
-    /// The card that is up for these AirPods came from the connection alone and no frame has
-    /// spoken for it: `AirPodsLidWatcher` hands the pair's next frame over, whatever it says.
+    /// 지금 이 AirPods 때문에 떠 있는 카드는 연결만으로 내려왔고 어떤 프레임도
+    /// 그것을 대변하지 않았다: `AirPodsLidWatcher`가 내용과 상관없이 그 페어의 다음 프레임을 넘겨준다.
     func awaitsFrame(address: String) -> Bool {
         card?.address == address && card?.awaitsFrame == true && (phase == .settled || isDropping)
     }
 
-    /// The last frame handed over since a connection dropped a card, for drawing it again when
-    /// the Mac's fresh levels come.
+    /// 연결이 카드를 내린 뒤 마지막으로 넘겨받은 프레임. 새 잔량이 오면
+    /// 카드를 다시 그리는 데 쓴다.
     private var frameSaid: (address: String, again: () -> Void)?
 
-    /// Another Bluetooth headset connected (B&W Px8 …): the same card with a headphones symbol and
-    /// the one level macOS has for it, under its address from IOBluetooth or under its name from
-    /// the accessory list. That level often comes a few seconds after the connection.
+    /// 다른 Bluetooth 헤드셋이 연결되었다(B&W Px8 …): 헤드폰 심볼이 있는 같은 카드이며,
+    /// macOS가 가진 잔량 하나를 IOBluetooth의 주소 또는 액세서리 목록의 이름 아래에서 가져온다.
+    /// 그 잔량은 연결 몇 초 뒤에 오는 경우가 많다.
     func headsetConnected(address: String, name: String) {
         let settings = AppSettings.shared
         guard settings.enableAirPodsDropdown, settings.enableBattery, !DemoMode.isActive else { return }
@@ -315,7 +315,7 @@ final class AirPodsDropdown: ObservableObject {
         }
     }
 
-    /// Running low (`BatteryManager`): the same card, for AirPods, a Max or another headset.
+    /// 부족해짐(`BatteryManager`): AirPods, Max 또는 다른 헤드셋에 같은 카드.
     func lowBattery(_ device: BatteryDevice) {
         guard AppSettings.shared.enableBattery, !DemoMode.isActive else { return }
         let productID = IOBluetoothDevice(addressString: device.id)
@@ -329,9 +329,9 @@ final class AirPodsDropdown: ObservableObject {
         var card = Self.card(address: device.id, productID: productID, device: device)
         card.leftLevel = device.parts.first { $0.label == "L" }?.percent
         card.rightLevel = device.parts.first { $0.label == "R" }?.percent
-        // Only one bud connected: that bud alone, as when it alone is in an ear.
+        // 버드 하나만 연결됨: 하나만 귀에 있을 때처럼 그 버드만 보여 준다.
         if (card.leftLevel == nil) != (card.rightLevel == nil) { card.side = card.leftLevel != nil ? "L" : "R" }
-        // A bud charging in the case (the other one is the low one) keeps its bolt.
+        // 케이스에서 충전 중인 버드(다른 쪽이 부족한 것)는 번개 표시를 유지한다.
         if let charging = AirPodsLidWatcher.shared.charging(device.id) {
             card.leftCharging = charging.left
             card.rightCharging = charging.right
@@ -340,16 +340,16 @@ final class AirPodsDropdown: ObservableObject {
         show(card)
     }
 
-    /// `AirPodsLidWatcher` saw our case open. Levels come from BatteryManager when it has them,
-    /// else from the advertisement's tenths. `drops` false is a bud leaving an ear: only a card
-    /// that is up changes, to show who is still in.
+    /// `AirPodsLidWatcher`가 우리 케이스가 열리는 것을 봤다. 잔량은 BatteryManager에 있으면 거기서,
+    /// 없으면 광고의 십 단위에서 가져온다. `drops`가 false면 버드가 귀에서 빠진 것이다: 떠 있는
+    /// 카드만 바뀌어 누가 아직 꽂혀 있는지 보여 준다.
     func caseOpened(address: String, productID: UInt16, level: Int?, caseLevel: Int?, side: String? = nil,
                     sides: (left: Int?, right: Int?)? = nil,
                     charging: (left: Bool, right: Bool, case: Bool)? = nil, drops: Bool = true) {
         if drops {
             openedByCase[address] = Date()
-            // The scan stops while both are worn, so their going back into the case can go
-            // unseen: a fresh opening starts with the buds in the case.
+            // 두 버드를 착용한 동안 스캔이 멈추므로 케이스에 다시 들어가도
+            // 보이지 않을 수 있다: 새 열림은 버드가 케이스에 있는 상태로 시작한다.
             if bothWorn == address { bothWorn = nil }
         }
         frameSaid = (address, { [weak self] in
@@ -364,7 +364,7 @@ final class AirPodsDropdown: ObservableObject {
         var new = Card(address: address, productID: productID, name: known.name,
                        level: side != nil ? (sideLevel ?? level) : (device == nil ? level : known.level),
                        caseLevel: device == nil ? caseLevel : known.caseLevel ?? caseLevel, side: side)
-        // BatteryManager's levels are finer than the advertisement's tenths where it has them.
+        // BatteryManager의 잔량은 있으면 광고의 십 단위보다 정밀하다.
         new.leftLevel = device?.parts.first { $0.label == "L" }?.percent ?? sides?.left
         new.rightLevel = device?.parts.first { $0.label == "R" }?.percent ?? sides?.right
         if let charging {
@@ -375,8 +375,8 @@ final class AirPodsDropdown: ObservableObject {
         if drops { show(new) } else { refresh(new) }
     }
 
-    /// This Mac fell to 20% or 10% (`BatteryManager`). Its marketing name takes a
-    /// system_profiler run the first time, so that happens off the main thread.
+    /// 이 Mac이 20% 또는 10%로 떨어졌다(`BatteryManager`). 마케팅 이름은 처음 한 번
+    /// system_profiler 실행이 필요하므로 메인 스레드 밖에서 한다.
     func macLowBattery(level: Int) {
         guard AppSettings.shared.enableBattery, !DemoMode.isActive else { return }
         Task.detached(priority: .userInitiated) {
@@ -389,14 +389,14 @@ final class AirPodsDropdown: ObservableObject {
         }
     }
 
-    /// `--demo --demo-scene macbattery`: this Mac running low, drawn as this Mac's model.
+    /// `--demo --demo-scene macbattery`: 이 Mac의 배터리가 부족한 모습을 이 Mac의 모델로 그린다.
     func demoShowMacLow(level: Int) {
         var card = Card(address: "demo-mac", productID: 0, name: AirPodsArt.thisMacName, level: level, caseLevel: nil)
         card.isThisMac = true
         show(card)
     }
 
-    /// `--demo --demo-scene airpodslow`: made-up low battery cards, as `lowBattery` builds them.
+    /// `--demo --demo-scene airpodslow`: `lowBattery`가 만드는 대로 가상의 배터리 부족 카드.
     func demoShowLow(max: Bool) {
         var card = Card(address: "demo-low", productID: max ? 0x202D : 0x2024, name: max ? "AirPods Max" : "AirPods Pro",
                         level: max ? 18 : 15, caseLevel: max ? nil : 62, color: max ? 0x12 : nil)
@@ -405,40 +405,40 @@ final class AirPodsDropdown: ObservableObject {
         show(card)
     }
 
-    /// A scripted demo scene folds its cards itself (`demoFold`), whatever this Mac's fold times
-    /// are set to, so a recording comes out the same everywhere.
+    /// 스크립트된 데모 장면은 이 Mac의 접기 시간 설정과 상관없이 자체적으로 카드를 접어(`demoFold`),
+    /// 녹화가 어디서든 똑같이 나오게 한다.
     var demoKeeps = false
 
-    /// `--demo --demo-scene airpodslid`: the left bud leaves the open case. The card that is up
-    /// splits into that bud and the one still charging, as `caseOpened(…, drops: false)` does.
+    /// `--demo --demo-scene airpodslid`: 왼쪽 버드가 열린 케이스에서 나온다. 떠 있는 카드는
+    /// `caseOpened(…, drops: false)`가 하듯이 그 버드와 아직 충전 중인 버드로 나뉜다.
     func demoTakeBudOut() {
         guard var card, card.address == "demo" else { return }
         card.leftCharging = false
         show(card)
     }
 
-    /// The lid shut, or the script is done with the card.
+    /// 뚜껑이 닫혔거나, 스크립트가 그 카드를 끝냈다.
     func demoFold() { dismiss() }
 
-    /// `--demo --demo-scene media`: the 미디어 드롭다운 for a made-up track (`showMedia` is for
-    /// the real thing and stays off in a demo).
+    /// `--demo --demo-scene media`: 가상의 트랙에 대한 미디어 드롭다운(`showMedia`는
+    /// 실제용이며 데모에서는 꺼 둔다).
     func demoShowMedia(_ playing: NowPlaying) {
         show(Card(address: "media", productID: 0, name: playing.title, level: nil, caseLevel: nil, media: playing))
     }
 
-    /// `--demo --demo-scene airpods`: a made-up card, no real device behind it.
+    /// `--demo --demo-scene airpods`: 뒤에 실제 기기가 없는 가상의 카드.
     func demoShow(max: Bool) {
         var card = Card(address: "demo", productID: max ? 0x202D : 0x2024, name: max ? "AirPods Max" : "AirPods Pro",
                         level: max ? 80 : 100, caseLevel: max ? nil : 40, color: max ? 0x12 : nil)
-        if !max {   // just opened: both buds charging in the case
+        if !max {   // 방금 열림: 두 버드 모두 케이스에서 충전 중
             card.leftLevel = 100; card.rightLevel = 100
             card.leftCharging = true; card.rightCharging = true
         }
         show(card)
     }
 
-    /// Something started playing (`NowPlayingMonitor`). It never pushes out a device's card;
-    /// a device's card (connected, running low) does push it out. Returns whether it is shown.
+    /// 무언가 재생을 시작했다(`NowPlayingMonitor`). 기기의 카드를 밀어내지는 않으며,
+    /// 기기의 카드(연결, 부족)는 이것을 밀어낸다. 표시되었는지를 반환한다.
     @discardableResult
     func showMedia(_ playing: NowPlaying) -> Bool {
         guard !DemoMode.isActive, notchState != .open else { return false }
@@ -447,20 +447,20 @@ final class AirPodsDropdown: ObservableObject {
         return true
     }
 
-    /// A media card could drop now: the notch is closed and no device's card, nor a media card
-    /// already (that one changes in place), is up.
+    /// 미디어 카드를 지금 내릴 수 있다: 노치가 닫혀 있고, 기기의 카드도 없고
+    /// 이미 떠 있는 미디어 카드도 없다(그것은 그 자리에서 바뀐다).
     var canDropMedia: Bool { !DemoMode.isActive && notchState != .open && phase == .hidden }
 
-    /// What plays changed while its card is up (artwork, paused, the next track from its
-    /// buttons): the card follows. Its time doesn't start over.
+    /// 카드가 떠 있는 동안 재생 중인 것이 바뀌었다(아트워크, 일시정지, 버튼으로 넘긴 다음 트랙):
+    /// 카드가 따라간다. 시간은 다시 시작하지 않는다.
     func refreshMedia(_ playing: NowPlaying) {
         guard card?.media != nil, phase == .settled || isDropping else { return }
         card?.media = playing
     }
 
-    /// Nothing is left to play (the app quit, the tab closed, gone quiet for good). A pinned card
-    /// stays and waits: the last track, stopped where it was, until something plays again and
-    /// takes its place (user, 2026-11-12). It kept the track running on before.
+    /// 재생할 것이 남지 않았다(앱 종료, 탭 닫힘, 완전히 조용해짐). 핀으로 고정한 카드는
+    /// 남아서 기다린다: 마지막 트랙이 멈춘 자리에서 멈춘 채, 무언가 다시 재생되어
+    /// 그 자리를 대신할 때까지(사용자, 2026-11-12). 예전에는 트랙이 계속 흘러갔다.
     func mediaGone() {
         guard var media = card?.media, phase == .settled || isDropping else { return }
         media.elapsed = media.position(at: Date())
@@ -470,20 +470,20 @@ final class AirPodsDropdown: ObservableObject {
         card?.media = media
     }
 
-    /// The 미디어 드롭다운 was clicked: bring the app that plays to the front.
+    /// 미디어 드롭다운을 클릭했다: 재생하는 앱을 앞으로 가져온다.
     private func openMediaApp(_ playing: NowPlaying) {
         dismiss()
         NowPlayingMonitor.openApp(of: playing)
     }
 
-    /// Something is happening with the AirPods on the card (a bud leaving the case): start its
-    /// time over, so taking the buds out and putting them in stays one card.
+    /// 카드의 AirPods에 무슨 일이 생기고 있다(버드가 케이스에서 나옴): 시간을
+    /// 다시 시작해, 버드를 꺼냈다가 넣어도 카드 하나로 유지되게 한다.
     func keepAlive(address: String) {
         guard card?.address == address, phase == .settled, !hovering else { return }
         scheduleHide(after: visibleTime)
     }
 
-    /// Our case closed: fold its card at once.
+    /// 우리 케이스가 닫혔다: 그 카드를 즉시 접는다.
     func caseClosed(address: String) {
         guard card?.address == address else { return }
         dismiss()
@@ -499,15 +499,15 @@ final class AirPodsDropdown: ObservableObject {
                     caseLevel: parts.first { $0.label == "케이스" }?.percent)
     }
 
-    // MARK: - Showing
+    // MARK: - 표시
 
     private func show(_ new: Card) {
         var new = new
         if new.color == nil { new.color = knownColors[new.address] }
         guard notchState != .open || pinned, let screen = NotchDetector.notchScreen else { return }
-        // Reconnected right after a drop-out: refresh the card that's up.
-        // The same AirPods again (other bud in, fresh levels): update the card and give it
-        // its full time again.
+        // 연결이 끊겼다가 곧바로 다시 연결됨: 떠 있는 카드를 갱신한다.
+        // 같은 AirPods가 다시 왔다(다른 버드가 들어감, 새 잔량): 카드를 갱신하고
+        // 시간을 다시 처음부터 준다.
         if card?.address == new.address, phase == .settled || isDropping {
             card = new
             if phase == .settled, !hovering { scheduleHide(after: visibleTime) }
@@ -519,7 +519,7 @@ final class AirPodsDropdown: ObservableObject {
         hovering = false
         card = new
         contentVisible = false
-        // The other card is already down there: come down under it.
+        // 다른 카드가 이미 그곳에 내려와 있다: 그 아래로 내려온다.
         stackDepth = other.occupiedDepth
         layOut(on: screen)
         let panel = self.panel ?? makePanel()
@@ -529,7 +529,7 @@ final class AirPodsDropdown: ObservableObject {
         phase = .dropping(Date())
         container?.drop(geometry, color: fillColor)
         panel.orderFrontRegardless()
-        // Same Space trap as the 조절창 (`SystemControlOSD.show`).
+        // 조절창(`SystemControlOSD.show`)과 같은 Space 함정.
         NotchOverlaySpace.pin(panel)
 
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.dropDuration * 0.82) { [weak self] in
@@ -542,8 +542,8 @@ final class AirPodsDropdown: ObservableObject {
         }
     }
 
-    /// Fresh levels for the card that's up; nothing new to drop. A card being folded stays
-    /// folded: `show` would bring it down again (lid shut just as the levels came in).
+    /// 떠 있는 카드의 새 잔량이며, 새로 내릴 것은 없다. 접히는 중인 카드는 접힌 채로 둔다:
+    /// `show`가 다시 내려오게 만들 것이다(잔량이 들어온 바로 그때 뚜껑이 닫힌 경우).
     private func refresh(_ new: Card) {
         guard card?.address == new.address, phase == .settled || isDropping else { return }
         show(new)
@@ -553,7 +553,7 @@ final class AirPodsDropdown: ObservableObject {
 
     private func settle(on screen: NSScreen) {
         guard let panel else { return }
-        // Only the card itself takes clicks from here on; the panel shrinks to it.
+        // 이제부터는 카드 자체만 클릭을 받고, 패널은 카드 크기로 줄어든다.
         phase = .settled
         panel.setFrame(cardFrame(on: screen), display: false)
         container?.settle()
@@ -580,13 +580,13 @@ final class AirPodsDropdown: ObservableObject {
             self.phase = .hidden
             self.card = nil
             self.stackDepth = 0
-            // A card that came down under this one moves up into its place.
+            // 이 카드 아래로 내려왔던 카드가 그 자리로 올라간다.
             if self.other.stackDepth > 0 { self.other.stackDepth = 0 }
         }
     }
 
     func openBatteryTab() {
-        // A pinned card stays where it is; the app just comes forward.
+        // 핀으로 고정한 카드는 제자리에 남고, 앱만 앞으로 나온다.
         if let media = card?.media {
             if pinned { NowPlayingMonitor.openApp(of: media) } else { openMediaApp(media) }
             return
@@ -595,7 +595,7 @@ final class AirPodsDropdown: ObservableObject {
         NotificationCenter.default.post(name: .notchOpenBattery, object: nil)
     }
 
-    /// The countdown stops while the cursor is on the card and goes on from where it was.
+    /// 커서가 카드 위에 있는 동안 카운트다운이 멈추고, 있던 지점부터 다시 간다.
     func setHovering(_ inside: Bool) {
         guard phase == .settled, inside != hovering else { return }
         hovering = inside
@@ -612,8 +612,8 @@ final class AirPodsDropdown: ObservableObject {
         hideWork?.cancel()
         hovering = false
         hideDeadline = Date().addingTimeInterval(seconds)
-        // 설정 › 기능 › 에어팟 연결 알림 자동으로 접기, read when the time is up so switching it
-        // off keeps a card that is already down. The demo scene and headphones always fold.
+        // 설정 › 기능 › 에어팟 연결 알림 자동으로 접기: 시간이 다 되었을 때 읽으므로 이를 끄면
+        // 이미 내려온 카드는 유지된다. 데모 장면과 헤드폰은 항상 접힌다.
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             let settings = AppSettings.shared
@@ -626,7 +626,7 @@ final class AirPodsDropdown: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
-    // MARK: - Geometry
+    // MARK: - 지오메트리
 
     private func layOut(on screen: NSScreen) {
         menuBar = max(screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY)
@@ -636,8 +636,8 @@ final class AirPodsDropdown: ObservableObject {
             notchWidth = screen.frame.width - left - right
             hasHousing = true
         } else {
-            // No camera housing: the width of the notch ClangNotch draws there, and the drop
-            // hangs from the screen's top edge (2026-11-10, external display).
+            // 카메라 하우징이 없다: 그곳에 ClangNotch가 그리는 노치의 너비이며, 드롭은
+            // 화면 위쪽 가장자리에서 매달린다(2026-11-10, 외부 디스플레이).
             notchWidth = getClosedNotchSize(screen: screen).width
             hasHousing = false
         }
@@ -658,14 +658,14 @@ final class AirPodsDropdown: ObservableObject {
         return theme.surface.map { NSColor($0).cgColor } ?? NSColor.black.cgColor
     }
 
-    /// From the top of the screen to just under the card: the blob grows out of the notch.
+    /// 화면 상단에서 카드 바로 아래까지: 방울이 노치에서 자라난다.
     private func fullFrame(on screen: NSScreen) -> NSRect {
         let width = cardSize.width + Self.margin * 2
         let height = cardTop + cardSize.height + Self.margin
         return NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - height, width: width, height: height)
     }
 
-    /// Exactly the card: anything larger would sit over the menu bar and eat its clicks.
+    /// 카드 그대로의 크기: 그보다 크면 메뉴 막대 위에 놓여 그 클릭을 먹어 버린다.
     private func cardFrame(on screen: NSScreen) -> NSRect {
         let size = cardSize
         return NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - cardTop - size.height,
@@ -678,7 +678,7 @@ final class AirPodsDropdown: ObservableObject {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        // Under the notch (mainMenu + 3), so the blob's root hides behind it.
+        // 노치 아래(mainMenu + 3)에 두어 방울의 뿌리가 그 뒤에 가려지게 한다.
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 2)
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         let container = AirPodsDropdownContainer(model: self)

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What the menu bar icon and the popover header summarise. Both read this so they agree.
+/// 메뉴 막대 아이콘과 팝오버 헤더가 요약하는 것. 둘이 이를 함께 읽어 서로 일치한다.
 enum MenuBarActivity: Equatable {
     case idle
     case working(claude: Bool, codex: Bool, count: Int)
@@ -33,7 +33,7 @@ enum MenuBarActivity: Equatable {
         return "wand.and.stars"
     }
 
-    /// Claude is orange, Codex blue, both at once a blend of the two; waiting is red.
+    /// Claude는 주황, Codex는 파랑, 둘 다이면 둘을 섞은 색이고, 대기는 빨강이다.
     var tints: [Color] {
         switch self {
         case .idle: return [.secondary]
@@ -49,8 +49,8 @@ enum MenuBarActivity: Equatable {
     }
 }
 
-/// The menu bar is the one surface that survives full-screen apps hiding the notch, so it
-/// carries what you would otherwise open the notch for: agent state and the usage gauges.
+/// 메뉴 막대는 전체 화면 앱이 노치를 숨겨도 살아남는 유일한 표면이므로, 달리 노치를 열어야
+/// 볼 것을 담는다: 에이전트 상태와 사용량 게이지.
 struct AgentMenuBarContentView: View {
     @ObservedObject private var claudeCodeManager = ClaudeCodeManager.shared
     @ObservedObject private var codexManager = CodexManager.shared
@@ -133,14 +133,14 @@ struct AgentMenuBarContentView: View {
             if settings.showSourceCodex && settings.showCodexUsage {
                 MenuSection {
                     if codexManager.rateLimits.hasData {
-                        ClangNotchContentView.CodexUsageNotchSection(rateLimits: codexManager.rateLimits)
+                        CodexUsageNotchSection(rateLimits: codexManager.rateLimits)
                     } else {
                         hint(L("Codex 사용량", "Codex usage"), L("Codex 세션에서 한도 정보가 수신되면 표시됩니다.", "Appears once a Codex session reports its limits."))
                     }
                 }
             }
 
-            // Same gate as the Speed tab: only while on the configured iPhone hotspot.
+            // Speed 탭과 같은 조건: 설정된 iPhone 핫스팟에 있을 때만.
             if settings.enableTWorld, !settings.tworldHotspotSSID.isEmpty, network.ssid == settings.tworldHotspotSSID,
                !tworld.requiresLogin || tworld.balance != nil {
                 TWorldUsageView()
@@ -172,11 +172,11 @@ struct AgentMenuBarContentView: View {
         .padding(12)
         .id(settings.settingsLanguage)
         .frame(width: 300)
-        // Solid, like the notch. NSPopover's own backing is light and its vibrancy fades
-        // further when the popover loses key, which washed out the white-on-dark cards.
+        // 노치처럼 단색. NSPopover의 자체 배경은 밝고, 팝오버가 키를 잃으면 비브런시가 더
+        // 옅어져 어두운 바탕에 흰 글씨인 카드가 바랬다.
         .background(Color(white: 0.11))
-        // `requiresLogin` starts true until the Keychain has been read; without this the
-        // T world card never appears unless the Speed tab was opened first.
+        // `requiresLogin`은 키체인을 읽을 때까지 true로 시작한다. 이것이 없으면 Speed 탭을
+        // 먼저 열지 않는 한 T world 카드가 나타나지 않는다.
         .task {
             network.refresh()
             await tworld.prepare()

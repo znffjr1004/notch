@@ -1,9 +1,9 @@
 import Foundation
 
-/// Whether macOS lets this app capture other apps' sound (앱별 볼륨 믹서, the 음파 막대). There
-/// is no public way to ask without making a tap, which may put up the prompt, so this reads TCC's
-/// own preflight, as other audio-tap apps do. If the call isn't there, it counts as not allowed:
-/// the settings then keep their "오디오 캡처 권한 필요" note, which is all this decides.
+/// macOS가 이 앱의 다른 앱 소리 캡처(앱별 볼륨 믹서, 음파 막대)를 허용하는지.
+/// 탭을 만들지 않고 물어볼 공개 방법이 없고 탭은 프롬프트를 띄울 수 있으므로, TCC의
+/// preflight를 그대로 읽는다, 다른 오디오 탭 앱처럼. 그 호출이 없으면 허용되지 않은 것으로 센다:
+/// 그러면 설정에 "오디오 캡처 권한 필요" 안내가 남으며, 이 함수가 결정하는 것은 그것뿐이다.
 enum AudioCapturePermission {
     static var isGranted: Bool {
         guard let preflight else { return false }

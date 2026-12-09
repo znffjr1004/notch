@@ -1,8 +1,8 @@
 import Foundation
 
-/// Listens on 127.0.0.1 (port 4318 unless changed) for what the agents post: Claude Code's
-/// `Notification` and AskUserQuestion hooks, the status line bridge, the permission and
-/// next-step hooks (held open until the notch answers) and hooks forwarded from SSH hosts.
+/// 127.0.0.1(별도 변경이 없으면 포트 4318)에서 에이전트가 보내는 것을 수신한다: Claude Code의
+/// `Notification` 및 AskUserQuestion 훅, 상태 줄 브리지, 권한 및 다음 단계 훅(노치가 답할
+/// 때까지 열어 둠), SSH 호스트에서 전달된 훅.
 @MainActor
 final class HookReceiver {
     static let shared = HookReceiver()
@@ -48,13 +48,12 @@ final class HookReceiver {
         }
     }
 
-    /// Handles a `Notification` hook POST from Claude Code (configured in
-    /// `~/.claude/settings.json`) — a deterministic signal that Claude is waiting on
-    /// the user (permission prompt, or a blocked background agent), instead of inferring
-    /// it from JSONL tool_use/tool_result timing.
+    /// Claude Code가 보낸 `Notification` 훅 POST(`~/.claude/settings.json`에 설정됨)를
+    /// 처리한다. JSONL의 tool_use/tool_result 타이밍으로 추정하는 대신, Claude가 사용자를
+    /// 기다린다는(권한 프롬프트 또는 막힌 백그라운드 에이전트) 결정적 신호다.
     private func handleClaudeHook(_ data: Data) {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        // Events forwarded from an SSH host carry the host alias the hook script was installed with.
+        // SSH 호스트에서 전달된 이벤트는 훅 스크립트가 설치될 때 쓰인 호스트 별칭을 갖는다.
         if let host = json["clangnotch_host"] as? String {
             ClaudeCodeManager.shared.handleRemoteHook(host: host, json: json)
             return

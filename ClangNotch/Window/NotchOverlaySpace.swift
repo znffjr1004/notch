@@ -1,17 +1,17 @@
 import AppKit
 
-/// Moves the notch panel out of the desktop Spaces into a private SkyLight space, the way the
-/// Dock lives outside them.
+/// 노치 패널을 데스크탑 Spaces 밖으로 꺼내 비공개 SkyLight space로 옮긴다. Dock이 그 밖에
+/// 있는 것과 같은 방식이다.
 ///
-/// Stage Manager treats any window on the desktop Space as part of the current stage: when it
-/// rearranged a large window (clicking an app icon in the strip), it slid the notch along with
-/// that window and then off toward the strip (2026-10-30). A window in no desktop Space is left
-/// alone. `SLSSpaceAddWindowsAndRemoveFromSpaces` with selector 0x7 also removes it from the
-/// desktop Spaces; the older `CGSAddWindowsToSpaces` only added it and left it there.
+/// Stage Manager는 데스크탑 Space에 있는 모든 창을 현재 스테이지의 일부로 취급한다. 큰 창을
+/// 재배치할 때(띠에서 앱 아이콘을 클릭) 노치가 그 창과 함께 밀려갔다가 띠 쪽으로 사라졌다
+/// (2026-10-30). 어떤 데스크탑 Space에도 없는 창은 그대로 둔다. selector 0x7을 쓴
+/// `SLSSpaceAddWindowsAndRemoveFromSpaces`는 창을 데스크탑 Spaces에서도 제거한다. 이전의
+/// `CGSAddWindowsToSpaces`는 추가만 하고 거기에 남겨 두었다.
 ///
-/// Absolute level 0 keeps ordinary window levels: the app's own menus and tooltips still draw
-/// above the panel (checked). Membership is read back with mask 0xF, the only one that lists
-/// a private space. Missing symbols leave the panel where it is.
+/// 절대 레벨 0은 일반 창 레벨을 유지한다. 앱 자체의 메뉴와 툴팁은 여전히 패널 위에 그려진다
+/// (확인함). 멤버십은 마스크 0xF로 다시 읽는다. 비공개 space를 나열하는 유일한 마스크다.
+/// 심볼이 없으면 패널은 있던 자리에 남는다.
 enum NotchOverlaySpace {
     private typealias ConnectionFn = @convention(c) () -> Int32
     private typealias CreateFn = @convention(c) (Int32, Int32, CFDictionary?) -> UInt64
@@ -49,7 +49,7 @@ enum NotchOverlaySpace {
 
     private static var spaceID: UInt64?
 
-    /// Safe to call repeatedly; does nothing once the window is in the space.
+    /// 여러 번 호출해도 안전하다. 창이 이미 space에 있으면 아무 일도 하지 않는다.
     static func pin(_ window: NSWindow) {
         guard let skyLight, window.windowNumber > 0, let space = space(skyLight) else { return }
         guard !contains(window, space: space, skyLight) else { return }

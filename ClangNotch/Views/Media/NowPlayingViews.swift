@@ -4,11 +4,10 @@ import CoreAudio
 import IOBluetooth
 import SwiftUI
 
-/// 음파 막대: bars that follow the sound of what plays (`NowPlayingLevels`), in the artwork's
-/// colour. Core Animation draws them, so the closed notch costs no SwiftUI redraws while they
-/// move (a SwiftUI `repeatForever` redrew at display rate: the 2026-10-04 usage-card CPU fix).
-/// With no levels (audio capture not allowed, or Bluetooth output with the mic in use) they
-/// bounce by themselves.
+/// 음파 막대: 재생 중인 소리(`NowPlayingLevels`)를 따라 움직이는 막대로, 앨범 아트의 색을 쓴다.
+/// Core Animation이 그리므로 막대가 움직이는 동안에도 닫힌 노치에서 SwiftUI 재그리기 비용이 들지
+/// 않는다(SwiftUI `repeatForever`는 디스플레이 주사율로 다시 그렸다: 2026-10-04 사용량 카드 CPU 수정).
+/// 레벨이 없으면(오디오 캡처 미허용, 또는 마이크를 쓰는 중인 블루투스 출력) 막대가 스스로 튕긴다.
 struct MediaWaveform: NSViewRepresentable {
     struct Style: Equatable {
         let bars: Int
@@ -18,19 +17,19 @@ struct MediaWaveform: NSViewRepresentable {
 
         var width: CGFloat { CGFloat(bars) * barWidth + CGFloat(bars - 1) * spacing }
 
-        /// The right wing next to the artwork, as in the Dynamic Island.
+        /// 앨범 아트 옆 오른쪽 윙, Dynamic Island처럼.
         static let wing = Style(bars: 5, barWidth: 1.8, spacing: 2.2, height: 14)
-        /// At the right wing's edge while the agents or tethering hold the wings.
+        /// 에이전트나 테더링이 윙을 쓰는 동안 오른쪽 윙의 가장자리.
         static let mini = Style(bars: 3, barWidth: 1.4, spacing: 1.6, height: 10)
         static let card = Style(bars: 6, barWidth: 2.4, spacing: 2.6, height: 22)
-        /// Over the 노치 띠's artwork, in white on a darkened bottom (the user picked it from
-        /// renders, 2026-11-12).
+        /// 노치 띠의 앨범 아트 위, 어두워진 하단 위에 흰색으로(사용자가 렌더를 보고 고름,
+        /// 2026-11-12).
         static let onArtwork = Style(bars: 4, barWidth: 1.7, spacing: 1.3, height: 9)
     }
 
     let style: Style
     var playing = true
-    /// The artwork's colour; nil is the notch's own text colour.
+    /// 앨범 아트의 색. nil이면 노치 자체의 글자색.
     var color: NSColor? = nil
     @Environment(\.colorScheme) private var scheme
 
@@ -82,11 +81,11 @@ struct MediaWaveform: NSViewRepresentable {
             needsLayout = true
         }
 
-        /// How low a bar goes: down to about a dot, so a beat has room to jump.
+        /// 막대가 내려가는 최저 높이: 점 정도까지 내려가 비트가 튀어오를 여유를 둔다.
         private func rest(_ style: Style) -> CGFloat { max(style.barWidth / style.height, 0.12) }
 
-        /// A bar's level: bars spread evenly from the lowest band to the highest, between two
-        /// bands when they don't line up (five or three bars over six bands).
+        /// 막대 하나의 레벨: 막대들을 가장 낮은 대역부터 가장 높은 대역까지 고르게 배치하고, 대역과
+        /// 딱 맞지 않으면 두 대역 사이 값을 쓴다(여섯 대역에 막대 다섯 개 또는 세 개).
         private func level(for index: Int, of count: Int, in levels: [Float]) -> CGFloat {
             guard levels.count > 1, count > 1 else { return CGFloat(levels.first ?? 0) }
             let position = Float(index) * Float(levels.count - 1) / Float(count - 1)
@@ -100,13 +99,13 @@ struct MediaWaveform: NSViewRepresentable {
             levels = new
             guard let current else { return }
             guard let new, current.playing else {
-                if wasMetered { needsLayout = true }   // back to bouncing
+                if wasMetered { needsLayout = true }   // 다시 튕김
                 return
             }
             if !wasMetered { bars.forEach { $0.removeAnimation(forKey: "bounce") } }
             CATransaction.begin()
-            // About the 50 ms between levels, eased out: a beat snaps up, then the next level
-            // takes over before it settles.
+            // 레벨 간격 약 50 ms 동안 ease-out으로: 비트가 튀어오르고, 가라앉기 전에 다음 레벨이
+            // 이어받는다.
             CATransaction.setAnimationDuration(0.08)
             CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
             let floor = rest(current.style)
@@ -133,7 +132,7 @@ struct MediaWaveform: NSViewRepresentable {
                     bar.transform = CATransform3DMakeScale(1, floor, 1)
                     continue
                 }
-                // Levels move the bars directly; without them they bounce on their own.
+                // 레벨이 있으면 막대를 직접 움직이고, 없으면 스스로 튕긴다.
                 guard levels == nil else { continue }
                 bar.transform = CATransform3DMakeScale(1, floor, 1)
                 let middle = CGFloat(style.bars - 1) / 2
@@ -141,7 +140,7 @@ struct MediaWaveform: NSViewRepresentable {
                 let bounce = CABasicAnimation(keyPath: "transform.scale.y")
                 bounce.fromValue = floor
                 bounce.toValue = reach
-                // Different periods so the bars never line up into one pulse.
+                // 주기를 달리해 막대들이 하나의 펄스로 맞춰지지 않게 한다.
                 bounce.duration = [0.42, 0.55, 0.37, 0.61, 0.48, 0.52][index % 6]
                 bounce.autoreverses = true
                 bounce.repeatCount = .infinity
@@ -154,10 +153,9 @@ struct MediaWaveform: NSViewRepresentable {
     }
 }
 
-/// The track's artwork, or the playing app's icon when it has none. With `keepsShape` a wide
-/// picture (a video thumbnail) sits whole in a fixed box, 1.6 times as wide as tall, with room
-/// above and below, instead of the box growing with its width (user, 2026-11-12); square album
-/// covers fill a square as before.
+/// 트랙의 앨범 아트, 없으면 재생 중인 앱의 아이콘. `keepsShape`이면 넓은 그림(영상 썸네일)을
+/// 폭에 따라 박스가 늘어나는 대신 가로가 세로의 1.6배인 고정 박스 안에 통째로 넣고 위아래에
+/// 여백을 둔다(사용자, 2026-11-12). 정사각형 앨범 커버는 전처럼 정사각형을 채운다.
 struct MediaArtwork: View {
     let playing: NowPlaying
     let size: CGFloat
@@ -190,9 +188,9 @@ struct MediaArtwork: View {
     }
 }
 
-/// The 미디어 드롭다운's content, after the Dynamic Island's player (the user's design,
-/// 2026-11-12): artwork in its own shape, title and artist with the bars in the artwork's colour,
-/// a thick time line, and large white buttons with the output picker in grey.
+/// 미디어 드롭다운의 내용물로, Dynamic Island의 플레이어를 본뜬 것이다(사용자 디자인,
+/// 2026-11-12): 고유한 모양의 앨범 아트, 앨범 아트 색의 막대와 함께 있는 제목·아티스트,
+/// 굵은 시간 줄, 큼직한 흰색 버튼과 회색 출력 선택기.
 struct MediaDropdownCardContent: View {
     let playing: NowPlaying
     let visible: Bool
@@ -249,7 +247,7 @@ struct MediaDropdownCardContent: View {
     }
 }
 
-/// The card's 핀: pinned, it stays and can be dragged anywhere; unpinned, back under the notch.
+/// 카드의 핀: 고정하면 남아서 아무 데나 끌 수 있고, 고정을 풀면 노치 아래로 돌아간다.
 private struct PinButton: View {
     @ObservedObject private var dropdown = AirPodsDropdown.media
 
@@ -269,10 +267,9 @@ private struct PinButton: View {
     }
 }
 
-/// One line. Text longer than the room keeps flowing left with a copy of itself following
-/// after a gap, so its start comes round again behind its end (user, 2026-11-12: jumping back
-/// to the start looked like being dragged back). Edges fade while it moves; it moves only
-/// while the card is up.
+/// 한 줄. 공간보다 긴 텍스트는 왼쪽으로 계속 흐르며 간격을 두고 자기 복사본이 뒤따라서, 끝 뒤에
+/// 시작이 다시 돌아온다(사용자, 2026-11-12: 시작으로 휙 되돌아가면 끌려가는 것처럼 보였다).
+/// 움직이는 동안 가장자리가 사라지며, 카드가 떠 있는 동안에만 움직인다.
 struct FadingLine: View {
     let text: String
     let font: Font
@@ -283,7 +280,7 @@ struct FadingLine: View {
     @State private var moving = false
 
     private static let gap: CGFloat = 36
-    private static let speed: CGFloat = 30   // points a second
+    private static let speed: CGFloat = 30   // 초당 포인트
     private var overflows: Bool { textWidth > room + 0.5 }
 
     private var line: some View {
@@ -301,8 +298,8 @@ struct FadingLine: View {
         }
         .onPreferenceChange(WidthKey.self) { textWidth = $0 }
         .offset(x: -shift)
-        // minWidth 0: without it the frame took the whole title's width, and a long title
-        // pushed the card's content out past both its edges (user's screenshot, 2026-11-12).
+        // minWidth 0: 이게 없으면 프레임이 제목 전체 폭을 차지해서, 긴 제목이 카드 내용을 양쪽 가장자리
+        // 밖으로 밀어냈다(사용자 스크린샷, 2026-11-12).
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .background(GeometryReader { geometry in
             Color.clear.onAppear { room = geometry.size.width }
@@ -317,9 +314,8 @@ struct FadingLine: View {
         .task(id: "\(text)|\(overflows)|\(Int(textWidth))") { await flow() }
     }
 
-    /// A moment to read the start, then one copy's length at a time, each starting where the
-    /// last left the text (the copy stands exactly where the original began, so the reset is
-    /// not seen).
+    /// 시작 부분을 읽을 짧은 정지 뒤, 복사본 하나의 길이씩 이동하며 각 이동은 직전 이동이 텍스트를
+    /// 남긴 자리에서 시작한다(복사본이 원본이 시작한 자리에 정확히 서므로 리셋이 보이지 않는다).
     private func flow() async {
         var still = Transaction()
         still.disablesAnimations = true
@@ -343,7 +339,7 @@ struct FadingLine: View {
     }
 }
 
-/// Elapsed time, the bar, and the time left. Clicking or dragging on the bar moves playback.
+/// 경과 시간, 바, 남은 시간. 바를 클릭하거나 끌면 재생 위치가 움직인다.
 private struct MediaTimeline: View {
     let playing: NowPlaying
     @State private var scrub: Double?
@@ -390,10 +386,10 @@ private struct MediaTimeline: View {
     }
 }
 
-/// The output picker at the card's right: macOS's audio outputs, the current one checked.
-/// Picking one makes it the default output, as the menu bar's sound menu does. A plain button
-/// that opens an `NSMenu`: a SwiftUI `Menu` draws its label at the system's own size and the
-/// icon stayed small whatever font it was given (user, 2026-11-12).
+/// 카드 오른쪽의 출력 선택기: macOS의 오디오 출력 목록에서 현재 출력에 체크 표시를 한다.
+/// 하나를 고르면 메뉴 막대의 사운드 메뉴처럼 기본 출력이 된다. `NSMenu`를 여는 평범한 버튼이다:
+/// SwiftUI `Menu`는 레이블을 시스템 고유 크기로 그려서 어떤 폰트를 줘도 아이콘이 작게
+/// 남았다(사용자, 2026-11-12).
 struct AudioOutputMenu: View {
     var size: CGFloat = 19
     @ObservedObject private var output = AudioOutputWatcher.shared
@@ -411,16 +407,15 @@ struct AudioOutputMenu: View {
     }
 }
 
-/// 노치 띠: the open notch's top row, beside the camera housing, where nothing else goes.
-/// While something plays it shows what, where the closed notch's wings had it: the artwork with
-/// the bars over it and the title flowing on the left; the output button and previous ·
-/// play/pause · next on the right.
+/// 노치 띠: 열린 노치의 맨 윗줄로, 카메라 하우징 옆의 다른 것이 들어가지 않는 자리다.
+/// 무언가 재생 중이면 닫힌 노치의 윙이 보여 주던 자리에 그 내용을 보여 준다: 막대가 덮인 앨범
+/// 아트와 왼쪽에서 흐르는 제목, 오른쪽에는 출력 버튼과 이전 · 재생/일시정지 · 다음.
 struct NotchBandNowPlaying: View {
     @ObservedObject private var monitor = NowPlayingMonitor.shared
-    /// The camera housing's width, kept clear in the middle.
+    /// 카메라 하우징의 폭으로, 가운데를 비워 둔다.
     let housingWidth: CGFloat
-    /// The artwork and title were clicked: the notch closes and the 미디어 드롭다운 comes down
-    /// (user, 2026-11-12; it used to bring the playing app forward).
+    /// 앨범 아트와 제목을 클릭했다: 노치가 닫히고 미디어 드롭다운이 내려온다
+    /// (사용자, 2026-11-12; 예전에는 재생 중인 앱을 앞으로 가져왔다).
     let showCard: (NowPlaying) -> Void
 
     var body: some View {
@@ -431,7 +426,7 @@ struct NotchBandNowPlaying: View {
                         HStack(spacing: 7) {
                             ZStack(alignment: .bottom) {
                                 MediaArtwork(playing: playing, size: 22)
-                                // Darkens the cover's bottom so white bars show on a light one.
+                                // 커버 하단을 어둡게 해서 밝은 커버 위에서도 흰 막대가 보이게 한다.
                                 LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
                                     .clipShape(RoundedRectangle(cornerRadius: 22 * 0.24, style: .continuous))
                                 MediaWaveform(style: .onArtwork, playing: playing.isPlaying, color: .white)
@@ -473,9 +468,9 @@ struct NotchBandNowPlaying: View {
     }
 }
 
-/// The output button's picture follows the output: AirPods (pro, Max, the plain pair) by their
-/// Bluetooth product id, other Bluetooth audio as headphones, anything else the AirPlay mark
-/// (user, 2026-11-12). The id, not the name: a pair is often renamed ("에어팟 프로").
+/// 출력 버튼의 그림은 출력을 따른다: AirPods(프로, Max, 일반 페어)는 블루투스 제품 id로, 그 밖의
+/// 블루투스 오디오는 헤드폰으로, 나머지는 AirPlay 마크로(사용자, 2026-11-12). 이름이 아니라 id를
+/// 쓴다: 페어는 흔히 이름을 바꾼다("에어팟 프로").
 @MainActor
 final class AudioOutputWatcher: ObservableObject {
     static let shared = AudioOutputWatcher()
@@ -498,14 +493,14 @@ final class AudioOutputWatcher: ObservableObject {
         AudioOutputs.defaultOutput().flatMap(bluetoothSymbol) ?? "airplayaudio"
     }
 
-    /// The picture of a Bluetooth output (AirPods by their product id, else headphones); nil
-    /// for anything else. The 조절창 shows it too.
+    /// 블루투스 출력의 그림(AirPods는 제품 id로, 그 외는 헤드폰). 그 밖의 출력이면 nil.
+    /// 조절창에도 쓴다.
     static func bluetoothSymbol(_ id: AudioObjectID) -> String? {
         let transport = AudioMixerManager.transportType(id)
         guard transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE else {
             return nil
         }
-        // A Bluetooth output's UID is its address and a suffix: "AA-BB-CC-11-22-33:output".
+        // 블루투스 출력의 UID는 주소에 접미사가 붙은 형태다: "AA-BB-CC-11-22-33:output".
         if let uid = AudioMixerManager.strProp(id, kAudioDevicePropertyDeviceUID),
            let device = IOBluetoothDevice(addressString: String(uid.prefix(17))) {
             let productID = unsafeBitCast(device, to: BTBatteryDevice.self).productID
@@ -529,7 +524,7 @@ final class AudioOutputPicker: NSObject {
             item.state = output.id == current ? .on : .off
             menu.addItem(item)
         }
-        // The card would fold under the open menu: the cursor has left it.
+        // 메뉴가 열려 있으면 카드가 접힌다: 커서가 카드를 벗어났기 때문이다.
         AirPodsDropdown.media.setHovering(true)
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         AirPodsDropdown.media.setHovering(false)
@@ -560,7 +555,7 @@ enum AudioOutputs {
             var streamSize: UInt32 = 0
             guard AudioObjectGetPropertyDataSize(id, &streams, 0, nil, &streamSize) == noErr, streamSize > 0,
                   let name = AudioMixerManager.strProp(id, kAudioObjectPropertyName),
-                  // Private aggregate devices (ours, other apps' taps) aren't outputs to pick.
+                  // 비공개 집합 장치(우리 것, 다른 앱의 탭)는 고를 수 있는 출력이 아니다.
                   !name.hasPrefix("ClangNotch"), !isHidden(id) else { return nil }
             return Output(id: id, name: name)
         }

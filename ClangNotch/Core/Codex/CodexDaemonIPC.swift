@@ -1,13 +1,13 @@
 import Foundation
 
-/// The shared `codex app-server` daemon's control socket: terminal Codex clients attach to it,
-/// and a second client that joins a thread gets its pending requests again and may answer them
-/// (tried live on 2026-11-11, CLI 0.167 on daemon 0.163). JSON-RPC in WebSocket text frames
-/// over the Unix socket, no auth. Codex marks this API experimental. The Codex app's own
-/// threads are not here; those go through `CodexAppIPC`.
+/// 공유 `codex app-server` 데몬의 제어 소켓: 터미널 Codex 클라이언트가 여기에 붙으며,
+/// 스레드에 합류한 두 번째 클라이언트는 대기 중인 요청을 다시 받아 답할 수 있다
+/// (2026-11-11 실제 시험, 데몬 0.163에 CLI 0.167). Unix 소켓 위의 WebSocket 텍스트 프레임에
+/// 담긴 JSON-RPC이며 인증은 없다. Codex는 이 API를 실험적이라고 표시한다. Codex 앱 자체의
+/// 스레드는 여기에 없고, 그쪽은 `CodexAppIPC`를 거친다.
 enum CodexDaemonIPC {
-    /// Answers a terminal thread's pending `request_user_input`. `labels` are the picked option
-    /// labels in question order. Blocks; call off the main thread.
+    /// 터미널 스레드의 대기 중인 `request_user_input`에 답한다. `labels`는 선택한 옵션
+    /// 레이블을 질문 순서대로 나열한 것이다. 블로킹이므로 메인 스레드 밖에서 호출한다.
     static func answerQuestion(threadId: String, callId: String, labels: [String],
                                socketPath: String = NSHomeDirectory() + "/.codex/app-server-control/app-server-control.sock") -> CodexAppIPC.Outcome {
         let fd = CodexAppIPC.connect(to: socketPath, timeout: 5)
@@ -19,7 +19,7 @@ enum CodexDaemonIPC {
                                          "capabilities": ["experimentalApi": true]]) != nil,
               socket.send(["method": "initialized"]) else { return .refused }
 
-        // Joining a thread the daemon doesn't hold would load a second copy of it from disk.
+        // 데몬이 갖고 있지 않은 스레드에 합류하면 디스크에서 두 번째 사본을 로드하게 된다.
         guard socket.holds(threadId),
               socket.call("thread/resume", ["threadId": threadId, "excludeTurns": true]) != nil,
               let request = socket.next(where: {
@@ -36,7 +36,7 @@ enum CodexDaemonIPC {
             answers[id] = ["answers": [label]]
         }
         guard socket.send(["id": requestId, "result": ["answers": answers]]) else { return .refused }
-        // The daemon tells every client of the thread once the question is settled.
+        // 질문이 정리되면 데몬이 그 스레드의 모든 클라이언트에게 알린다.
         let settled = socket.next(where: {
             $0["method"] as? String == "serverRequest/resolved"
                 && (($0["params"] as? [String: Any])?["requestId"]).map { "\($0)" } == "\(requestId)"
@@ -46,7 +46,7 @@ enum CodexDaemonIPC {
 
     private struct Socket {
         let fd: Int32
-        /// Messages read while waiting for something else.
+        /// 다른 것을 기다리는 동안 읽은 메시지.
         private var inbox: [[String: Any]] = []
         private var nextId = 0
 
@@ -57,7 +57,7 @@ enum CodexDaemonIPC {
             let hello = "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                 + "Sec-WebSocket-Key: \(key)\r\nSec-WebSocket-Version: 13\r\n\r\n"
             guard CodexAppIPC.write(Data(hello.utf8), to: fd) else { return false }
-            // Byte by byte, so nothing of the first frame is taken with the header.
+            // 첫 프레임의 어느 부분도 헤더와 함께 소비되지 않도록 한 바이트씩 읽는다.
             var header = Data()
             while !header.suffix(4).elementsEqual(Data("\r\n\r\n".utf8)) {
                 guard header.count < 4096, let byte = CodexAppIPC.read(1, from: fd) else { return false }
@@ -68,7 +68,7 @@ enum CodexDaemonIPC {
 
         mutating func send(_ message: [String: Any]) -> Bool {
             guard let body = try? JSONSerialization.data(withJSONObject: message) else { return false }
-            // A client's frames are masked: FIN + text, the length, four mask bytes, the masked body.
+            // 클라이언트의 프레임은 마스킹된다: FIN + 텍스트, 길이, 마스크 4바이트, 마스킹된 본문.
             var frame = Data([0x81])
             switch body.count {
             case ..<126: frame.append(0x80 | UInt8(body.count))
@@ -81,7 +81,7 @@ enum CodexDaemonIPC {
             return CodexAppIPC.write(frame, to: fd)
         }
 
-        /// Sends a request and returns its result; an error response or a dead socket is nil.
+        /// 요청을 보내고 그 결과를 반환한다. 오류 응답이나 끊긴 소켓은 nil이다.
         mutating func call(_ method: String, _ params: [String: Any]) -> [String: Any]? {
             nextId += 1
             let id = nextId
@@ -101,10 +101,10 @@ enum CodexDaemonIPC {
             return false
         }
 
-        /// The first message that matches, from the ones already read or the next to arrive.
+        /// 이미 읽은 메시지 또는 곧 도착할 메시지 중 조건에 맞는 첫 번째 메시지.
         mutating func next(where matches: ([String: Any]) -> Bool) -> [String: Any]? {
             if let index = inbox.firstIndex(where: matches) { return inbox.remove(at: index) }
-            // A thread in the middle of a turn streams deltas; bound the wait by count too.
+            // 턴 도중의 스레드는 델타를 스트리밍한다. 대기도 횟수로 제한한다.
             for _ in 0..<2000 {
                 guard let message = receive() else { return nil }
                 if matches(message) { return message }
@@ -135,7 +135,7 @@ enum CodexDaemonIPC {
                 case 0x8:
                     return nil
                 case 0x9:
-                    // Ping: answer with the same payload, masked with zeros.
+                    // Ping: 같은 페이로드로 답하되 0으로 마스킹한다.
                     guard payload.count < 126,
                           CodexAppIPC.write(Data([0x8a, 0x80 | UInt8(payload.count), 0, 0, 0, 0]) + payload, to: fd) else { return nil }
                 case 0x0, 0x1, 0x2:

@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// The session a 세션 줄 opened in the 세션 화면.
+/// 세션 줄이 세션 화면에서 연 세션.
 struct SessionDetailTarget: Equatable {
     let agent: PermissionRequestItem.Agent
     let sessionId: String
 }
 
-/// One tool call as the 세션 화면 lists it, from either agent's history.
+/// 세션 화면이 나열하는 도구 호출 하나, 어느 에이전트의 기록에서든.
 private struct SessionStep: Identifiable, Equatable {
     let id: String
     let name: String
@@ -16,8 +16,8 @@ private struct SessionStep: Identifiable, Equatable {
     let change: ToolChange?
 }
 
-/// 세션 화면: a session's recent steps on the left, and on the right what the picked step
-/// changed (removed/added lines) or ran. Built from what the JSONL watchers already keep.
+/// 세션 화면: 왼쪽에는 세션의 최근 단계, 오른쪽에는 고른 단계가 바꾼 것(지운/추가한 줄)이나 실행한 것.
+/// JSONL 감시자들이 이미 보관한 것으로 만든다.
 struct SessionDetailView: View {
     let target: SessionDetailTarget
     @ObservedObject var manager: ClaudeCodeManager
@@ -45,7 +45,7 @@ struct SessionDetailView: View {
         }
     }
 
-    /// Oldest first, the running ones last — the order they happened in.
+    /// 오래된 것이 먼저, 실행 중인 것은 마지막 — 일어난 순서대로.
     private var steps: [SessionStep] {
         switch target.agent {
         case .claude:
@@ -63,7 +63,7 @@ struct SessionDetailView: View {
         }
     }
 
-    /// The picked step, or the newest one that changed a file, or simply the newest.
+    /// 고른 단계, 없으면 파일을 바꾼 가장 최근 단계, 그것도 없으면 가장 최근 단계.
     private var shownStep: SessionStep? {
         let all = steps
         if let pickedStepID, let step = all.first(where: { $0.id == pickedStepID }) { return step }
@@ -151,8 +151,8 @@ struct SessionDetailView: View {
         .popIn()
     }
 
-    /// How full the session's context window is. Claude's size comes from its status line, or
-    /// the size a status line last reported for its model (`ClaudeCodeManager.contextWindow`).
+    /// 세션의 컨텍스트 창이 얼마나 찼는지. Claude 의 크기는 상태 줄에서 오거나, 그 모델에 대해 상태 줄이 마지막으로 보고한
+    /// 크기에서 온다(`ClaudeCodeManager.contextWindow`).
     private var context: (used: Int, limit: Int)? {
         switch target.agent {
         case .claude:
@@ -164,7 +164,7 @@ struct SessionDetailView: View {
         }
     }
 
-    /// One thin line under the header.
+    /// 헤더 아래의 얇은 선 하나.
     private func contextRow(used: Int, limit: Int, nearCompaction: Bool) -> some View {
         let progress = limit > 0 ? min(1, Double(used) / Double(limit)) : 0
         let color: Color = progress > 0.9 ? .red : progress > 0.7 ? .orange : progress > 0.5 ? .yellow : .green

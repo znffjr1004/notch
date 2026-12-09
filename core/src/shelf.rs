@@ -1,14 +1,14 @@
-//! The file shelf's list: paths dropped on the notch, newest first, one per line in a text file.
+//! 파일 선반의 목록: 노치에 떨어뜨린 경로를 최신순으로, 텍스트 파일에 한 줄에 하나씩 둔다.
 
 use std::fs;
 use std::io;
 use std::path::Path;
 
-/// ponytail: fixed cap; make it a setting if people ask for more.
+/// ponytail: 고정 상한. 더 달라는 요청이 있으면 설정으로 만든다.
 pub const MAX_ITEMS: usize = 50;
 
-/// Puts `added` at the front, in their order, without duplicates. Drops empty paths and ones
-/// with a newline (the store is one path per line) and keeps the newest `MAX_ITEMS`.
+/// `added`를 주어진 순서대로 중복 없이 맨 앞에 넣는다. 빈 경로와 개행이 든 경로(저장소는
+/// 한 줄에 경로 하나)는 버리고, 최신 `MAX_ITEMS`개만 유지한다.
 pub fn add(list: Vec<String>, added: Vec<String>) -> Vec<String> {
     let mut front: Vec<String> = Vec::new();
     for path in added {
@@ -27,7 +27,7 @@ pub fn remove(list: Vec<String>, path: &str) -> Vec<String> {
     list.into_iter().filter(|item| item != path).collect()
 }
 
-/// Reads the store's text; blank lines are skipped.
+/// 저장소의 텍스트를 읽는다. 빈 줄은 건너뛴다.
 pub fn parse(text: &str) -> Vec<String> {
     text.lines().filter(|line| !line.is_empty()).map(str::to_owned).collect()
 }
@@ -36,12 +36,12 @@ pub fn serialize(list: &[String]) -> String {
     list.join("\n")
 }
 
-/// The saved list; empty when there is no store yet or it can't be read.
+/// 저장된 목록. 저장소가 아직 없거나 읽을 수 없으면 비어 있다.
 pub fn load(store: &Path) -> Vec<String> {
     fs::read_to_string(store).map(|text| parse(&text)).unwrap_or_default()
 }
 
-/// Writes next to the store and renames over it, so a crash mid-write leaves the old list.
+/// 저장소 옆에 쓰고 그 위로 이름을 바꿔, 쓰는 도중 크래시가 나도 이전 목록이 남는다.
 pub fn save(store: &Path, list: &[String]) -> io::Result<()> {
     if let Some(folder) = store.parent() {
         fs::create_dir_all(folder)?;
@@ -60,7 +60,7 @@ mod tests {
         items.iter().map(|item| item.to_string()).collect()
     }
 
-    /// A folder of its own under the system temp folder, removed again by the caller.
+    /// 시스템 임시 폴더 아래 전용 폴더. 호출자가 다시 지운다.
     fn scratch(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("notch-core-shelf-{}-{}", name, std::process::id()))
     }

@@ -1,8 +1,8 @@
 import Foundation
 
-// Stand-ins for the Rust core's generated bindings and the app's demo switch, so the real
-// `ShelfStore.swift` runs without the core: a store that can be told to fail its saves, and
-// that reports some paths as gone (so its list differs from what the notch would guess).
+// Rust 코어의 생성된 바인딩과 앱의 데모 스위치를 대신하는 스텁. 실제 `ShelfStore.swift`가
+// 코어 없이 돌도록 한다: 저장을 실패시킬 수 있고 일부 경로를 사라진 것으로 보고하는
+// 저장소(그래서 목록이 노치가 추측했을 것과 달라진다).
 struct ShelfEntry: Equatable {
     var path: String
     var exists: Bool
@@ -51,13 +51,13 @@ struct ShelfStoreChecks {
     @MainActor static func main() {
         func url(_ path: String) -> URL { URL(fileURLWithPath: path) }
 
-        // init_nonDemo_loadsCoreList: what an earlier run saved shows as soon as the app starts
+        // init_nonDemo_loadsCoreList: 앞선 실행이 저장한 것이 앱이 시작되자마자 보인다
         savedList = [ShelfEntry(path: "/saved", exists: true)]
         let store = ShelfStore.shared
         func paths() -> [String] { store.entries.map(\.path) }
         precondition(store.entries == savedList, "Starting up reads the saved shelf")
 
-        // reload_nonDemo_readsCore: showing the shelf again reads the store (a file that went away shows as gone)
+        // reload_nonDemo_readsCore: 선반을 다시 보이면 저장소를 읽는다(사라진 파일은 사라진 것으로 표시된다)
         savedList = [ShelfEntry(path: "/saved", exists: false)]
         let readsBefore = listCalls
         store.reload()
@@ -68,7 +68,7 @@ struct ShelfStoreChecks {
         store.clear()
         precondition(clearCalls == clearsBefore + 1 && store.entries.isEmpty && savedList.isEmpty, "Clear All empties the saved shelf")
 
-        // update_saveSucceeds_takesCoreList: the core says the dropped path is gone; the notch's own guess would say it is there
+        // update_saveSucceeds_takesCoreList: 코어는 떨어뜨린 경로가 사라졌다고 말하지만, 노치 자신의 추측은 있다고 했을 것이다
         missingPaths = ["/gone"]
         store.add([url("/gone")])
         precondition(store.entries == [ShelfEntry(path: "/gone", exists: false)], "A saved add shows the core's list, not a guess")
@@ -85,7 +85,7 @@ struct ShelfStoreChecks {
         store.add([])
         precondition(addCalls == callsBefore, "Nothing dropped: the core isn't asked")
 
-        // update_saveFails_keepsMemoryChange: add, re-add (no duplicate), remove and clear all still show
+        // update_saveFails_keepsMemoryChange: 추가, 다시 추가(중복 없음), 제거, 비우기 모두 여전히 보인다
         failSaves = true
         store.add([url("/b")])
         precondition(paths() == ["/b", "/a"] && savedList.map(\.path) == ["/a"], "A failed save still shows the drop")
@@ -103,7 +103,7 @@ struct ShelfStoreChecks {
         store.add([url("/c")])
         precondition(paths().first == "/c" && savedList == savedBefore, "The demo never writes the store")
 
-        // demo_reload_staysEmpty: the demo never reads the store either
+        // demo_reload_staysEmpty: 데모는 저장소도 읽지 않는다
         let listsBefore = listCalls
         store.reload()
         precondition(listCalls == listsBefore, "The demo never reads the store")

@@ -2,13 +2,13 @@ import AppKit
 import Carbon.HIToolbox
 
 extension Notification.Name {
-    /// userInfo["index"]: Int — position in the visible tab strip.
+    /// userInfo["index"]: Int — 보이는 탭 띠에서의 위치.
     static let notchSelectTab = Notification.Name("notchSelectTab")
 }
 
-/// ⌘1–⌘7 switch tabs while the notch is open. The panel can never become key, so the
-/// keystrokes are taken from a CGEvent tap instead — one that exists only while the notch
-/// is open. Closed, peeking, or any other app in front: no tap, nothing intercepted.
+/// ⌘1–⌘7은 노치가 열려 있는 동안 탭을 전환한다. 패널은 키 창이 될 수 없으므로 키 입력을
+/// 대신 CGEvent 탭으로 가져온다. 이 탭은 노치가 열려 있는 동안에만 존재한다. 닫혀 있거나,
+/// peek 중이거나, 다른 앱이 앞에 있으면 탭이 없고 가로채는 것도 없다.
 @MainActor
 final class NotchTabShortcuts {
     static let shared = NotchTabShortcuts()
@@ -18,7 +18,7 @@ final class NotchTabShortcuts {
 
     private init() {}
 
-    /// Called by the notch view as its state changes.
+    /// 노치 뷰가 상태가 바뀔 때 호출한다.
     func setActive(_ active: Bool) {
         if active {
             guard eventTap == nil, AXIsProcessTrusted() else { return }
@@ -42,7 +42,7 @@ final class NotchTabShortcuts {
             options: .defaultTap,
             eventsOfInterest: mask,
             callback: { _, type, event, refcon in
-                // Synchronous and allocation-free, like KeyboardLockManager's tap.
+                // KeyboardLockManager의 탭처럼 동기식이고 할당이 없다.
                 if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                     if let refcon {
                         let shortcuts = Unmanaged<NotchTabShortcuts>.fromOpaque(refcon).takeUnretainedValue()
@@ -51,7 +51,7 @@ final class NotchTabShortcuts {
                     return Unmanaged.passUnretained(event)
                 }
                 guard type == .keyDown else { return Unmanaged.passUnretained(event) }
-                // Exactly ⌘ (caps lock / fn / keypad bits ignored); ⌘⇧1, ⌃⌘1 etc. pass through.
+                // 정확히 ⌘만(caps lock / fn / 키패드 비트는 무시). ⌘⇧1, ⌃⌘1 등은 통과한다.
                 let modifiers = event.flags.intersection([.maskCommand, .maskShift, .maskControl, .maskAlternate])
                 guard modifiers == .maskCommand,
                       let index = NotchTabShortcuts.digitKeyCodes[event.getIntegerValueField(.keyboardEventKeycode)]

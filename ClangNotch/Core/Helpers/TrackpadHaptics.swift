@@ -1,10 +1,9 @@
 import AppKit
 import IOKit
 
-/// Trackpad taps that land while ClangNotch is in the background. `NSHapticFeedbackManager`
-/// only plays for the frontmost app, and the notch never is, so this drives the trackpad's
-/// actuator through the private MultitouchSupport framework (as HapticKey does), falling
-/// back to the public API if that framework can't be loaded.
+/// ClangNotch 가 백그라운드에 있을 때도 닿는 트랙패드 탭. `NSHapticFeedbackManager` 는 최전면 앱에서만 울리는데 노치는
+/// 결코 최전면이 아니므로, 비공개 MultitouchSupport 프레임워크로 트랙패드의 액추에이터를 직접 구동하고(HapticKey 처럼),
+/// 그 프레임워크를 로드할 수 없으면 공개 API 로 되돌아간다.
 @MainActor
 enum TrackpadHaptics {
     private typealias CreateFn = @convention(c) (UInt64) -> UnsafeMutableRawPointer?
@@ -17,9 +16,8 @@ enum TrackpadHaptics {
     private static let actuate = symbol("MTActuatorActuate", as: ActuateFn.self)
     private static var actuators: [(pointer: UnsafeMutableRawPointer, builtIn: Bool)] = []
 
-    /// `strength` 1 (lightest) … 8 (firmest). 1–6 are the actuator's own waveform IDs; 6 is
-    /// as hard as it hits, so 7 and 8 repeat it 2 and 3 times 40ms apart to feel heavier.
-    /// (IDs 15 and 16 also exist but can't be felt on the built-in trackpad.)
+    /// `strength` 1(가장 약함) … 8(가장 강함). 1–6 은 액추에이터 자체의 파형 ID 이고, 6 이 가장 세게 때리므로, 7 과 8 은
+    /// 더 묵직하게 느껴지도록 6 을 40ms 간격으로 2번, 3번 반복한다. (ID 15 와 16 도 있지만 내장 트랙패드에서는 느낄 수 없다.)
     static func tap(strength: Int) {
         let level = min(max(strength, 1), 8)
         pulse(id: Int32(min(level, 6)))
@@ -33,8 +31,8 @@ enum TrackpadHaptics {
 
     private static func pulse(id: Int32) {
         if actuators.isEmpty { actuators = openActuators() }
-        // Lid shut (clamshell): the built-in trackpad is under it, so it stays still; a Magic
-        // Trackpad still gets the tap (user, 2026-11-11). The public fallback can't tell them apart.
+        // 덮개를 닫음(클램셸): 내장 트랙패드는 그 밑에 있으므로 가만히 있고, Magic Trackpad 는 여전히 탭을 받는다
+        // (사용자, 2026-11-11). 공개 폴백은 둘을 구분하지 못한다.
         let lidClosed = Self.lidClosed
         guard let actuate, !actuators.isEmpty else {
             if !lidClosed { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
@@ -42,13 +40,13 @@ enum TrackpadHaptics {
         }
         let targets = actuators.filter { !(lidClosed && $0.builtIn) }
         guard !targets.isEmpty else { return }
-        // A trackpad that went away (Magic Trackpad off) fails; look again next time.
+        // 사라진 트랙패드(Magic Trackpad 꺼짐)는 실패한다. 다음에 다시 찾는다.
         if !targets.contains(where: { actuate($0.pointer, id, 0, 0, 2) == 0 }) {
             actuators = []
         }
     }
 
-    /// IOPMrootDomain's AppleClamshellState: the MacBook's lid is shut.
+    /// IOPMrootDomain 의 AppleClamshellState: MacBook 덮개가 닫혀 있다.
     private static var lidClosed: Bool {
         let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
         guard root != 0 else { return false }
@@ -57,7 +55,7 @@ enum TrackpadHaptics {
             .takeRetainedValue() as? Bool ?? false
     }
 
-    /// Every multitouch device's actuator: the built-in trackpad ("MT Built-In") and any Magic Trackpad.
+    /// 모든 멀티터치 장치의 액추에이터: 내장 트랙패드("MT Built-In")와 모든 Magic Trackpad.
     private static func openActuators() -> [(pointer: UnsafeMutableRawPointer, builtIn: Bool)] {
         guard let create, let open else { return [] }
         var iterator: io_iterator_t = 0

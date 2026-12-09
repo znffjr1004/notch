@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// Strings in the login keychain under this app's bundle id, one account per key.
+/// 이 앱의 번들 id 아래 로그인 키체인에 문자열을 저장한다. 키마다 계정 하나.
 enum KeychainHelper {
     private static let service = Bundle.main.bundleIdentifier ?? "com.clangerror.ClangNotch"
 
@@ -11,8 +11,8 @@ enum KeychainHelper {
          kSecAttrAccount as String: key]
     }
 
-    /// Replaces rather than updates: an item an older build of this self-signed app wrote can
-    /// make an update ask for keychain approval (see `ClaudeUsageManager.loadMirroredToken`).
+    /// 갱신하지 않고 교체한다: 이 자체 서명 앱의 이전 빌드가 쓴 항목은 갱신할 때 키체인 승인을 요구할 수 있다
+    /// (`ClaudeUsageManager.loadMirroredToken` 참고).
     @discardableResult
     static func save(key: String, value: String) -> Bool {
         delete(key: key)

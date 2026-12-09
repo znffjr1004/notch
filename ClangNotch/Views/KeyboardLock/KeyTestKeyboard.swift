@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// The Key Test card's keyboard: a MacBook (ANSI) layout whose keys light up while held.
+/// Key Test 카드의 키보드: 누르는 동안 키가 켜지는 MacBook(ANSI) 배열.
 struct KeyTestKeyboard: View {
     @ObservedObject var tester: KeyTester
 
     private struct Key: Identifiable {
         let label: String
-        /// Virtual key codes that light this key (the F row also has its media function's code).
+        /// 이 키를 켜는 가상 키 코드(F 행은 미디어 기능의 코드도 가진다).
         let codes: [Int]
         var width: CGFloat = 1
         var id: String { label + codes.map(String.init).joined(separator: ",") }
@@ -22,7 +22,7 @@ struct KeyTestKeyboard: View {
         + [("F1", [122]), ("F2", [120]), ("F3", [99, 160]), ("F4", [118, 177, 131]), ("F5", [96, 176]),
            ("F6", [97, 178]), ("F7", [98]), ("F8", [100]), ("F9", [101]), ("F10", [109]), ("F11", [103]),
            ("F12", [111])].map { Key(label: $0.0, codes: $0.1) }
-        + [Key(label: "", codes: [])]  // Touch ID: no key code
+        + [Key(label: "", codes: [])]  // Touch ID: 키 코드 없음
 
     private static let rows: [[Key]] = [
         row([("`", 50), ("1", 18), ("2", 19), ("3", 20), ("4", 21), ("5", 23), ("6", 22), ("7", 26),
@@ -63,7 +63,7 @@ struct KeyTestKeyboard: View {
         .frame(height: Self.functionHeight + Self.height * 5 + Self.gap * 5)
     }
 
-    /// Each row fills the full width; widths are shares of the row's own units.
+    /// 각 행은 전체 너비를 채운다. 너비는 그 행 자체 단위의 비율이다.
     private func unit(_ keys: [Key], extraUnits: CGFloat = 0, extraKeys: Int = 0, width: CGFloat) -> CGFloat {
         let units = keys.reduce(0) { $0 + $1.width } + extraUnits
         return (width - Self.gap * CGFloat(keys.count + extraKeys - 1)) / units
@@ -76,7 +76,7 @@ struct KeyTestKeyboard: View {
         }
     }
 
-    /// Modifiers, space, then the inverted-T arrows with ▲ over ▼ in one column.
+    /// 수정자 키, 스페이스, 그다음 ▲가 ▼ 위에 한 열로 놓인 역T자 화살표.
     private func bottom(width: CGFloat) -> some View {
         let unit = unit(Self.bottomRow, extraUnits: 3, extraKeys: 3, width: width)
         let half = (Self.height - 2) / 2
@@ -93,7 +93,7 @@ struct KeyTestKeyboard: View {
 
     private func cap(_ key: Key, width: CGFloat, height: CGFloat) -> some View {
         let lit = key.codes.contains { tester.pressed.contains($0) }
-        // Released keys keep a fainter glow for 2 seconds, then fade out.
+        // 뗀 키는 2초 동안 더 흐린 글로우를 유지하다가 사라진다.
         let glow = !lit && key.codes.contains { tester.afterglow.contains($0) }
         return Text(key.label)
             .font(.system(size: key.label.count > 1 ? 8 : 10, weight: .medium))
@@ -103,7 +103,7 @@ struct KeyTestKeyboard: View {
                         in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .strokeBorder(NotchPalette.ink.opacity(lit || glow ? 0 : 0.08), lineWidth: 1))
-            // On at once; down to the afterglow quickly, out of it slowly.
+            // 즉시 켜지고, 잔광까지는 빠르게 내려가고, 잔광에서는 천천히 꺼진다.
             .animation(lit ? nil : .easeOut(duration: glow ? 0.15 : 0.5), value: lit ? 2 : glow ? 1 : 0)
     }
 }
