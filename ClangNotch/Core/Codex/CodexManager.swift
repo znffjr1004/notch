@@ -731,36 +731,25 @@ final class CodexManager: ObservableObject {
         var activity: Date?
         defer { sessionActivityCache[file] = (modifiedAt, fileSize, activity) }
         let recentThreshold = Date().addingTimeInterval(-300)
-        var position = fileSize
-        var pending = Data()
-        while position > 0 {
-            let start = position > 64 * 1024 ? position - 64 * 1024 : 0
-            handle.seek(toFileOffset: start)
-            var data = handle.readData(ofLength: Int(position - start))
-            data.append(pending)
-            let lines = data.split(separator: 0x0A, omittingEmptySubsequences: false)
-            pending = start > 0 ? Data(lines.first ?? Data()) : Data()
-            let completeLines = start > 0 ? lines.dropFirst() : lines[...]
-            for line in completeLines.reversed() {
-                guard let json = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-                      let payload = json["payload"] as? [String: Any],
-                      let type = json["type"] as? String,
-                      let eventType = payload["type"] as? String else { continue }
-                let isTurn = type == "event_msg"
-                    && ["task_started", "task_complete", "turn_aborted", "agent_reasoning"].contains(eventType)
-                    && !(payload["turn_id"] as? String ?? "").hasPrefix("external-import-turn-")
-                let isToolOrReasoning = type == "response_item"
-                    && ["function_call", "custom_tool_call", "function_call_output", "custom_tool_call_output", "reasoning"].contains(eventType)
-                let isResponse = type == "response_item" && eventType == "message"
-                    && payload["role"] as? String == "assistant"
-                    && ["commentary", "final_answer"].contains(payload["phase"] as? String ?? "")
-                guard isTurn || isToolOrReasoning || isResponse,
-                      let timestamp = json["timestamp"] as? String,
-                      let date = Self.iso8601Formatter.date(from: timestamp) ?? Self.plainISO8601Formatter.date(from: timestamp) else { continue }
-                activity = max(activity ?? .distantPast, date)
-                if date > recentThreshold { return activity }
-            }
-            position = start
+        // 최근 활동을 찾으면 멈춘다. 없으면 파일 처음까지 보고 가장 늦은 활동을 돌려준다.
+        _ = handle.lastLine(chunkSize: 64 * 1024) { line -> Bool? in
+            guard let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let payload = json["payload"] as? [String: Any],
+                  let type = json["type"] as? String,
+                  let eventType = payload["type"] as? String else { return nil }
+            let isTurn = type == "event_msg"
+                && ["task_started", "task_complete", "turn_aborted", "agent_reasoning"].contains(eventType)
+                && !(payload["turn_id"] as? String ?? "").hasPrefix("external-import-turn-")
+            let isToolOrReasoning = type == "response_item"
+                && ["function_call", "custom_tool_call", "function_call_output", "custom_tool_call_output", "reasoning"].contains(eventType)
+            let isResponse = type == "response_item" && eventType == "message"
+                && payload["role"] as? String == "assistant"
+                && ["commentary", "final_answer"].contains(payload["phase"] as? String ?? "")
+            guard isTurn || isToolOrReasoning || isResponse,
+                  let timestamp = json["timestamp"] as? String,
+                  let date = Self.iso8601Formatter.date(from: timestamp) ?? Self.plainISO8601Formatter.date(from: timestamp) else { return nil }
+            activity = max(activity ?? .distantPast, date)
+            return date > recentThreshold ? true : nil
         }
         return activity
     }

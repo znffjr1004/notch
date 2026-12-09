@@ -1004,30 +1004,11 @@ final class ClaudeCodeManager: ObservableObject {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
         defer { try? handle.close() }
         let markers = [Data(#""type":"custom-title""#.utf8), Data(#""type":"ai-title""#.utf8)]
-        let end = handle.seekToEndOfFile()
-        let chunkSize: UInt64 = 256 * 1024
-        var position = end
-        var head = Data()  // 청크 경계에서 잘린 줄의 시작
-        while position > 0, end - position < 4 * 1024 * 1024 {
-            let start = position > chunkSize ? position - chunkSize : 0
-            handle.seek(toFileOffset: start)
-            guard let data = try? handle.read(upToCount: Int(position - start)) else { return nil }
-            var block = data + head
-            position = start
-            head = Data()
-            if start > 0, let newline = block.firstIndex(of: 0x0A) {
-                head = Data(block[..<newline])
-                block = Data(block[newline...])
-            }
-            for line in block.split(separator: 0x0A).reversed()
-            where markers.contains(where: { line.range(of: $0) != nil }) {
-                if let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                   let title = sessionTitle(in: json) {
-                    return title
-                }
-            }
+        return handle.lastLine(limit: 4 * 1024 * 1024) { line in
+            guard markers.contains(where: { line.range(of: $0) != nil }),
+                  let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
+            return sessionTitle(in: json)
         }
-        return nil
     }
 
     private func parseJSONLLineForSession(_ line: String, sessionId: String) {
@@ -2093,30 +2074,12 @@ final class ClaudeCodeManager: ObservableObject {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
         defer { try? handle.close() }
         let marker = Data(#""timestamp":""#.utf8)
-        let end = handle.seekToEndOfFile()
-        let chunkSize: UInt64 = 256 * 1024
-        var position = end
-        var head = Data()  // 청크 경계에서 잘린 줄의 시작
-        while position > 0, end - position < 4 * 1024 * 1024 {
-            let start = position > chunkSize ? position - chunkSize : 0
-            handle.seek(toFileOffset: start)
-            guard let data = try? handle.read(upToCount: Int(position - start)) else { return nil }
-            var block = data + head
-            position = start
-            head = Data()
-            if start > 0, let newline = block.firstIndex(of: 0x0A) {
-                head = Data(block[..<newline])
-                block = Data(block[newline...])
-            }
-            for line in block.split(separator: 0x0A).reversed() where line.range(of: marker) != nil {
-                if let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                   let raw = json["timestamp"] as? String,
-                   let date = lineTimestampFormatters.lazy.compactMap({ $0.date(from: raw) }).first {
-                    return date
-                }
-            }
+        return handle.lastLine(limit: 4 * 1024 * 1024) { line in
+            guard line.range(of: marker) != nil,
+                  let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let raw = json["timestamp"] as? String else { return nil }
+            return lineTimestampFormatters.lazy.compactMap { $0.date(from: raw) }.first
         }
-        return nil
     }
 
     private func findActiveSessionFiles(in projectDir: URL) -> [URL] {

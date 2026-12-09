@@ -88,8 +88,9 @@ swift += observed(claude, 'lastCompletedTurn') + '\n' + method(claude, 'acknowle
 start = claude.index('    private static let attentionNotificationTypes:')
 end = claude.index('\n    ]', start) + len('\n    ]')
 swift += claude[start:end].replace('private static let', 'static let', 1) + '\n'
-start = claude.index('    private static func sessionTitle(')
-swift += claude[start:claude.index('\n    }', start) + len('\n    }')].replace('private static', 'static', 1) + '\n'
+for name in ['sessionTitle', 'latestTitle', 'newestLineTimestamp']:
+    start = claude.index('    private static func ' + name + '(')
+    swift += claude[start:claude.index('\n    }', start) + len('\n    }')].replace('private static', 'static', 1) + '\n'
 for name in ['parseMessageForSession','parseJSONLLineForSession','syncStateIfSelected','clearPermissionCheckForSession','handleLocalQuestionHook','handleNotificationHook','handleRemoteHook','loadRecentHistoryForSession','readNewSessionDataForSession','markAllSessionsIdle','dismissInputRequest','dismissPermission','applyTodoTool','endContinuedSession','hideUntilNextPrompt','followActiveSession']:
     swift += method(claude, name) + '\n'
 start = claude.index('    var hasAnySessionActivity: Bool {')
@@ -516,6 +517,22 @@ swift += '''}
         let timestamp = ISO8601DateFormatter()
         timestamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let oldDate = Date(timeIntervalSinceNow: -3600)
+        // 끝에서부터 4 MB 안에서 찾는다. 청크(256 KB)보다 긴 줄도 쪼개지 않고 통째로 읽는다.
+        let reverseFile = folder.appendingPathComponent("reverse.jsonl")
+        func writeReverse(_ lines: [String]) { try! Data((lines.joined(separator: "\\n") + "\\n").utf8).write(to: reverseFile) }
+        let olderStamp = timestamp.string(from: oldDate), newerDate = oldDate.addingTimeInterval(60)
+        let newerStamp = timestamp.string(from: newerDate)
+        let longText = String(repeating: "가", count: 240_000)  // 720 KB: 가운데 청크에 줄바꿈이 없다
+        writeReverse([#"{"timestamp":"\\#(olderStamp)","type":"user"}"#,
+                      #"{"timestamp":"\\#(newerStamp)","type":"assistant","text":"\\#(longText)"}"#])
+        precondition(ClaudeFixture.newestLineTimestamp(in: reverseFile).map { abs($0.timeIntervalSince(newerDate)) < 0.01 } == true,
+                     "newestLineTimestamp_newestLineLongerThanChunk_returnsItsTimestamp")
+        writeReverse([#"{"type":"ai-title","aiTitle":"옛 제목"}"#, #"{"type":"custom-title","customTitle":"새 제목"}"#,
+                      #"{"timestamp":"\\#(newerStamp)","type":"assistant","text":"\\#(longText)"}"#])
+        precondition(ClaudeFixture.latestTitle(in: reverseFile) == "새 제목", "latestTitle_titleBehindLongLine_newestTitleWins")
+        writeReverse([#"{"timestamp":"\\#(olderStamp)","type":"user"}"#,
+                      #"{"type":"x","text":"\\#(String(repeating: "a", count: 4_500_000))"}"#])
+        precondition(ClaudeFixture.newestLineTimestamp(in: reverseFile) == nil, "newestLineTimestamp_onlyBeyondFourMegabytes_nil")
         let oldTimestamp = timestamp.string(from: oldDate)
         let imported = folder.appendingPathComponent("imported.jsonl")
         let oldCodexLine = "{\\"timestamp\\":\\"\\(oldTimestamp)\\",\\"type\\":\\"response_item\\",\\"payload\\":{\\"type\\":\\"reasoning\\"}}\\n"
