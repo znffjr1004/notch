@@ -25,8 +25,10 @@ enum SessionTermination {
 enum SessionRowRetention {
     enum Decision: Equatable { case keep, hide, usual }
 
-    /// `alive`가 nil: 레지스트리를 한 번도 읽지 못했다.
-    static func decide(alive: Bool?, seenLive: Bool, acknowledged: Bool) -> Decision {
+    /// `alive`가 nil: 레지스트리를 한 번도 읽지 못했다. `unseen`: 끝난 턴을 아직 안 봤다(`UnseenTurns`).
+    static func decide(alive: Bool?, seenLive: Bool, acknowledged: Bool, unseen: Bool = false) -> Decision {
+        // 확인 필요는 기간이나 프로세스와 상관없이 남는다: 답하지 않고 잊은 세션이 묻히면 안 된다.
+        if unseen { return .keep }
         guard let alive else { return .usual }
         if alive { return .keep }
         // 레지스트리에서 본 적 없음: 아예 등록하지 않을 수도 있는 호스트이므로, 기록이 없다는 것이

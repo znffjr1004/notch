@@ -30,6 +30,7 @@ checks = [
     # Rust 코어의 바인딩을 스스로 대신한다(tests/ShelfStoreChecks.swift).
     ("ShelfStoreChecks", ["ClangNotch/Core/Shelf/ShelfStore.swift"], ""),
     ("NotchDisplayChecks", ["ClangNotch/Window/NotchDetector.swift", "ClangNotch/Window/FullScreenDetector.swift"], ""),
+    ("UnseenTurnsChecks", ["ClangNotch/Models/UnseenTurns.swift"], ""),
     ("SessionLifecycleChecks", ["ClangNotch/Core/ClaudeCode/SessionLifecycle.swift",
                                 "ClangNotch/Models/ClaudeCodeModels.swift",
                                 "ClangNotch/Models/AgentInputModels.swift"], L),

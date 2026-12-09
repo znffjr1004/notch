@@ -30,7 +30,12 @@ final class ClaudeCodeManager: ObservableObject {
     /// 어느 세션이든 마지막으로 정상 종료한(end_turn) 턴. 닫힌 notch의 Done과 완료 드롭다운을 구동한다.
     @Published private(set) var lastCompletedTurn: CompletedTurn? {
         // 새 결과는 종료된 세션이 목록에서 빠지기 전에 다시 확인되어야 한다.
-        didSet { if let id = lastCompletedTurn?.sessionId { acknowledgedSessions.remove(id) } }
+        didSet {
+            guard let id = lastCompletedTurn?.sessionId else { return }
+            acknowledgedSessions.remove(id)
+            // 데모의 가짜 세션은 사용자의 확인 기록에 남기지 않는다.
+            if !DemoMode.isActive { unseenTurns.turnEnded(id) }
+        }
     }
 
     var sessionsAwaitingInput: [ClaudeSession] {
@@ -159,6 +164,8 @@ final class ClaudeCodeManager: ObservableObject {
     private var seenLiveConversationIds: Set<String> = []
     /// 사용자가 끝을 확인한 세션(`acknowledge`): 프로세스가 사라지면 그 행이 목록에서 빠진다.
     private var acknowledgedSessions: Set<String> = []
+    /// 확인 필요: 끝난 턴을 아직 안 본 세션. 세션 목록이 확인함과 갈라 보여 준다.
+    @Published private(set) var unseenTurns = UnseenTurns(key: "claudeUnseenTurns")
     /// 마지막으로 읽은 레지스트리. 레코드가 다시 쓰이는 도중에 걸린 스캔을 위한 것이다.
     private var lastLiveRecords: [String: LiveSessionRecord]?
     /// "다음 명령까지 숨기기"로 숨긴 세션과 그 시각: 목록, wing, 완료 드롭다운에서 빠지며 그 세션에
@@ -294,7 +301,8 @@ final class ClaudeCodeManager: ObservableObject {
                         let born = (try? jsonlFile.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
                         switch SessionRowRetention.decide(alive: live.map { $0[sessionId] != nil },
                                                           seenLive: seenLiveConversationIds.contains(sessionId),
-                                                          acknowledged: acknowledgedSessions.contains(session.id)) {
+                                                          acknowledged: acknowledgedSessions.contains(session.id),
+                                                          unseen: unseenTurns.contains(session.id)) {
                         case .hide:
                             continue
                         case .keep:
@@ -329,7 +337,8 @@ final class ClaudeCodeManager: ObservableObject {
         let ranked = sessions.sorted { (activity[$0.id] ?? .distantPast) > (activity[$1.id] ?? .distantPast) }
         var retainedIdleCount = 0
         sessions = ranked.filter { session in
-            if keptIds.contains(session.id) { return true }
+            // 확인 필요는 원격·IDE 세션도 5분이나 개수 상한에 밀려나지 않는다.
+            if keptIds.contains(session.id) || unseenTurns.contains(session.id) { return true }
             if let state = sessionStates[session.id], state.isActive || state.needsPermission || state.isAwaitingInput {
                 return true
             }
@@ -727,6 +736,7 @@ final class ClaudeCodeManager: ObservableObject {
         // 데모는 실제 transcript를 읽지 않는다: 여기서 스캔하면 그것들이 들어온다.
         guard !DemoMode.isActive else { return }
         acknowledgedSessions.insert(sessionId)
+        unseenTurns.seen(sessionId)
         scanForSessions()
     }
 
@@ -1038,6 +1048,13 @@ final class ClaudeCodeManager: ObservableObject {
                                        isPrompt: (message["content"] as? String).flatMap(displayableUserPrompt) != nil,
                                        hiddenAt: hiddenSessions[sessionId], lineDate: lineDate) {
             hiddenSessions[sessionId] = nil
+        }
+        // 결과가 나온 뒤 그 세션에 프롬프트를 입력했다: 결과를 본 것이다.
+        if let message = json["message"] as? [String: Any],
+           SessionHiding.revealsHidden(role: message["role"] as? String, contentIsText: message["content"] is String,
+                                       isPrompt: (message["content"] as? String).flatMap(displayableUserPrompt) != nil,
+                                       hiddenAt: unseenTurns[sessionId], lineDate: lineDate) {
+            unseenTurns.seen(sessionId)
         }
 
         // 컴팩트됨(auto 또는 /compact): 컨텍스트는 남은 만큼이며, 다음 메시지의 usage가 더 말해 줄 때까지
@@ -1766,6 +1783,7 @@ final class ClaudeCodeManager: ObservableObject {
         switch event {
         case "UserPromptSubmit":
             hiddenSessions[session.id] = nil
+            unseenTurns.seen(session.id)
             sessionState.activeTools.removeAll()
             sessionState.pendingInputRequests.removeAll()
             sessionState.isThinking = true

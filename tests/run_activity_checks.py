@@ -41,8 +41,9 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String = "Check fail
     }
 }
 func L(_ korean: String, _ english: String) -> String { korean }
-enum DemoMode { static let isActive = false }
+enum DemoMode { static var isActive = false }
 struct Selection { let id: String }
+let checksDefaults = UserDefaults(suiteName: "clangnotch-activity-checks")!
 final class ClaudeFixture {
 ''' + common + '''
     var state = ClaudeCodeState()
@@ -58,13 +59,12 @@ final class ClaudeFixture {
     var dismissedInputRequestIDs: Set<String> = []
     var hiddenSessions: [String: Date] = [:]
     func isHidden(_ id: String) -> Bool { hiddenSessions[id] != nil }
-    var acknowledged: [String] = []
-    func acknowledge(_ id: String) { acknowledged.append(id) }
+    var acknowledgedSessions: Set<String> = []
+    var unseenTurns = UnseenTurns(key: UUID().uuidString, defaults: checksDefaults)
     func selectSession(_ session: ClaudeSession) { selectedSession = Selection(id: session.id) }
     var sessionsNeedingPermission: [ClaudeSession] = []
     var lastActivityTime = Date.distantPast
     let activityGracePeriod: TimeInterval = 1.0
-    var lastCompletedTurn: CompletedTurn?
     // What the session's subagents folder would say is still running.
     var runningSubagents: [ClaudeSubagent] = []
     func subagents(inTranscriptAt: String, waitingOn: [ClaudeToolExecution]) -> [ClaudeSubagent] { runningSubagents }
@@ -81,6 +81,10 @@ final class ClaudeFixture {
     func appendConversationMessage(_ message: ClaudeMessage, into: inout ClaudeCodeState) {}
 '''
 swift += formatter(claude, 'lineTimestampFormatters') + '\n'
+def observed(source, name):
+    start = source.index('    @Published private(set) var ' + name + ':')
+    return source[start:source.index('\n    }', start) + len('\n    }')].replace('@Published private(set) var', 'var', 1)
+swift += observed(claude, 'lastCompletedTurn') + '\n' + method(claude, 'acknowledge') + '\n'
 start = claude.index('    private static let attentionNotificationTypes:')
 end = claude.index('\n    ]', start) + len('\n    ]')
 swift += claude[start:end].replace('private static let', 'static let', 1) + '\n'
@@ -102,7 +106,7 @@ swift += '}\nfinal class CodexFixture {\n' + common + '''
     var sessionWatchers: [String: Bool] = [:]
     var sessionActivityCache: [URL: (modifiedAt: Date, fileSize: UInt64, activity: Date?)] = [:]
     var rateLimits = CodexRateLimits()
-    var lastCompletedTurn: CompletedTurn?
+    var unseenTurns = UnseenTurns(key: UUID().uuidString, defaults: checksDefaults)
     func clearEndedSessions() {}
     func loadThreadNames(for sessionIDs: [String]) {}
     func loadLatestRateLimits(from: URL) {}
@@ -121,13 +125,17 @@ swift += '}\nfinal class CodexFixture {\n' + common + '''
     func isRemote(_ sessionId: String) -> Bool { false }
 '''
 swift += formatter(codex, 'iso8601Formatter') + '\n'
-for name in ['scanForSessions','parseSessionFromFile','readFirstJSONLRecord','parseResponseItem','parseInputRequest','parseEventMsg','parseJSONLLine','loadRecentHistoryForSession','readNewSessionData','markAllSessionsIdle']:
+swift += observed(codex, 'lastCompletedTurn') + '\n'
+for name in ['acknowledge','scanForSessions','parseSessionFromFile','readFirstJSONLRecord','parseResponseItem','parseInputRequest','parseEventMsg','parseJSONLLine','loadRecentHistoryForSession','readNewSessionData','markAllSessionsIdle']:
     swift += method(codex, name) + '\n'
 if '    private func latestCodexActivityDate(' in codex:
     swift += method(codex, 'latestCodexActivityDate') + '\n'
 swift += '''}
 @main struct Checks {
     static func main() throws {
+        // 지난 실행이 남긴 확인 필요 표시를 지우고 시작하고, 끝나면 다시 지운다.
+        checksDefaults.removePersistentDomain(forName: "clangnotch-activity-checks")
+        defer { checksDefaults.removePersistentDomain(forName: "clangnotch-activity-checks") }
         // Every possible split, including the middle of a Korean UTF-8 character.
         let bytes = Data("{\\"text\\":\\"생각중\\"}\\n{\\"end\\":true}\\n".utf8)
         for split in 0...bytes.count {
@@ -335,6 +343,40 @@ swift += '''}
         hiddenRemote.hiddenSessions[hiddenRemoteId] = Date()
         hiddenRemote.handleRemoteHook(host: "fixture", json: ["session_id":"r2", "cwd":"/example", "hook_event_name":"UserPromptSubmit", "prompt":"다음 질문"])
         precondition(hiddenRemote.hiddenSessions[hiddenRemoteId] == nil, "handleRemoteHook_userPromptSubmit_reveals")
+        // 확인 필요: 결과가 나온 뒤 입력한 프롬프트만 본 것으로 친다. tool result나 그 전 줄은 아니다.
+        let unseen = ClaudeFixture()
+        unseen.unseenTurns.turnEnded("s", at: Date(timeIntervalSinceNow: -60))
+        unseen.parseJSONLLineForSession(#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1"}]}}"#, sessionId:"s")
+        precondition(unseen.unseenTurns.contains("s"), "parseJSONLLineForSession_toolResultAfterTurn_staysUnseen")
+        unseen.parseJSONLLineForSession(#"{"type":"user","message":{"role":"user","content":"다음 할 일"}}"#, sessionId:"s")
+        precondition(!unseen.unseenTurns.contains("s"), "parseJSONLLineForSession_promptAfterTurn_seen")
+        // 재시작 뒤 기록 재생: 턴이 끝나기 전의 프롬프트는 그대로, 앱이 꺼진 사이 그 뒤에 입력한 것은 본 것이다.
+        let stamp = ISO8601DateFormatter(); stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let turnEndedAt = Date(timeIntervalSinceNow: -600)
+        let replay = ClaudeFixture()
+        replay.unseenTurns.turnEnded("s", at: turnEndedAt)
+        replay.isLoadingHistoryBySession["s"] = true
+        let before = stamp.string(from: turnEndedAt.addingTimeInterval(-30)), after = stamp.string(from: turnEndedAt.addingTimeInterval(30))
+        replay.parseJSONLLineForSession(#"{"type":"user","timestamp":"\\#(before)","message":{"role":"user","content":"옛 질문"}}"#, sessionId:"s")
+        precondition(replay.unseenTurns.contains("s"), "parseJSONLLineForSession_replayedPromptBeforeTurnEnded_staysUnseen")
+        replay.parseJSONLLineForSession(#"{"type":"user","timestamp":"\\#(after)","message":{"role":"user","content":"그 뒤 질문"}}"#, sessionId:"s")
+        precondition(!replay.unseenTurns.contains("s"), "parseJSONLLineForSession_replayedPromptAfterTurnEnded_seen")
+        replay.isLoadingHistoryBySession["s"] = nil
+        // 끝난 턴은 확인 필요가 되고, 확인하면 빠진다. 데모의 턴은 사용자의 기록에 남지 않는다.
+        let ended = ClaudeFixture()
+        ended.acknowledgedSessions = ["s"]
+        ended.lastCompletedTurn = CompletedTurn(sessionId: "s", answer: "", elapsed: nil)
+        precondition(ended.unseenTurns.contains("s") && ended.acknowledgedSessions.isEmpty, "lastCompletedTurn_live_marksUnseen")
+        ended.acknowledge("s")
+        precondition(!ended.unseenTurns.contains("s") && ended.acknowledgedSessions == ["s"], "acknowledge_clearsUnseen")
+        DemoMode.isActive = true
+        let demo = ClaudeFixture()
+        demo.lastCompletedTurn = CompletedTurn(sessionId: "s", answer: "", elapsed: nil)
+        DemoMode.isActive = false
+        precondition(!demo.unseenTurns.contains("s"), "lastCompletedTurn_demo_doesNotMark")
+        hiddenRemote.unseenTurns.turnEnded(hiddenRemoteId)
+        hiddenRemote.handleRemoteHook(host: "fixture", json: ["session_id":"r2", "cwd":"/example", "hook_event_name":"UserPromptSubmit", "prompt":"또 질문"])
+        precondition(!hiddenRemote.unseenTurns.contains(hiddenRemoteId), "handleRemoteHook_userPromptSubmit_seen")
         // A hidden session's work doesn't light the wing; its permission prompt still does.
         let activity = ClaudeFixture()
         activity.sessionStates["s"]?.turnStartTime = Date()
@@ -347,7 +389,7 @@ swift += '''}
         hider.state.isThinking = true
         hider.hideUntilNextPrompt("s")
         precondition(hider.hiddenSessions["s"] != nil && hider.selectedSession == nil && !hider.state.isActive
-                     && hider.acknowledged == ["s"], "hideUntilNextPrompt_selected_clearsSelectionAndState")
+                     && hider.acknowledgedSessions == ["s"], "hideUntilNextPrompt_selected_clearsSelectionAndState")
         let other = ClaudeFixture()
         other.hideUntilNextPrompt("other")
         precondition(other.hiddenSessions["other"] != nil && other.selectedSession?.id == "s", "hideUntilNextPrompt_other_keepsSelection")
@@ -560,6 +602,26 @@ swift += '''}
         try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: retained.jsonlFile.path)
         discovery.scanForSessions()
         precondition(discovery.availableSessions.contains { $0.id == retained.id }, "Quiet running tools must stay listed")
+        // 확인 필요인 세션은 5분이 지나도, 앱을 다시 켜도 목록에 남는다. 새 턴을 시작하면 본 것이다.
+        let quiet = CodexFixture(); quiet.sessionsDir = discoveryFolder; quiet.scanForSessions()
+        precondition(!quiet.availableSessions.contains { $0.id == retained.id }, "scanForSessions_quietSeen_expires")
+        quiet.unseenTurns.turnEnded(retained.jsonlFile.path)
+        quiet.scanForSessions()
+        precondition(quiet.availableSessions.contains { $0.id == retained.id }, "scanForSessions_quietUnseen_staysListed")
+        quiet.isLoadingHistoryBySession[retained.id] = true
+        quiet.parseJSONLLine(realStart, sessionId: retained.id)
+        precondition(quiet.unseenTurns.contains(retained.jsonlFile.path), "parseJSONLLine_replayedTaskStarted_staysUnseen")
+        quiet.isLoadingHistoryBySession[retained.id] = nil
+        quiet.parseJSONLLine(realStart, sessionId: retained.id)
+        precondition(!quiet.unseenTurns.contains(retained.jsonlFile.path), "parseJSONLLine_taskStarted_seen")
+        quiet.lastCompletedTurn = CompletedTurn(sessionId: "not-listed", answer: "", elapsed: nil)
+        precondition(quiet.unseenTurns.marks.isEmpty, "lastCompletedTurn_unlistedCodexSession_noMark")
+        DemoMode.isActive = true
+        quiet.lastCompletedTurn = CompletedTurn(sessionId: retained.id, answer: "", elapsed: nil)
+        DemoMode.isActive = false
+        precondition(quiet.unseenTurns.marks.isEmpty, "lastCompletedTurn_codexDemo_doesNotMark")
+        quiet.lastCompletedTurn = CompletedTurn(sessionId: retained.id, answer: "", elapsed: nil)
+        precondition(quiet.unseenTurns.contains(retained.jsonlFile.path), "lastCompletedTurn_codex_marksRolloutPath")
         try Data((importMessage + "\\n" + importEnd + "\\n").utf8).write(to: imported)
         truncatedImport.loadRecentHistoryForSession(from: imported, sessionId: "s")
         precondition(!truncatedImport.state.isActive, "History without the import start marker must finish idle")
@@ -649,6 +711,7 @@ with tempfile.TemporaryDirectory(prefix='clangnotch-activity-checks-') as folder
                     str(root/'ClangNotch/Models/CodexModels.swift'),
                     str(root/'ClangNotch/Models/JSONLLineBuffer.swift'),
                     str(root/'ClangNotch/Core/ClaudeCode/SessionLifecycle.swift'),
+                    str(root/'ClangNotch/Models/UnseenTurns.swift'),
                     str(root/'ClangNotch/Core/Codex/CodexAppIPC.swift'),
                     str(temp/'Checks.swift'), '-o', str(temp/'checks')], check=True)
     subprocess.run([str(temp/'checks'), *sys.argv[1:]], check=True)
