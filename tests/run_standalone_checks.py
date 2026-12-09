@@ -20,6 +20,7 @@ checks = [
     # `debugLog`를 스스로 정의한다.
     ("SessionAppChecks", ["ClangNotch/Core/Coordinators/SessionAppLauncher.swift",
                           "ClangNotch/Core/Coordinators/SessionAppResolver.swift",
+                          "ClangNotch/Core/ClaudeCode/SessionLifecycle.swift",
                           "ClangNotch/Models/ClaudeCodeModels.swift",
                           "ClangNotch/Models/AgentInputModels.swift"], L),
     ("ClaudeQuestionHookChecks", ["ClangNotch/Core/ClaudeCode/ClaudeQuestionHooks.swift"], ""),

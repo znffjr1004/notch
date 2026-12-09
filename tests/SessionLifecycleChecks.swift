@@ -95,6 +95,51 @@ struct SessionLifecycleChecks {
         // reveals_notHidden_false
         precondition(!reveals(hidden: nil), "Nothing to reveal when the session isn't hidden")
 
+        // 백그라운드 작업 id: 살아 있으면 레코드의 것, 정지했으면 남은 작업 폴더(대화 id 의 앞 8자).
+        let conversation = "6958c411-22a3-4ae3-a0ba-da1482770a75"
+        precondition(SessionTermination.backgroundJob(conversationId: conversation, isLive: true, liveJobId: "6958c411") { _ in false } == "6958c411",
+                     "backgroundJob_liveWithJob_recordJob")
+        precondition(SessionTermination.backgroundJob(conversationId: conversation, isLive: true, liveJobId: nil) { _ in true } == nil,
+                     "backgroundJob_liveWithoutJob_nil")
+        precondition(SessionTermination.backgroundJob(conversationId: conversation, isLive: false, liveJobId: nil) { $0 == "6958c411" } == "6958c411",
+                     "backgroundJob_stoppedWithJobFolder_prefix")
+        precondition(SessionTermination.backgroundJob(conversationId: conversation, isLive: false, liveJobId: nil) { _ in false } == nil,
+                     "backgroundJob_stoppedWithoutJobFolder_nil")
+        precondition(SessionTermination.backgroundJob(conversationId: conversation, isLive: true, liveJobId: "a;rm -rf ~") { _ in true } == nil,
+                     "backgroundJob_unsafeJob_nil")
+        precondition(SessionTermination.isJobId("work-APTS_1") && !SessionTermination.isJobId("") && !SessionTermination.isJobId("a b")
+                     && !SessionTermination.isJobId("$(x)") && !SessionTermination.isJobId("가"), "isJobId_onlyPlainCharacters")
+
+        // 백그라운드 세션 종료: 가짜 claude 가 정지에 성공하면 프로세스는 그대로(감독이 정지시킨다), 실패하거나 claude 가 없으면 SIGTERM.
+        let bin = FileManager.default.temporaryDirectory.appendingPathComponent("stop-\(UUID().uuidString)")
+        try! FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: bin) }
+        func fakeClaude(_ name: String, exit code: Int) -> String {
+            let path = bin.appendingPathComponent(name).path
+            try! Data("#!/bin/sh\n[ \"$1\" = stop ] && [ \"$2\" = 6958c411 ] && exit \(code)\nexit 9\n".utf8).write(to: URL(fileURLWithPath: path))
+            try! FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+            return path
+        }
+        func stop(claude: String) -> Bool {
+            let session = Process()
+            session.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            session.arguments = ["30"]
+            try! session.run()
+            defer { if session.isRunning { session.terminate() } }
+            let command = SessionTermination.stopCommand(claude: claude, job: "6958c411", pid: session.processIdentifier)!
+            let shell = Process()
+            shell.executableURL = URL(fileURLWithPath: command[0])
+            shell.arguments = Array(command.dropFirst())
+            try! shell.run()
+            shell.waitUntilExit()
+            for _ in 0..<50 where session.isRunning { usleep(20_000) }
+            return session.isRunning
+        }
+        precondition(stop(claude: fakeClaude("ok", exit: 0)), "stopCommand_stopSucceeds_processKept")
+        precondition(!stop(claude: fakeClaude("fails", exit: 1)), "stopCommand_stopFails_sigterm")
+        precondition(!stop(claude: bin.appendingPathComponent("missing").path), "stopCommand_claudeMissing_sigterm")
+        precondition(SessionTermination.stopCommand(claude: "/bin/true", job: "x; kill 1", pid: 123) == nil, "stopCommand_unsafeJob_nil")
+
         print("SessionLifecycleChecks: all passed")
     }
 }

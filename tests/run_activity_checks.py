@@ -48,6 +48,7 @@ final class ClaudeFixture {
 ''' + common + '''
     var state = ClaudeCodeState()
     var sessionStates = ["s": ClaudeCodeState()]
+    var claudeDir = FileManager.default.temporaryDirectory
     var sessionScanTimer: Bool? = true
     var remoteSessions: [String: ClaudeSession] = [:]
     var availableSessions: [ClaudeSession] = []
@@ -96,7 +97,7 @@ swift += claude[start:claude.index('\n    }', start) + len('\n    }')].replace('
 for name in ['sessionTitle', 'latestTitle', 'newestLineTimestamp', 'isInjected']:
     start = claude.index('    private static func ' + name + '(')
     swift += claude[start:claude.index('\n    }', start) + len('\n    }')].replace('private static', 'static', 1) + '\n'
-for name in ['captureConversation','displayableUserPrompt','appendConversationMessage','latestPrompt','startWatchingSession','conversationId','markMissedTurnEnds','latestTurnEnd','parseMessageForSession','parseJSONLLineForSession','syncStateIfSelected','clearPermissionCheckForSession','handleLocalQuestionHook','handleNotificationHook','handleRemoteHook','loadRecentHistoryForSession','readNewSessionDataForSession','markAllSessionsIdle','dismissInputRequest','dismissPermission','applyTodoTool','endContinuedSession','hideUntilNextPrompt','followActiveSession']:
+for name in ['unattachedJob','captureConversation','displayableUserPrompt','appendConversationMessage','latestPrompt','startWatchingSession','conversationId','markMissedTurnEnds','latestTurnEnd','parseMessageForSession','parseJSONLLineForSession','syncStateIfSelected','clearPermissionCheckForSession','handleLocalQuestionHook','handleNotificationHook','handleRemoteHook','loadRecentHistoryForSession','readNewSessionDataForSession','markAllSessionsIdle','dismissInputRequest','dismissPermission','applyTodoTool','endContinuedSession','hideUntilNextPrompt','followActiveSession']:
     swift += method(claude, name) + '\n'
 start = claude.index('    var hasAnySessionActivity: Bool {')
 swift += claude[start:claude.index('\n    }', start) + len('\n    }')] + '\n'
@@ -587,7 +588,7 @@ swift += '''}
             return fixture
         }
         func idle(at date: Date) -> [String: ClaudeFixture.LiveSessionRecord] {
-            ["missed": .init(pid: 1, rawEntrypoint: "cli", terminalPid: 1, isIdle: true, statusChangedAt: date, entrypoint: nil, hostSessionId: nil)]
+            ["missed": .init(pid: 1, rawEntrypoint: "cli", terminalPid: 1, isIdle: true, statusChangedAt: date, entrypoint: nil, hostSessionId: nil, jobId: nil)]
         }
         writeMissed([promptLine, answerLine, injectedLine])
         let missed = missedFixture()
@@ -602,7 +603,7 @@ swift += '''}
         beforeLaunch.markMissedTurnEnds([missedSession], live: idle(at: Date().addingTimeInterval(-120)))
         precondition(!beforeLaunch.unseenTurns.contains(missedSession.id), "markMissedTurnEnds_idleBeforeLaunch_ignored")
         let busy = missedFixture()
-        busy.markMissedTurnEnds([missedSession], live: ["missed": .init(pid: 1, rawEntrypoint: "cli", terminalPid: 1, isIdle: false, statusChangedAt: Date(), entrypoint: nil, hostSessionId: nil)])
+        busy.markMissedTurnEnds([missedSession], live: ["missed": .init(pid: 1, rawEntrypoint: "cli", terminalPid: 1, isIdle: false, statusChangedAt: Date(), entrypoint: nil, hostSessionId: nil, jobId: nil)])
         precondition(!busy.unseenTurns.contains(missedSession.id), "markMissedTurnEnds_busy_ignored")
         let acknowledged = missedFixture()
         acknowledged.acknowledge(missedSession.id)
@@ -638,6 +639,23 @@ swift += '''}
         alreadyUnseen.unseenTurns.turnEnded(missedSession.id, at: firstMark)
         alreadyUnseen.markMissedTurnEnds([missedSession], live: idle(at: Date()))
         precondition(alreadyUnseen.unseenTurns[missedSession.id] == firstMark, "markMissedTurnEnds_alreadyUnseen_keepsMark")
+
+        // 백그라운드 세션 열기: 붙은 터미널이 없을 때만 새로 붙는다.
+        func record(pid: Int, terminalPid: Int, jobId: String?) -> ClaudeFixture.LiveSessionRecord {
+            .init(pid: pid, rawEntrypoint: "cli", terminalPid: terminalPid, isIdle: true, statusChangedAt: nil, entrypoint: nil, hostSessionId: nil, jobId: jobId)
+        }
+        let jobsHome = ClaudeFixture()
+        jobsHome.claudeDir = folder.appendingPathComponent("claude-home")
+        try FileManager.default.createDirectory(at: jobsHome.claudeDir.appendingPathComponent("jobs/6958c411"), withIntermediateDirectories: true)
+        let bgConversation = "6958c411-22a3-4ae3-a0ba-da1482770a75"
+        precondition(jobsHome.unattachedJob(bgConversation, live: record(pid: 7, terminalPid: 7, jobId: "6958c411")) == "6958c411",
+                     "unattachedJob_runningAlone_job")
+        precondition(jobsHome.unattachedJob(bgConversation, live: record(pid: 7, terminalPid: 9, jobId: "6958c411")) == nil,
+                     "unattachedJob_terminalAttached_nil")
+        precondition(jobsHome.unattachedJob(bgConversation, live: nil) == "6958c411", "unattachedJob_stopped_jobFromFolder")
+        precondition(jobsHome.unattachedJob("aaaaaaaa-0000", live: nil) == nil, "unattachedJob_stoppedNeverBackground_nil")
+        precondition(jobsHome.unattachedJob(bgConversation, live: record(pid: 7, terminalPid: 7, jobId: nil)) == nil,
+                     "unattachedJob_interactiveSession_nil")
 
         // Codex 사용량 한도: 끝 256 KB가 한글 글자 가운데서 잘려도 읽힌다. 잘리는 자리를 한 바이트씩 옮겨 세 경우를 다 본다.
         let koreanLine = #"{"type":"event_msg","payload":{"type":"agent_message","message":"\\#(String(repeating: "가", count: 100_000))"}}"#
