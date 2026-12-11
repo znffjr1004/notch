@@ -59,8 +59,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .about:    return ["버전", "version"]
         case .general:  return ["언어", "로그인", "메뉴 막대", "배터리 절약", "language", "login", "menu bar", "battery saver"]
-        case .notch:    return ["노치 색", "라이트", "다크", "배경", "탭", "순서", "열기", "햅틱", "전체 화면", "표시", "메뉴바", "화면", "모니터",
-                                "notch color", "light", "dark", "wallpaper", "tabs", "order", "opening", "haptic", "full screen", "visibility", "display", "monitor"]
+        case .notch:    return ["노치 색", "라이트", "다크", "배경", "탭", "순서", "열기", "햅틱", "전체 화면", "표시", "메뉴바", "화면", "모니터", "바탕", "글래스", "유리",
+                                "surface", "liquid glass", "glass", "notch color", "light", "dark", "wallpaper", "tabs", "order", "opening", "haptic", "full screen", "visibility", "display", "monitor"]
         case .features: return ["볼륨", "믹서", "배터리", "키보드", "밝기",
                                 "노치 탭", "조절창", "에어팟", "드롭다운", "헤드셋", "맥 배터리",
                                 "volume", "mixer", "battery", "keyboard", "brightness",

@@ -62,6 +62,13 @@ struct NotchSettingsTab: View {
                 if settings.notchAppearance == NotchAppearanceMode.wallpaper.rawValue {
                     WallpaperColorSource(settings: settings)
                 }
+                if NotchGlass.available {
+                    Picker(L("바탕", "Surface"), selection: $settings.notchLiquidGlass) {
+                        Text(L("리퀴드 글래스", "Liquid Glass")).tag(true)
+                        Text(L("틴트", "Tint")).tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                }
             } header: {
                 Text(L("노치 색", "Notch color"))
             }

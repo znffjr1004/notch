@@ -151,6 +151,8 @@ public final class AppSettings: ObservableObject {
     @AppStorage("notchAppearance") public var notchAppearance: String = "dark"
     /// 배경 따라의 색: "wallpaper"(배경화면 파일에서 읽음) 또는 "custom"(`notchCustomColor`).
     @AppStorage("notchWallpaperSource") public var notchWallpaperSource: String = "wallpaper"
+    /// 열린 노치·드롭다운 바탕: true 면 리퀴드 글래스(macOS 26 이상), false 면 틴트(단색). 닫힌 노치는 언제나 단색.
+    @AppStorage("notchLiquidGlass") public var notchLiquidGlass: Bool = true
     /// 배경 따라 › 직접 지정에서 스포이트로 고른 "#RRGGBB".
     @AppStorage("notchCustomColor") public var notchCustomColor: String = ""
     /// 호버로 노치가 열릴 때의 가벼운 트랙패드 탭.

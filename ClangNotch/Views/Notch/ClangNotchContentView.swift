@@ -234,6 +234,11 @@ struct ClangNotchContentView: View {
     /// 키보드가 아직 막혀 있는데 잠금 해제 컨트롤이 사라지면 안 된다.
     private var hasKeyboardLock: Bool { settings.enableKeyboardLock || keyboardLockManager.isLocked }
 
+    /// 리퀴드 글래스: 열린 노치와 드롭다운만, 닫힌 노치나 그 날개는 아니다.
+    private var surfaceIsGlass: Bool {
+        settings.notchLiquidGlass && NotchGlass.available && notchVM.notchState != .closed
+    }
+
     /// 패널에서 접으면 물리적 노치에 내려앉을 때까지 표면을 검게 두었다가 한 프레임에 내린다 —
     /// 이미 카메라 하우징 아래에 있어서 퇴장 효과가 없다.
     private var notchBackground: Color {
@@ -497,11 +502,18 @@ struct ClangNotchContentView: View {
                 // 각진 모서리가 보였다.
                 ZStack {
                     notchBackground
+                        .opacity(surfaceIsGlass ? 0 : 1)
                     // 고른 색은 어디서나 평평하고, 원래의 어두운 모습만
                     // 열린 노치의 검정에서 슬레이트로 가는 페이드를 갖는다.
                     if theme.surface == nil {
                         LinearGradient(colors: [.black, NotchPalette.background], startPoint: .top, endPoint: .bottom)
-                            .opacity(notchVM.notchState == .open ? 1 : 0)
+                            .opacity(notchVM.notchState == .open && !surfaceIsGlass ? 1 : 0)
+                    }
+                    // 닫혀 있는 동안에는 유리와 함께 트리에서 빠진다.
+                    if surfaceIsGlass {
+                        NotchGlassSurface(color: theme.surface ?? .black,
+                                          shape: NotchShape(topCornerRadius: topCornerRadius, bottomCornerRadius: bottomCornerRadius))
+                            .transition(.opacity)
                     }
                 }
                 .frame(width: notchSurfaceSize.width, height: notchSurfaceSize.height)
@@ -724,6 +736,7 @@ struct ClangNotchContentView: View {
         .padding(.bottom, isExpanded ? 8 : closedNotchGlowPadding)
         .frame(maxWidth: windowSize.width, maxHeight: windowSize.height, alignment: .top)
         .compositingGroup()
+        .environment(\.notchGlass, surfaceIsGlass)
         .environment(\.colorScheme, notchScheme)
         .preferredColorScheme(notchScheme)
         // ⌘1–⌘7은 n번째 보이는 탭을 고르지만 열려 있을 때만이다: 이를 공급하는 탭은
@@ -2117,8 +2130,9 @@ struct ClangNotchContentView: View {
                 }
                 .padding(.horizontal, 8 * scale)
                 .padding(.vertical, 6 * scale)
-                .background(RoundedRectangle(cornerRadius: 7 * scale, style: .continuous)
-                    .fill(picked ? accentColor.opacity(0.16) : NotchPalette.ink.opacity(0.05)))
+                .notchPiece(RoundedRectangle(cornerRadius: 7 * scale, style: .continuous),
+                            fill: picked ? accentColor.opacity(0.16) : NotchPalette.ink.opacity(0.05),
+                            tint: picked ? accentColor.opacity(0.3) : nil, slab: true)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

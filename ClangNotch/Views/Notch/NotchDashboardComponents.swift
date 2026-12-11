@@ -17,13 +17,24 @@ enum NotchPalette {
 }
 
 extension View {
-    /// 열린 노치의 유일한 카드 스타일로, 대부분의 노치 앱이 그리는 방식이다: 흐린 흰색 채움과
-    /// 헤어라인, 색조는 없다. `rail`은 왼쪽 가장자리에 3pt 막대를 더하며 — 유일한
-    /// 강조(NEEDS YOU)이고 — 기다리는 에이전트의 색이다.
+    /// 섹션(기본값)은 상자 없이 위쪽 헤어라인만 두고 글자를 노치의 글자와 줄 맞춘다: 섹션마다 상자를
+    /// 두르면 어지러웠다(업스트림 4be8b20). `rail`(NEEDS YOU, 왼쪽 3pt 막대 — 기다리는 에이전트의 색)이
+    /// 있는 것과 목록 행(`cornerRadius` 12 미만)은 상자를 유지한다.
+    @ViewBuilder
     func notchCard(cornerRadius: CGFloat = 14, rail: Color? = nil) -> some View {
+        if rail == nil && cornerRadius >= 12 {
+            overlay(alignment: .top) {
+                Rectangle().fill(NotchPalette.ink.opacity(0.1)).frame(height: 1)
+            }
+        } else {
+            notchBox(cornerRadius: cornerRadius, rail: rail)
+        }
+    }
+
+    private func notchBox(cornerRadius: CGFloat, rail: Color?) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        return background(NotchPalette.ink.opacity(0.05), in: shape)
-            .overlay(shape.strokeBorder(NotchPalette.ink.opacity(0.08), lineWidth: 1))
+        return modifier(NotchCardEdge(shape: shape))
+            .notchPiece(shape, fill: NotchPalette.ink.opacity(0.05), slab: true)
             .overlay(alignment: .leading) {
                 if let rail {
                     Capsule()
@@ -33,6 +44,16 @@ extension View {
                         .padding(.leading, 4)
                 }
             }
+    }
+}
+
+/// 카드의 헤어라인: 유리는 자기 가장자리를 그린다.
+private struct NotchCardEdge: ViewModifier {
+    let shape: RoundedRectangle
+    @Environment(\.notchGlass) private var glass
+
+    func body(content: Content) -> some View {
+        content.overlay { if !glass { shape.strokeBorder(NotchPalette.ink.opacity(0.08), lineWidth: 1) } }
     }
 }
 
@@ -201,7 +222,8 @@ struct NotchSection<Content: View>: View {
 
             content
         }
-        .padding(14)
+        .padding(.horizontal, rail == nil ? 0 : 14)
+        .padding(.vertical, rail == nil ? 12 : 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .notchCard(rail: rail)
     }
