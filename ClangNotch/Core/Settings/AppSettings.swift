@@ -41,7 +41,7 @@ public final class AppSettings: ObservableObject {
     // otherwise stream friends' voices replayed by ClangNotch (2026-11-09).
     @AppStorage("softwareVolumeExcludedApps") public var softwareVolumeExcludedApps: String = "com.hnc.Discord"
 
-    // Show the Wi-Fi SSID as the network name in the speed test. macOS hides the
+    // Read the Wi-Fi SSID, which the tethering features match against. macOS hides the
     // SSID behind Location Services, so turning this on is what asks for it.
     @AppStorage("enableNetworkName") public var enableNetworkName: Bool = true
 

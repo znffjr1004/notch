@@ -2,7 +2,7 @@
 # Xcode "Rust core" build phase: builds libnotch_core.a for every arch in $ARCHS into
 # $DERIVED_FILE_DIR/rust (linked through OTHER_LDFLAGS) and refreshes the UniFFI Swift bindings.
 set -eu
-export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 command -v cargo >/dev/null || {
     echo "error: cargo not found — brew install rustup && rustup default stable && rustup target add aarch64-apple-darwin x86_64-apple-darwin"
     exit 1

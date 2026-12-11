@@ -74,7 +74,7 @@ final class DemoDriver {
             return
         }
         // tether: tethering to the iPhone at a saved place: the red glow, the wing's place and
-        // time, the 테더링 드롭다운, and in the Speed tab the SKT shared data balance.
+        // time and the 테더링 드롭다운; the SKT shared data balance is set for the menu bar popover.
         if DemoMode.scene == .tether {
             applyTools()
             let now = Date()

@@ -140,7 +140,7 @@ struct AgentMenuBarContentView: View {
                 }
             }
 
-            // Same gate as the Speed tab: only while on the configured iPhone hotspot.
+            // Only while on the configured iPhone hotspot.
             if settings.enableTWorld, !settings.tworldHotspotSSID.isEmpty, network.ssid == settings.tworldHotspotSSID,
                !tworld.requiresLogin || tworld.balance != nil {
                 TWorldUsageView()
@@ -176,7 +176,7 @@ struct AgentMenuBarContentView: View {
         // further when the popover loses key, which washed out the white-on-dark cards.
         .background(Color(white: 0.11))
         // `requiresLogin` starts true until the Keychain has been read; without this the
-        // T world card never appears unless the Speed tab was opened first.
+        // T world card would not appear until something else had read it.
         .task {
             network.refresh()
             await tworld.prepare()

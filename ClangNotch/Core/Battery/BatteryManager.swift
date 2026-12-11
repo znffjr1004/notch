@@ -856,7 +856,7 @@ private enum Collector {
 }
 
 /// IOBluetoothDevice의 비공개 배터리 프로퍼티. 공개 헤더에 없어 프로토콜로 브리징한다
-/// (앱이 SidecarCore·CGS·MediaRemote에 쓰는 방식과 동일).
+/// (앱이 CGS·MediaRemote에 쓰는 방식과 동일).
 @objc protocol BTBatteryDevice {
     @objc(batteryPercentSingle) var batteryPercentSingle: Int { get }
     @objc(batteryPercentLeft) var batteryPercentLeft: Int { get }

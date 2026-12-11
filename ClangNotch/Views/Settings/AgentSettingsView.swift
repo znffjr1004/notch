@@ -709,8 +709,8 @@ struct NotchSettingsTab: View {
                               isOn: $settings.wingStepAside)
                 if settings.wingStepAside {
                     SettingToggle(L("툴팁 표시", "Show the tooltip"),
-                                  L("날개가 비켜나 있는 동안 노치 아래에 \"가운데에 올려서 펼치기\"를 띄움",
-                                    "While a wing is aside, \"Hover the middle to open\" shows under the notch"),
+                                  L("날개가 비켜나 있는 동안 노치 아래에 \"가운데를 클릭해서 펼치기\"를 띄움",
+                                    "While a wing is aside, \"Click the middle to open\" shows under the notch"),
                                   isOn: $settings.wingOpenHint)
                         .padding(.leading, 20)
                 }

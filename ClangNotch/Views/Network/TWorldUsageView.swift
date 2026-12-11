@@ -80,8 +80,8 @@ struct TWorldUsageView: View {
         .background(NotchPalette.ink.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(NotchPalette.ink.opacity(0.1)))
         .task {
-            // Speed shows this only on the configured SSID; the menu bar popover shows it whenever
-            // connected. Either way the session's 10-minute cooldown bounds the traffic.
+            // Shown in the menu bar popover, only while on the configured hotspot. The session's
+            // 10-minute cooldown bounds the traffic.
             while !Task.isCancelled {
                 await session.refresh()
                 now = Date()

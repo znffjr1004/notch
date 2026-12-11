@@ -610,7 +610,7 @@ struct ClangNotchContentView: View {
             }
             .onChange(of: notchVM.notchState) { _, state in
                 // A request that came while the panel was open drops in once it closes.
-                // Waits out the close animation, like the speed notice, so the two don't fight.
+                // Waits out the close animation, so the two don't fight.
                 if state == .closed { sessionDetail = nil }
                 guard state == .closed, !permissionCenter.queue.isEmpty else { return }
                 Task {
@@ -725,7 +725,7 @@ struct ClangNotchContentView: View {
         .compositingGroup()
         .environment(\.colorScheme, notchScheme)
         .preferredColorScheme(notchScheme)
-        // ⌘1–⌘7 pick the nth visible tab, but only while open: the tap that supplies them
+        // ⌘1–⌘5 pick the nth visible tab, but only while open: the tap that supplies them
         // is created on open and torn down on close, so nothing is intercepted otherwise.
         .onChange(of: notchVM.notchState) { _, state in
             NotchTabShortcuts.shared.setActive(state == .open)
@@ -2743,8 +2743,8 @@ struct ClangNotchContentView: View {
         }
     }
 
-    /// Mirrors `dismissSpeedNotice()`: dropping the notice also has to collapse the peek it
-    /// opened, otherwise the notch is left expanded with nothing in it.
+    /// Dropping the notice also has to collapse the peek it opened, otherwise the notch is
+    /// left expanded with nothing in it.
     private func dismissQuestionNotice() {
         showQuestionNotice = false
         questionExpanded = false

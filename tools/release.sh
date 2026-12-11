@@ -9,7 +9,7 @@
 #
 # The version comes from the project (MARKETING_VERSION / CURRENT_PROJECT_VERSION); bump it
 # before running. The app and the disk image are each notarized and stapled, so the app
-# opens without a warning even offline and the in-app updater accepts it.
+# opens without a warning even offline.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

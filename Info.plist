@@ -35,13 +35,13 @@
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>ClangNotch reads the battery level of your AirPods and other Bluetooth accessories.</string>
 	<key>NSLocationUsageDescription</key>
-	<string>ClangNotch reads the name of the Wi-Fi network you are on to label speed test results. macOS requires location access to reveal a network name.</string>
+	<string>ClangNotch reads the name of the Wi-Fi network you are on, and where you are, to tell when you're tethering to your iPhone at a place you saved. macOS requires location access to reveal a network name.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>ClangNotch reads the name of the Wi-Fi network you are on to label speed test results. macOS requires location access to reveal a network name.</string>
+	<string>ClangNotch reads the name of the Wi-Fi network you are on, and where you are, to tell when you're tethering to your iPhone at a place you saved. macOS requires location access to reveal a network name.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>ClangNotch reads the name of the Wi-Fi network you are on to label speed test results. macOS requires location access to reveal a network name.</string>
+	<string>ClangNotch reads the name of the Wi-Fi network you are on, and where you are, to tell when you're tethering to your iPhone at a place you saved. macOS requires location access to reveal a network name.</string>
 	<key>NSLocationAlwaysUsageDescription</key>
-	<string>ClangNotch reads the name of the Wi-Fi network you are on to label speed test results. macOS requires location access to reveal a network name.</string>
+	<string>ClangNotch reads the name of the Wi-Fi network you are on, and where you are, to tell when you're tethering to your iPhone at a place you saved. macOS requires location access to reveal a network name.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>ClangNotch reads battery levels from your iPhone and iPad over Wi-Fi.</string>
 	<key>NSHumanReadableCopyright</key>
