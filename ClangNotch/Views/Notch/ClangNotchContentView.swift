@@ -76,6 +76,8 @@ struct ClangNotchContentView: View {
     @State private var showPermissionNotice = false
     /// 화면에 있는 요청으로, 드롭다운이 접히는 동안에도 계속 보여 주기 위해 보관한다.
     @State private var shownPermission: PermissionRequestItem?
+    /// 전체 보기를 누른 권한 요청.
+    @State private var expandedPermission: UUID?
     /// 세션 줄에서 열어 세션 화면이 보여 주는 세션.
     @State private var sessionDetail: SessionDetailTarget?
     @State private var doneNotice: DoneNotice?
@@ -2476,10 +2478,16 @@ struct ClangNotchContentView: View {
         agent == .codex ? codexGlowColor : claudeGlowColor
     }
 
-    private func permissionDropdown(_ item: PermissionRequestItem) -> some View {
+    private func permissionDropdown(_ item: PermissionRequestItem, expanded: Bool? = nil) -> some View {
         PermissionDropdownView(
             item: item, position: 1, total: permissionCenter.queue.count, accent: agentAccent(item.agent),
-            inTerminal: item.sessionId.flatMap { sessionDestination(item.agent == .codex ? .codex : .claude, $0) }?.isTerminal ?? true
+            inTerminal: item.sessionId.flatMap { sessionDestination(item.agent == .codex ? .codex : .claude, $0) }?.isTerminal ?? true,
+            expanded: expanded ?? (expandedPermission == item.id),
+            onExpand: {
+                expandedPermission = item.id
+                notchVM.peek(duration: nil, additionalHeight: peekHeight(for: permissionDropdown(item, expanded: true), width: permissionNotchWidth),
+                             width: permissionNotchWidth)
+            }
         ) { decision in
             permissionCenter.decide(item.id, decision)
             // "In terminal"은 프롬프트가 있을 터미널도 앞으로 가져온다.
@@ -2487,6 +2495,9 @@ struct ClangNotchContentView: View {
                 focusSession(item.agent == .codex ? .codex : .claude, sessionId)
             }
         }
+        // 요청마다 읽지 않은 상태로 시작한다: 큐의 다음 요청이 같은 자리에 그려지면 앞 요청의
+        // `seenEnd`·`shownAt` 을 물려받았다(업스트림 1042ffb).
+        .id(item.id)
     }
 
     private func doneDropdown(_ notice: DoneNotice) -> some View {

@@ -47,6 +47,11 @@ checks = [
                              "ClangNotch/Models/AgentInputModels.swift"], L),
     ("PermissionHookChecks", ["ClangNotch/Core/Permission/PermissionHooks.swift"], ""),
     ("WaitingSessionHotKeyChecks", ["ClangNotch/Core/KeyboardLock/WaitingSessionHotKey.swift"], ""),
+    ("HookHTTPServerChecks", ["ClangNotch/Core/Hooks/HookHTTPServer.swift"], LOG),
+    ("PermissionRiskChecks", ["ClangNotch/Core/Permission/PermissionRisk.swift",
+                              "ClangNotch/Core/Permission/PermissionText.swift"], L),
+    ("PermissionTextChecks", ["ClangNotch/Core/Permission/PermissionRisk.swift",
+                              "ClangNotch/Core/Permission/PermissionText.swift"], L),
 ]
 
 with tempfile.TemporaryDirectory(prefix="clangnotch-standalone-checks-") as folder:

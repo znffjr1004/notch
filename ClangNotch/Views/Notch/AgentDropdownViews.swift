@@ -115,6 +115,13 @@ private struct DismissPillOption: View {
     }
 }
 
+/// 권한 드롭다운에서 펼친 본문의 아래끝이 스크롤 상자 안에서 어디 있는지.
+private struct PermissionEndKey: PreferenceKey {
+    static let space = "permissionText"
+    static let defaultValue: CGFloat = .infinity
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = min(value, nextValue()) }
+}
+
 /// 권한 드롭다운: 한 번에 도구 승인 하나씩, 오래된 것부터, 요청이 에이전트 자체 대화상자로
 /// 돌아가기까지 남은 시간과 함께.
 struct PermissionDropdownView: View {
@@ -124,8 +131,31 @@ struct PermissionDropdownView: View {
     let accent: Color
     /// 에이전트 자체 프롬프트가 보이는 곳: 터미널 또는 GUI 앱.
     var inTerminal = true
+    /// 전체 보기를 눌렀다: 본문 전체가 보이고, 끝까지 읽어야 허용이 된다.
+    var expanded = false
+    var onExpand: () -> Void = {}
     let onDecide: (PermissionRequestCenter.Decision) -> Void
     @State private var timeLeft: CGFloat = 1
+    @State private var seenEnd = false
+    /// 이 요청이 처음 그려진 때. 앞 요청(시간 초과나 터미널에서 답해 사라진)을 누르려던 클릭이
+    /// 바뀐 직후의 허용에 떨어질 수 있다(업스트림 1042ffb).
+    @State private var shownAt = Date()
+    static let clickGuard: TimeInterval = 0.5
+    /// 설정 › 에이전트 › 보안: 위험을 아는 사람은 위험 표시나 읽지 않은 명령도 허용할 수 있다.
+    @ObservedObject private var settings = AppSettings.shared
+
+    /// 위험 상자 아래에서는 낮춰서, 드롭다운이 `maximumPeekHeight` 안에 들게 한다.
+    private var expandedHeight: CGFloat { item.risks.isEmpty ? 150 : 90 }
+    private var text: PermissionText { item.text }
+    private var blockedByRisk: Bool { !item.risks.isEmpty && !settings.permissionAllowFlagged }
+    private var canAllow: Bool {
+        !blockedByRisk && (text.isWhole || settings.permissionAllowUnread || (expanded && seenEnd && !text.isTooLong))
+    }
+    /// 항상 허용은 규칙을 저장해 이후 같은 명령을 묻지 않게 하므로, 위험 표시가 뜬 요청에는 스위치와
+    /// 상관없이 내놓지 않는다(우리 포크).
+    private var canAllowAlways: Bool { item.canAlwaysAllow && canAllow && item.risks.isEmpty }
+    private var clickSettled: Bool { Date().timeIntervalSince(shownAt) >= Self.clickGuard }
+    private static let warning = Color(red: 1, green: 0.42, blue: 0.36)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -147,17 +177,13 @@ struct PermissionDropdownView: View {
             }
             .popIn()
 
+            if !item.risks.isEmpty { riskBanner }
+
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.toolName)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundColor(accent)
-                if !item.detail.isEmpty {
-                    Text(item.detail)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(NotchPalette.ink.opacity(0.88))
-                        .lineLimit(3)
-                        .truncationMode(.middle)
-                }
+                if !text.full.isEmpty { detailText }
             }
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -177,13 +203,24 @@ struct PermissionDropdownView: View {
                 .help(L("노치에서 답하지 않고 에이전트의 승인 창으로 넘기기", "Leave this one to the agent's own approval prompt"))
                 Spacer(minLength: 0)
                 DropdownButton(title: L("거부", "Deny"), tint: NotchPalette.ink.opacity(0.85)) { onDecide(.deny) }
-                if item.canAlwaysAllow {
-                    DropdownButton(title: L("항상 허용", "Always allow"), tint: accent) { onDecide(.allowAlways) }
-                        .help(L("허용하고, Claude Code가 제안한 규칙을 저장해 다음부터 묻지 않음",
-                                "Allow, and save the rule Claude Code suggested so it stops asking"))
+                if canAllowAlways {
+                    DropdownButton(title: L("항상 허용", "Always allow"), tint: accent) {
+                        if canAllowAlways, clickSettled { onDecide(.allowAlways) }
+                    }
+                    .help(L("허용하고, Claude Code가 제안한 규칙을 저장해 다음부터 묻지 않음",
+                            "Allow, and save the rule Claude Code suggested so it stops asking"))
                 }
-                DropdownButton(title: L("허용", "Allow"), tint: accent, filled: true) { onDecide(.allow) }
-                    .newHighlight(cornerRadius: 12, delay: 0.25)
+                DropdownButton(title: L("허용", "Allow"), tint: accent, filled: true) {
+                    if canAllow, clickSettled { onDecide(.allow) }
+                }
+                .disabled(!canAllow)
+                .opacity(canAllow ? 1 : 0.35)
+                .help(canAllow ? "" : blockedByRisk
+                      ? L("위험 표시가 뜬 요청은 터미널에서 확인해 주세요", "Check a flagged request in the terminal")
+                      : text.isTooLong
+                      ? L("명령이 너무 길어 노치에서는 허용할 수 없습니다 (보안)", "The command is too long to allow from the notch (security)")
+                      : L("전체 보기로 끝까지 본 뒤 허용할 수 있습니다", "Show all of it, to the end, before allowing"))
+                .newHighlight(cornerRadius: 12, delay: 0.25)
             }
             .popIn(delay: 0.07)
 
@@ -199,7 +236,101 @@ struct PermissionDropdownView: View {
                 }
         }
         .padding(.top, 10)
-        .id(item.id)
+    }
+
+    /// 여기서 허용할 수 없는 이유를 쉬운 말로.
+    private var riskBanner: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(item.risks, id: \.self) { risk in
+                Label(risk.reason, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(Self.warning)
+            }
+            if !settings.permissionAllowFlagged {
+                Text(L("노치에서는 허용할 수 없습니다. 터미널에서 확인해 주세요.",
+                       "Can't be allowed from the notch. Check it in the terminal."))
+                    .font(.system(size: 10))
+                    .foregroundColor(NotchPalette.ink.opacity(0.6))
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Self.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .popIn(delay: 0.02)
+    }
+
+    @ViewBuilder
+    private var detailText: some View {
+        let font = Font.system(size: 11, design: .monospaced)
+        let ink = NotchPalette.ink.opacity(0.88)
+        if text.isWhole {
+            // 줄 제한 없음: 줄바꿈은 상자를 키울 뿐 아무것도 숨기지 않는다.
+            Text(text.full)
+                .font(font)
+                .foregroundColor(ink)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if expanded && !text.isTooLong {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    ForEach(Array(text.lines.enumerated()), id: \.offset) { number, line in
+                        HStack(alignment: .top, spacing: 6) {
+                            Text("\(number + 1)")
+                                .foregroundColor(NotchPalette.ink.opacity(0.35))
+                                .frame(width: 24, alignment: .trailing)
+                            Text(line.isEmpty ? " " : line)
+                                .foregroundColor(ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .font(font)
+                    }
+                    // 이 아래끝이 상자 안에 들어오면 마지막 줄까지 본 것이다.
+                    Color.clear.frame(height: 1)
+                        .background(GeometryReader { proxy in
+                            Color.clear.preference(key: PermissionEndKey.self,
+                                                   value: proxy.frame(in: .named(PermissionEndKey.space)).maxY)
+                        })
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.visible)
+            .coordinateSpace(name: PermissionEndKey.space)
+            .frame(height: expandedHeight)
+            .onPreferenceChange(PermissionEndKey.self) { bottom in
+                if bottom <= expandedHeight + 1 { seenEnd = true }
+            }
+            // 다 읽은 뒤에도 자리를 지켜, 재어 둔 드롭다운 높이가 그대로 맞게 한다.
+            Text(L("↓ 끝까지 내려 보면 허용할 수 있습니다", "↓ Scroll to the end to allow"))
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(NotchPalette.ink.opacity(0.5))
+                .opacity(seenEnd || settings.permissionAllowUnread ? 0 : 1)
+        } else {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(Array(text.preview.enumerated()), id: \.offset) { _, line in
+                    Text(line.isEmpty ? " " : line)
+                        .font(font)
+                        .foregroundColor(ink)
+                        .lineLimit(1)
+                }
+                if text.isTooLong, settings.permissionAllowUnread {
+                    EmptyView()
+                } else if text.isTooLong {
+                    Text(L("… 너무 길어 노치에서는 허용할 수 없음(보안) · 터미널에서 확인", "… Too long to allow here (security) · check in the terminal"))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(NotchPalette.ink.opacity(0.5))
+                        .padding(.top, 2)
+                } else {
+                    Button(action: onExpand) {
+                        Text(L("… \(text.lines.count > 1 ? "\(text.lines.count)줄" : "\(text.full.count)자") · 전체 보기",
+                               "… \(text.lines.count > 1 ? "\(text.lines.count) lines" : "\(text.full.count) chars") · Show all"))
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(accent)
+                            .padding(.top, 2)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 }
 

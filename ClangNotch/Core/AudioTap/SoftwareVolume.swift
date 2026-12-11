@@ -141,6 +141,10 @@ final class SoftwareVolume {
         CGEvent.tapEnable(tap: tap, enable: true)
     }
 
+    /// 손쉬운 사용 권한을 잃었다(`KeyboardLockManager.accessibilityLost`): 키 탭을 바로 내린다.
+    /// 다시 허용되면 `syncWithSettings`가 되살린다.
+    func dropKeyTap() { stopKeyTap() }
+
     private func stopKeyTap() {
         if let keyTap { CGEvent.tapEnable(tap: keyTap, enable: false); CFMachPortInvalidate(keyTap) }
         if let keyTapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), keyTapSource, .commonModes) }
@@ -150,7 +154,7 @@ final class SoftwareVolume {
 
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let keyTap { CGEvent.tapEnable(tap: keyTap, enable: true) }
+            EventTapRecovery.tapWasDisabled(keyTap)
             return Unmanaged.passUnretained(event)
         }
         // 미디어 키: subtype 8, 키는 data1의 상위 절반, 그 뒤에 0xA 누름 / 0xB 뗌.

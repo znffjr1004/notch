@@ -132,6 +132,11 @@ public final class AppSettings: ObservableObject {
     // 선택으로 세션을 깨우는 Stop 훅 (NextStepHooks). 기본은 꺼짐; 훅은
     // 이 옵션이 켜져 있는 동안에만 ~/.claude/settings.json에 있다.
     @AppStorage("experimentalClaudeNextStepAnswers") public var experimentalClaudeNextStepAnswers: Bool = false
+    // 설정 › 에이전트 › 보안: 권한 드롭다운은 위험 표시가 뜬 요청과, 다 보이지 않아 끝까지 읽지 않은 명령의
+    // 허용을 막는다(업스트림 b6782ea·35c1b27). 위험을 아는 사람이 그래도 허용하게 하는 스위치. 기본 꺼짐.
+    // 위험 표시가 뜬 요청의 "항상 허용"(규칙 저장)은 스위치와 상관없이 막는다.
+    @AppStorage("permissionAllowFlagged") public var permissionAllowFlagged: Bool = false
+    @AppStorage("permissionAllowUnread") public var permissionAllowUnread: Bool = false
     // 설정 › 실험 기능 › "Claude 아이콘에 모자 씌우기": 닫힌 날개의 Claude 아이콘이 세션이 하는 일에 맞는
     // 모자를 쓴다 (ClaudeIconHat). 기본은 꺼짐.
     @AppStorage("experimentalClaudeIconHats") public var experimentalClaudeIconHats: Bool = false

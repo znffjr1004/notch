@@ -130,6 +130,24 @@ struct AgentsSettingsTab: View {
             } header: {
                 Text("Codex")
             }
+
+            Section {
+                SettingToggle(L("위험 표시가 떠도 허용", "Allow despite a danger sign"),
+                              L("받은 스크립트 실행, 관리자 권한(sudo), 비밀 정보 접근 같은 위험 표시가 떠도 노치에서 허용할 수 있음. 항상 허용은 여전히 막힘.",
+                                "Allow from the notch even when it flags a downloaded script, administrator rights (sudo) or secrets. Always allow stays blocked."),
+                              isOn: $settings.permissionAllowFlagged)
+                SettingToggle(L("긴 명령도 펼치지 않고 허용", "Allow long commands without opening them"),
+                              L("3줄이나 180자를 넘는 명령을 전체 보기로 끝까지 보지 않아도 허용할 수 있음.",
+                                "Allow a command longer than 3 lines or 180 characters without reading it to the end in Show all."),
+                              isOn: $settings.permissionAllowUnread)
+            } header: {
+                Text(L("보안: 노치에서 허용", "Security: allowing from the notch"))
+            } footer: {
+                Text(L("기본 노치 동작은 위험해 보이거나 다 보이지 않는 명령은 다 읽은 뒤에 허용, 또는 터미널에서 허용하게 됩니다. 설정을 허용한 뒤 발생하는 명령의 결과는 사용자 책임입니다.",
+                       "By default the notch allows a command that looks dangerous or doesn't show in full only once it has been read, or in the terminal. What a command does after you turn these on is your own responsibility."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
