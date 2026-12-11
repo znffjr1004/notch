@@ -95,6 +95,24 @@ struct NotchLayoutChecks {
         try await Task.sleep(for: .milliseconds(100))
         check(model.notchState == .closed && model.notchSize == closed)
 
+        // 탭 독은 열림 스프링이 끝 크기에 닿은 뒤에만 뜬다(`isOpenSettled`).
+        check(abs(springArrival(response: notchOpenResponse, damping: notchOpenDamping) - 0.272) < 0.005,
+              "The open spring first reaches its size at about 0.27 s")
+        let dock = NotchViewModel()
+        dock.open(size: NotchMode.ai.expandedSize)
+        check(!dock.isOpenSettled, "The dock waits while the notch still grows")
+        try await Task.sleep(for: .milliseconds(400))
+        check(dock.isOpenSettled, "The dock shows once the spring arrives")
+        dock.open(size: sessionDetailNotchSize)
+        check(dock.isOpenSettled && dock.notchSize == sessionDetailNotchSize,
+              "Opening an open notch only resizes it: the dock must not blink")
+        dock.close()
+        check(!dock.isOpenSettled, "Closing hides the dock at once")
+        dock.open()
+        dock.close()
+        try await Task.sleep(for: .milliseconds(400))
+        check(!dock.isOpenSettled, "An opening closed before its spring arrives never shows the dock")
+
         let questions = CodexQuestionLayoutFixture(notchVM: NotchViewModel())
         func request(_ text: String, options: [AgentInputOption] = []) -> CodexInputRequest {
             CodexInputRequest(id: "layout", questions: [AgentInputQuestion(header: "Question", question: text, options: options)])

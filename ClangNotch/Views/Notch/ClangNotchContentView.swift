@@ -78,6 +78,8 @@ struct ClangNotchContentView: View {
     @State private var shownPermission: PermissionRequestItem?
     /// 전체 보기를 누른 권한 요청.
     @State private var expandedPermission: UUID?
+    /// 노치 아래 매달린 탭 독의 크기: 클릭 영역(`updateInteractiveRegion`)에 쓴다.
+    @State private var detachedDockSize = CGSize.zero
     /// 세션 줄에서 열어 세션 화면이 보여 주는 세션.
     @State private var sessionDetail: SessionDetailTarget?
     @State private var doneNotice: DoneNotice?
@@ -534,6 +536,14 @@ struct ClangNotchContentView: View {
                 }
             }
             .overlay(alignment: .top) {
+                if dockDetached {
+                    modeSwitcher
+                        .onGeometryChange(for: CGSize.self) { $0.size } action: { detachedDockSize = $0 }
+                        .padding(.top, notchSurfaceSize.height + Self.detachedDockGap)
+                        .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .top) {
                 glowOverlay
                     .frame(width: glowSurfaceWidth, height: notchSurfaceSize.height)
                     // 상태를 바꾸면 글로우가 최종 크기로 나타나는 새 뷰로 바뀌어 아직 크기가 바뀌는 표면보다
@@ -592,6 +602,8 @@ struct ClangNotchContentView: View {
                 .onChange(of: settings.wingStepAside) { _, _ in
                     updateInteractiveRegion()
                 }
+                .onChange(of: dockDetached) { updateInteractiveRegion() }
+                .onChange(of: detachedDockSize) { updateInteractiveRegion() }
                 .onChange(of: settings.showSourceCodex) { _, enabled in
                     codexManager.setTrackingEnabled(enabled)
                 }
@@ -1421,14 +1433,12 @@ struct ClangNotchContentView: View {
     }
 
     private var expandedContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if visibleModes.count > 1 { modeSwitcher }
-            selectedModeContent
-                .id(activeMode)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .transition(modeContentTransition)
-        }
-        .padding(.top, 8)
+        // 탭 독은 노치 아래에 매달리므로(`dockDetached`) 노치 안은 탭 내용만 차지한다.
+        selectedModeContent
+            .id(activeMode)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .transition(modeContentTransition)
+            .padding(.top, 8)
     }
 
     @ViewBuilder
@@ -1454,31 +1464,35 @@ struct ClangNotchContentView: View {
         }
     }
 
-    /// 칩이 들어가면 가운데 정렬하고, 안 들어갈 때만 옆으로 스크롤한다.
+    /// 노치 아래 매달린 탭 독: 캡슐 하나에 탭이 아이콘·이름으로 늘어서고, 고른 탭은 잉크 캡슐(업스트림 ab31232).
     private var modeSwitcher: some View {
-        ViewThatFits(in: .horizontal) {
-            modeChips(matchID: "selectedChip-fit")
-                .frame(maxWidth: .infinity)
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    modeChips(matchID: "selectedChip-scroll")
-                }
-                .onAppear { proxy.scrollTo(activeMode, anchor: .center) }
-                .onChange(of: activeMode) { _, mode in
-                    withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(mode, anchor: .center) }
+        modeChips(matchID: "selectedChip-dock")
+            .padding(4)
+            .notchPiece(Capsule(), fill: NotchPalette.ink.opacity(0.1))
+            .background {
+                if !surfaceIsGlass {
+                    Capsule().fill(theme.surface ?? .black)
+                } else {
+                    // 노치 밖에는 뒤에 깔린 유리가 없으므로 노치의 유리를 따로 입는다.
+                    NotchGlassSurface(color: theme.surface ?? .black, shape: Capsule(), topBand: false)
                 }
             }
-        }
-        .fixedSize(horizontal: false, vertical: true)
+            .overlay(Capsule().strokeBorder(NotchPalette.ink.opacity(0.1), lineWidth: 1))
+            .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
+            .fixedSize()
     }
+
+    /// 탭 독이 열린 노치 아래로 떨어진 거리.
+    static let detachedDockGap: CGFloat = 8
+    /// 노치가 다 열린 뒤에만: 일찍 넣으면 자라는 가장자리보다 먼저 제자리에 서 있었다.
+    private var dockDetached: Bool { notchVM.notchState == .open && notchVM.isOpenSettled && visibleModes.count > 1 }
 
     @Namespace private var chipNamespace
     /// 왼쪽과 오른쪽 윙의 Claude 아이콘을 묶어서 둘 사이를 옮겨 다니게 한다.
     @Namespace private var wingIconNamespace
 
-    /// 두 가지가 동시에 측정되는 경우를 대비해 각 `ViewThatFits` 분기는 자기 캡슐 id를 갖는다.
     private func modeChips(matchID: String) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(visibleModes) { mode in
                 NotchNavigationButton(mode: mode, selected: activeMode == mode,
                                       needsAttention: mode == .ai && attentionCount > 0,
@@ -2818,7 +2832,12 @@ struct ClangNotchContentView: View {
             notchVM.notchSize,
             shape: isExpanded ? NotchShape(topCornerRadius: topCornerRadius,
                                           bottomCornerRadius: bottomCornerRadius) : nil,
-            wingsBeyond: hasWings && settings.wingStepAside ? notchVM.closedNotchSize.width : nil
+            wingsBeyond: hasWings && settings.wingStepAside ? notchVM.closedNotchSize.width : nil,
+            // 독과 노치 사이 틈까지 넣어, 둘 사이를 누른 클릭이 바깥 클릭으로 노치를 닫지 않게 한다.
+            beside: dockDetached
+                ? [CGRect(x: (notchVM.notchSize.width - detachedDockSize.width) / 2, y: notchVM.notchSize.height,
+                          width: detachedDockSize.width, height: Self.detachedDockGap + detachedDockSize.height)]
+                : []
         )
     }
 

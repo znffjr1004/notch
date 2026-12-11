@@ -47,7 +47,17 @@ let closedWingResizeAnimation = Animation.timingCurve(0.22, 0.7, 0.25, 1, durati
 
 /// 드롭다운이 열리고 내려올 때는 살짝 넘쳤다가 안정된다 — 노치는 나갈 때
 /// 탄력 있고 돌아올 때는 깔끔하다 (`notchCloseAnimation`).
-let notchOpenSpring = Animation.spring(response: 0.5, dampingFraction: 0.72)
+let notchOpenSpring = Animation.spring(response: notchOpenResponse, dampingFraction: notchOpenDamping)
+let notchOpenResponse = 0.5
+let notchOpenDamping = 0.72
+
+/// 덜 감쇠된 스프링이 넘치기 전에 처음 목표에 닿는 시각: `notchOpenSpring` 은 0.27초이고,
+/// 완전히 멈추는 것은 그 뒤 약 0.3초다(업스트림 ab31232).
+func springArrival(response: Double, damping: Double) -> TimeInterval {
+    let ratio = (1 - damping * damping).squareRoot()
+    let angular = 2 * Double.pi / response * ratio
+    return (Double.pi - atan(ratio / damping)) / angular
+}
 
 /// 열린 툴바 높이. 뷰는 이 툴바 위에 물리적 노치 높이를 따로 확보해
 /// 카메라 하우징이 컨트롤을 가리지 않게 한다.

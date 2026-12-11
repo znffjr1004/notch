@@ -22,6 +22,10 @@ final class NotchViewModel: ObservableObject {
     /// 표면은 도착할 때까지 계속 그려지며, 닫힌 노치 해제 효과로
     /// 이동 도중에 축소돼 사라지지 않는다.
     @Published private(set) var isSettlingClosed = false
+    /// 열림이 끝 크기에 닿은 뒤 true: 노치 밖에 매달리는 것(탭 독)을 위해. 노치가 아직 커지는 동안
+    /// 넣으면 가장자리보다 먼저 제자리에 서 있었다.
+    @Published private(set) var isOpenSettled = false
+    private var openCount = 0
     private var settleTask: Task<Void, Never>?
 
     private var animationSpring: Animation {
@@ -94,11 +98,28 @@ final class NotchViewModel: ObservableObject {
     func open(size: CGSize = openNotchSize) {
         peekTask?.cancel()
         endSettling()
+        // 이미 열려 있으면 크기만 바꾼다: 다시 여는 것으로 치면 독이 사라졌다 다시 뜬다.
+        guard notchState != .open else {
+            withAnimation(animationSpring) { notchSize = size }
+            return
+        }
+        openCount += 1
+        let opening = openCount
+        isOpenSettled = false
         // 애니메이션 트랜잭션 안에서 상태를 바꿔 헤더/콘텐츠 교체가
         // 튀지 않고 크기 조절과 함께 크로스페이드된다.
         withAnimation(animationSpring) {
             notchState = .open
             notchSize = size
+        }
+        // `animationSpring` 과 같은 조건: 동작 줄이기에서는 그쪽 스프링의 도착 시각.
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let arrival = still ? springArrival(response: 0.38, damping: 0.8)
+                            : springArrival(response: notchOpenResponse, damping: notchOpenDamping)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(arrival))
+            guard let self, self.openCount == opening, self.notchState == .open else { return }
+            withAnimation(.easeOut(duration: 0.15)) { self.isOpenSettled = true }
         }
     }
 
@@ -136,6 +157,7 @@ final class NotchViewModel: ObservableObject {
         withAnimation(animation) {
             notchSize = CGSize(width: closedPresentationWidth, height: closedNotchSize.height)
             notchState = .closed
+            isOpenSettled = false
             if wasExpanded { isSettlingClosed = true }
         }
         guard wasExpanded else { return }
@@ -167,6 +189,7 @@ final class NotchViewModel: ObservableObject {
 
         withAnimation(animationSpring) {
             notchState = .peeking
+            isOpenSettled = false
             notchSize = peekSize
         }
 

@@ -92,7 +92,10 @@ public final class UICoordinator: ObservableObject {
         // 비용의 대부분이었다).
         var over = false
         var wing: NotchWing?
-        if region.contains(mouse) {
+        let besidePoint = CGPoint(x: mouse.x - region.minX, y: f.maxY - mouse.y)
+        if panel.notchInteractiveBeside.contains(where: { $0.contains(besidePoint) }) {
+            over = !MissionControlDetector.isActive()
+        } else if region.contains(mouse) {
             let localPoint = CGPoint(x: mouse.x - region.minX, y: max(0.001, f.maxY - mouse.y))
             let insideShape = panel.notchInteractiveShape?.path(in: CGRect(origin: .zero, size: panel.notchInteractiveSize))
                 .contains(localPoint) ?? true
@@ -237,7 +240,9 @@ public final class UICoordinator: ObservableObject {
 
     /// 클릭 통과 영역을 갱신한다: 보이는 노치만 클릭을 받고, 나머지(크고 투명한) 창은 통과시킨다.
     /// `wingsBeyond`: 닫힌 노치가 윙을 보여 줄 때 물리 노치의 너비.
-    func setInteractiveSize(_ size: CGSize, shape: NotchShape? = nil, wingsBeyond: CGFloat? = nil) {
+    func setInteractiveSize(_ size: CGSize, shape: NotchShape? = nil, wingsBeyond: CGFloat? = nil,
+                            beside: [CGRect] = []) {
+        notchPanel?.notchInteractiveBeside = beside
         notchPanel?.notchInteractiveSize = size
         notchPanel?.notchInteractiveShape = shape
         self.wingsBeyond = wingsBeyond

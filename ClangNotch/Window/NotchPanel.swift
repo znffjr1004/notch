@@ -6,6 +6,8 @@ import SwiftUI
 final class NotchPanel: NSPanel {
     var notchInteractiveSize = CGSize(width: 250, height: 40)
     var notchInteractiveShape: NotchShape?
+    /// 노치 밖이지만 노치로 치는 자리(탭 독). 노치 상자 좌표: 원점은 왼쪽 위, y 는 아래로.
+    var notchInteractiveBeside: [CGRect] = []
 
     init(contentRect: NSRect) {
         super.init(contentRect: contentRect,

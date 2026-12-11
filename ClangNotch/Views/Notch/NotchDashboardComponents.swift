@@ -135,40 +135,34 @@ struct NotchNavigationButton: View {
     let action: () -> Void
     @State private var hovering = false
 
+    /// 매달린 독의 탭 하나: 아이콘 아래 이름, 고른 탭은 잉크로 채운 캡슐(업스트림 cbce1e1).
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            VStack(spacing: 3) {
                 Image(systemName: mode.icon)
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 18)
-                    .scaleEffect(selected && !reduceMotion ? 1.08 : 1)
-                if selected {
-                    Text(mode.label)
-                        .font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .transition(.opacity.combined(with: .move(edge: .leading)))
-                }
-                if needsAttention {
-                    Circle().fill(.red).frame(width: 5, height: 5)
-                }
+                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                    .frame(height: 15)
+                    .overlay(alignment: .topTrailing) {
+                        if needsAttention {
+                            Circle().fill(.red).frame(width: 5, height: 5).offset(x: 5, y: -1)
+                        }
+                    }
+                Text(mode.label)
+                    .font(.system(size: 8.5, weight: selected ? .semibold : .medium))
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            .foregroundStyle(selected ? NotchPalette.ink : NotchPalette.ink.opacity(hovering ? 0.85 : 0.5))
-            .padding(.horizontal, 10)
-            .frame(height: 37)
+            .foregroundStyle(selected ? NotchPalette.inkInverse : NotchPalette.ink.opacity(hovering ? 0.85 : 0.5))
+            .frame(width: 56, height: 40)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(NotchPalette.ink.opacity(0.12))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(NotchPalette.ink.opacity(0.08), lineWidth: 1))
+                    Capsule().fill(NotchPalette.ink.opacity(0.92))
                         .matchedGeometryEffect(id: matchID, in: namespace)
                 } else if hovering {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(NotchPalette.ink.opacity(0.06))
+                    Capsule().fill(NotchPalette.ink.opacity(0.08))
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 10))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
