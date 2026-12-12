@@ -1584,12 +1584,10 @@ struct ClangNotchContentView: View {
             let glow = overviewGlow
             HStack(spacing: 6) {
                 StatusDot(active: overviewHasActivity, color: glow.color, secondary: glow.secondary)
-                Text(!overviewHasActivity ? L("대기 중", "Quiet")
-                     : working > 0 ? L("작업 중 \(working)", "Working \(working)") : L("작업 중", "Working"))
-                    // 글로우가 먼저: 그 그라디언트가 글자에 가장 가깝고 작업 중에는 이긴다.
-                    // 회색은 유휴일 때만 글자에 닿는다(글로우보다 먼저 준 스타일이
-                    // 글로우 색까지 흐리게 했다).
-                    .modifier(glow)
+                // 작업 중에는 글로우가 글자를 밝히고, 회색은 유휴일 때만 글자에 닿는다.
+                SweptText(text: !overviewHasActivity ? L("대기 중", "Quiet")
+                          : working > 0 ? L("작업 중 \(working)", "Working \(working)") : L("작업 중", "Working"),
+                          glow: glow)
                     .foregroundStyle(NotchPalette.ink.opacity(0.55))
             }
             .padding(.horizontal, 10)
