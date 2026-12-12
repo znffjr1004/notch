@@ -327,7 +327,6 @@ struct SessionDetailView: View {
                         }
                     }
                 }
-                .scrollIndicators(.visible)
             } else if let step = shownStep {
                 Text(step.name)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))

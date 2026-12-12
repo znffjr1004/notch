@@ -758,6 +758,8 @@ struct ClangNotchContentView: View {
         .environment(\.notchGlass, surfaceIsGlass)
         .environment(\.colorScheme, notchScheme)
         .preferredColorScheme(notchScheme)
+        // 노치 안 스크롤 뷰는 스크롤바를 그리지 않는다. 마우스가 연결되면 넓은 스크롤바가 내용을 가렸다.
+        .scrollIndicators(.never)
         // ⌘1–⌘7은 n번째 보이는 탭을 고르지만 열려 있을 때만이다: 이를 공급하는 탭은
         // 열 때 만들어지고 닫을 때 해체되므로 그 외에는 아무것도 가로채지 않는다.
         .onChange(of: notchVM.notchState) { _, state in
@@ -1785,7 +1787,6 @@ struct ClangNotchContentView: View {
             .padding(.top, 1)
             .padding(.bottom, 8)
         }
-        .scrollIndicators(.visible)
     }
 
     @ViewBuilder
@@ -2892,6 +2893,8 @@ struct ClangNotchContentView: View {
     }
 
     private func openSettings() {
+        // 열린 노치가 화면 가운데 뜨는 설정 창 위를 덮지 않게 먼저 접는다.
+        notchVM.close()
         NSApp.sendAction(Selector(("showSettingsWindow")), to: NSApp.delegate, from: nil)
     }
 
