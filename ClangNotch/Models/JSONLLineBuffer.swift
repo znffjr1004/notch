@@ -1,18 +1,37 @@
 import Foundation
 
 /// 파일 시스템 이벤트는 JSON이나 UTF-8 문자 중간에서 멈출 수 있다.
+/// 전에 보지 않은 바이트만 찾고, 쓴 줄은 한 번에 잘라 낸다: 처음부터 찾고 줄마다 잘라 내면 조각으로 들어오는 긴 줄의
+/// 비용이 길이의 제곱이 됐다(업스트림 5d3a122, GitHub #3).
 struct JSONLLineBuffer {
     private var pending = Data()
+    /// `pending` 앞에서 이미 개행이 없다고 아는 바이트 수.
+    private var searched = 0
 
     mutating func append(_ data: Data) -> [String] {
         pending.append(data)
         var lines: [String] = []
-        while let newline = pending.firstIndex(of: 0x0A) {
-            if let line = String(data: pending[..<newline], encoding: .utf8), !line.isEmpty {
+        var lineStart = 0
+        let from = searched
+        // memchr 와 String(data:) 는 최적화 없는(Debug) 빌드에서도 빠르다. Swift 바이트 루프는 그렇지 않았다.
+        var ends: [Int] = []
+        pending.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var at = from
+            while at < raw.count, let hit = memchr(base + at, 0x0A, raw.count - at) {
+                let index = base.distance(to: UnsafeRawPointer(hit))
+                ends.append(index)
+                at = index + 1
+            }
+        }
+        for end in ends {
+            if end > lineStart, let line = String(data: pending.subdata(in: lineStart..<end), encoding: .utf8) {
                 lines.append(line)
             }
-            pending.removeSubrange(...newline)
+            lineStart = end + 1
         }
+        if lineStart > 0 { pending = Data(pending.dropFirst(lineStart)) }
+        searched = pending.count
         return lines
     }
 }

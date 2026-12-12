@@ -751,8 +751,8 @@ final class CodexManager: ObservableObject {
         )
     }
 
-    /// 대화를 열거나 설정하거나 가져올 때의 파일 쓰기는 Codex 작업이 아니다.
-    /// 완성된 레코드를 거꾸로 훑어, 큰 꼬리 레코드가 최신 턴을 가리지 못하게 한다.
+    /// 대화를 열거나 설정하거나 가져올 때의 파일 쓰기는 Codex 작업이 아니다
+    /// (`CodexActivityScan`; 파일 크기와 수정 시각별로 캐시).
     private func latestCodexActivityDate(in file: URL, modifiedAt: Date) -> Date? {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
         defer { try? handle.close() }
@@ -760,29 +760,8 @@ final class CodexManager: ObservableObject {
         if let cached = sessionActivityCache[file], cached.modifiedAt == modifiedAt, cached.fileSize == fileSize {
             return cached.activity
         }
-        var activity: Date?
-        defer { sessionActivityCache[file] = (modifiedAt, fileSize, activity) }
-        let recentThreshold = Date().addingTimeInterval(-300)
-        // 최근 활동을 찾으면 멈춘다. 없으면 파일 처음까지 보고 가장 늦은 활동을 돌려준다.
-        _ = handle.lastLine(chunkSize: 64 * 1024) { line -> Bool? in
-            guard let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                  let payload = json["payload"] as? [String: Any],
-                  let type = json["type"] as? String,
-                  let eventType = payload["type"] as? String else { return nil }
-            let isTurn = type == "event_msg"
-                && ["task_started", "task_complete", "turn_aborted", "agent_reasoning"].contains(eventType)
-                && !(payload["turn_id"] as? String ?? "").hasPrefix("external-import-turn-")
-            let isToolOrReasoning = type == "response_item"
-                && ["function_call", "custom_tool_call", "function_call_output", "custom_tool_call_output", "reasoning"].contains(eventType)
-            let isResponse = type == "response_item" && eventType == "message"
-                && payload["role"] as? String == "assistant"
-                && ["commentary", "final_answer"].contains(payload["phase"] as? String ?? "")
-            guard isTurn || isToolOrReasoning || isResponse,
-                  let timestamp = json["timestamp"] as? String,
-                  let date = Self.iso8601Formatter.date(from: timestamp) ?? Self.plainISO8601Formatter.date(from: timestamp) else { return nil }
-            activity = max(activity ?? .distantPast, date)
-            return date > recentThreshold ? true : nil
-        }
+        let activity = CodexActivityScan.latestActivity(in: handle, fileSize: fileSize, recentAfter: Date().addingTimeInterval(-300))
+        sessionActivityCache[file] = (modifiedAt, fileSize, activity)
         return activity
     }
 
@@ -990,10 +969,8 @@ final class CodexManager: ObservableObject {
     // MARK: - JSONL 파싱
 
     private func parseJSONLLine(_ line: String, sessionId: String) {
-        guard let data = line.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return
-        }
+        // 거대한 도구 출력(#3 의 46MB)은 앞부분만 본다: 통째로 파싱하면 노치가 멈췄다(`CodexActivityScan.record`).
+        guard let json = CodexActivityScan.record(line: line) else { return }
 
         guard var sessionState = sessionStates[sessionId] else { return }
 

@@ -906,6 +906,7 @@ with tempfile.TemporaryDirectory(prefix='clangnotch-activity-checks-') as folder
                     str(root/'ClangNotch/Models/ClaudeCodeModels.swift'),
                     str(root/'ClangNotch/Models/CodexModels.swift'),
                     str(root/'ClangNotch/Models/JSONLLineBuffer.swift'),
+                    str(root/'ClangNotch/Models/CodexActivityScan.swift'),
                     str(root/'ClangNotch/Core/ClaudeCode/SessionLifecycle.swift'),
                     str(root/'ClangNotch/Models/UnseenTurns.swift'),
                     str(root/'ClangNotch/Core/Codex/CodexAppIPC.swift'),
