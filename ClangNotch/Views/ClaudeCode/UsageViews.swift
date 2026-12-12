@@ -19,34 +19,58 @@ enum UsagePace {
     private static let minimumSpan: TimeInterval = 10 * 60
     /// 한 구간 전체를 본 뒤 최근 속도에 두는 가중치. 나머지는 평균에 둔다.
     private static let recentWeight = 0.7
-    private static let storageKey = "usagePaceHistory"
+    private static let storageKey = "usagePaceHistory2"
+    /// series 이전의 기록: 주간 한도와 모델별 한도의 측정값이 섞여 고칠 수 없다(업스트림 fba1652).
+    private static let oldStorageKey = "usagePaceHistory"
 
     private struct Reading: Codable {
         let at: Date
         let percent: Double
     }
 
-    /// 창별 측정값(창의 길이와 리셋 시각 기준). 퍼센트가 움직였을 때만 보관한다.
+    /// 창별 측정값(series·창의 길이·리셋 시각 기준). 퍼센트가 움직였을 때만 보관한다.
+    /// series 는 에이전트와 한도("claude.10080", "claude.Fable"): Claude 의 주간 한도와 모델별 한도는 길이와 리셋이 같아
+    /// 그것만으로 키를 만들면 측정값이 섞여(58, 28, 58…) 최근 속도가 하루 30포인트쯤 빠르게 나왔다(업스트림 fba1652).
+    /// 데모는 지어낸 창을 저장하지도 읽지도 않는다: 저장되면 진짜 창을 밀어냈다(업스트림 baeac87).
     private static var history: [String: [Reading]] = {
-        guard let data = UserDefaults.standard.data(forKey: storageKey) else { return [:] }
+        UserDefaults.standard.removeObject(forKey: oldStorageKey)
+        guard !DemoMode.isActive, let data = UserDefaults.standard.data(forKey: storageKey) else { return [:] }
         return (try? JSONDecoder().decode([String: [Reading]].self, from: data)) ?? [:]
     }()
+    /// 보관하는 창의 최대 개수. 넘으면 리셋이 지난 창부터, 그다음 마지막 측정이 가장 오래된 창부터 지운다.
+    private static let historyLimit = 16
+
+    /// 리셋이 지난 창을 지우고, 그래도 `historyLimit` 를 넘으면 마지막 측정이 가장 오래된 창부터 지운다.
+    /// 예전에는 8개를 넘으면 "아무" 창이나 지웠다: 화면에 보이는 창이 지워지면 예측이 평균으로 떨어지고, 다음 redraw 에
+    /// 다시 더해지며 다른 창을 밀어내 매번 기록 전체를 다시 저장했다(업스트림 baeac87, 2026-11-16).
+    private static func prune(keeping key: String, now: Date) {
+        for other in history.keys where other != key {
+            // "<series>|<window>-<reset / 300>": 리셋이 한 칸 지나면 끝난 창.
+            guard let bucket = other.split(separator: "-").last.flatMap({ Double($0) }) else { continue }
+            if (bucket + 1) * 300 < now.timeIntervalSince1970 { history[other] = nil }
+        }
+        while history.count > historyLimit,
+              let oldest = history.filter({ $0.key != key })
+                .min(by: { ($0.value.last?.at ?? .distantPast) < ($1.value.last?.at ?? .distantPast) })?.key {
+            history[oldest] = nil
+        }
+    }
 
     /// 초당 퍼센트.
-    private static func rate(percent: Double, resetsAt: Date, window: TimeInterval, elapsed: TimeInterval) -> Double {
+    private static func rate(series: String, percent: Double, resetsAt: Date, window: TimeInterval, elapsed: TimeInterval) -> Double {
         let average = percent / elapsed
         // 리셋 시각은 측정 사이에 몇 초씩 흔들린다. 5분이면 창을 구분하기에 충분하다.
         // 내림이 아닌 반올림: Claude 의 주간 리셋은 한 번은 23:59:59.5, 다음엔 00:00:00 으로 읽히는데, 내림하면 경계에서
         // 서로 다른 두 키로 갈라졌다.
-        let key = "\(Int(window))-\(Int((resetsAt.timeIntervalSince1970 / 300).rounded()))"
+        let key = "\(series)|\(Int(window))-\(Int((resetsAt.timeIntervalSince1970 / 300).rounded()))"
         let now = Date()
         var readings = history[key] ?? []
         if readings.last?.percent != percent {
             readings.append(Reading(at: now, percent: percent))
             readings.removeAll { now.timeIntervalSince($0.at) > window }
             history[key] = readings
-            if history.count > 8, let stale = history.keys.first(where: { $0 != key }) { history[stale] = nil }
-            if let data = try? JSONEncoder().encode(history) {
+            prune(keeping: key, now: now)
+            if !DemoMode.isActive, let data = try? JSONEncoder().encode(history) {
                 UserDefaults.standard.set(data, forKey: storageKey)
             }
         }
@@ -64,10 +88,10 @@ enum UsagePace {
 
     /// 리셋 때 현재 속도로 사용량이 도달할 막대 위 0–1 지점(먼저 바닥나면 끝). 눈금용이다. 예측이 있을 때만: 막 시작된
     /// 창이나 쓰지 않은 한도는 평범한 막대를 보여 준다.
-    static func projectedFraction(percent: Double, resetsAt: Date?, window: TimeInterval) -> Double? {
-        guard let resetsAt, summary(percent: percent, resetsAt: resetsAt, window: window) != nil else { return nil }
+    static func projectedFraction(series: String, percent: Double, resetsAt: Date?, window: TimeInterval) -> Double? {
+        guard let resetsAt, summary(series: series, percent: percent, resetsAt: resetsAt, window: window) != nil else { return nil }
         let remaining = resetsAt.timeIntervalSinceNow
-        let rate = rate(percent: percent, resetsAt: resetsAt, window: window, elapsed: window - remaining)
+        let rate = rate(series: series, percent: percent, resetsAt: resetsAt, window: window, elapsed: window - remaining)
         return min(percent + rate * remaining, 100) / 100
     }
 
@@ -92,13 +116,13 @@ enum UsagePace {
         }
     }
 
-    static func summary(percent: Double, resetsAt: Date?, window: TimeInterval) -> (tier: Tier, detail: String)? {
+    static func summary(series: String, percent: Double, resetsAt: Date?, window: TimeInterval) -> (tier: Tier, detail: String)? {
         guard let resetsAt, percent >= 1, percent < 100 else { return nil }
         let remaining = resetsAt.timeIntervalSinceNow
         let elapsed = window - remaining
         // 창 초반에는 속도가 잡음이다.
         guard remaining > 0, elapsed > window * 0.05 else { return nil }
-        let rate = rate(percent: percent, resetsAt: resetsAt, window: window, elapsed: elapsed)
+        let rate = rate(series: series, percent: percent, resetsAt: resetsAt, window: window, elapsed: elapsed)
         // 리셋 직전에야 한도에 닿는 것은 경고가 아니라 "리셋 때 약 100%"이다: 5d 9h 뒤에 리셋되는데 옆에 "5d 9h 뒤 한도 도달"이라고
         // 써 봐야 아무 말도 되지 않았다. 창의 5%(5시간 중 15분, 일주일 중 8시간) 이상 일찍 닿아야 한다.
         if rate > 0, (100 - percent) / rate < remaining - window * 0.05 {
@@ -149,12 +173,14 @@ struct UsageBar: View {
 
 /// 사용량 막대 아래의 페이스 줄. 창이 리셋 전에 바닥나면 주황색.
 struct UsagePaceLine: View {
+    /// `UsagePace` 의 series: 에이전트와 한도("claude.10080", "codex.300").
+    let series: String
     let percent: Double
     let resetsAt: Date?
     let window: TimeInterval
 
     var body: some View {
-        if let pace = UsagePace.summary(percent: percent, resetsAt: resetsAt, window: window) {
+        if let pace = UsagePace.summary(series: series, percent: percent, resetsAt: resetsAt, window: window) {
             // 등급 단어는 제 색을 받고, 나머지는 주황(한도) 또는 회색을 유지한다.
             (Text(pace.tier.label).foregroundColor(pace.tier.color)
                 + Text(" · \(pace.detail)").foregroundColor(pace.tier == .fast ? .orange : NotchPalette.ink.opacity(0.4)))
@@ -165,6 +191,8 @@ struct UsagePaceLine: View {
 
 /// 사용량 막대 한 줄
 struct UsageBarRow: View {
+    /// `UsagePace` 의 series, "claude.10080" 또는 "claude.Fable".
+    let series: String
     let label: String
     let data: ClaudeUsageData.LimitData
     let icon: String
@@ -200,9 +228,9 @@ struct UsageBarRow: View {
 
             UsageBar(percent: data.percentage, color: colorForLevel(data.usageLevel),
                      projectedFraction: paceEnabled
-                        ? UsagePace.projectedFraction(percent: data.percentage, resetsAt: data.resetsAt, window: window) : nil)
+                        ? UsagePace.projectedFraction(series: series, percent: data.percentage, resetsAt: data.resetsAt, window: window) : nil)
             if paceEnabled {
-                UsagePaceLine(percent: data.percentage, resetsAt: data.resetsAt, window: window)
+                UsagePaceLine(series: series, percent: data.percentage, resetsAt: data.resetsAt, window: window)
             }
         }
     }
@@ -325,22 +353,22 @@ struct ClaudeUsageNotchSection: View {
         VStack(alignment: .leading, spacing: 8) {
             if hasData {
                 if let fiveHour = usageManager.usageData.fiveHour {
-                    UsageBarRow(label: L("5시간", "5h"), data: fiveHour, icon: "clock", window: 5 * 3_600)
+                    UsageBarRow(series: "claude.300", label: L("5시간", "5h"), data: fiveHour, icon: "clock", window: 5 * 3_600)
                 }
                 if let sevenDay = usageManager.usageData.sevenDay {
-                    UsageBarRow(label: L("7일", "7d"), data: sevenDay, icon: "calendar")
+                    UsageBarRow(series: "claude.10080", label: L("7일", "7d"), data: sevenDay, icon: "calendar")
                 }
                 // 모델별 주간 한도는 따로 막는다: 전체 7일 창은 낮게 읽혀도 Opus 는 소진될 수 있다.
                 if let opus = usageManager.usageData.opus {
-                    UsageBarRow(label: "Opus", data: opus, icon: "sparkles")
+                    UsageBarRow(series: "claude.Opus", label: "Opus", data: opus, icon: "sparkles")
                 }
                 if let sonnet = usageManager.usageData.sonnet {
-                    UsageBarRow(label: "Sonnet", data: sonnet, icon: "wand.and.stars")
+                    UsageBarRow(series: "claude.Sonnet", label: "Sonnet", data: sonnet, icon: "wand.and.stars")
                 }
                 // Max 전용 행. 플랜은 응답에서 읽을 수 없다: Max 5x 계정도 `seven_day_opus`/`seven_day_sonnet` 이 null 로 오므로,
                 // 자격 증명 blob 의 `subscriptionType` 이 유일한 신호다.
                 if usageManager.isMaxPlan, let fable = usageManager.usageData.fable {
-                    UsageBarRow(label: "Fable", data: fable, icon: "book.pages")
+                    UsageBarRow(series: "claude.Fable", label: "Fable", data: fable, icon: "book.pages")
                 }
             } else {
                 Button(action: refreshNow) {
@@ -595,9 +623,10 @@ struct CodexUsageNotchSection: View {
             let length = TimeInterval(window.windowMinutes * 60)
             UsageBar(percent: window.usedPercent, color: levelColor(window.usedPercent),
                      projectedFraction: paceEnabled
-                        ? UsagePace.projectedFraction(percent: window.usedPercent, resetsAt: window.resetsAt, window: length) : nil)
+                        ? UsagePace.projectedFraction(series: "codex.\(window.windowMinutes)", percent: window.usedPercent,
+                                                      resetsAt: window.resetsAt, window: length) : nil)
             if paceEnabled {
-                UsagePaceLine(percent: window.usedPercent, resetsAt: window.resetsAt, window: length)
+                UsagePaceLine(series: "codex.\(window.windowMinutes)", percent: window.usedPercent, resetsAt: window.resetsAt, window: length)
             }
         }
     }
