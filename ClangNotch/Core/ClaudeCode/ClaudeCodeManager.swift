@@ -179,6 +179,8 @@ final class ClaudeCodeManager: ObservableObject {
     @Published private(set) var hiddenSessions: [String: Date] = [:]
     /// 각 transcript 앞부분에서 읽은 실제 `cwd`(파일마다 바뀌지 않는다).
     private var cwdByFile: [String: String] = [:]
+    /// 앞부분에 아직 `cwd` 가 없던 transcript 와 그때의 수정 시각: 파일이 바뀐 뒤에만 다시 읽는다(매 스캔이 아니라).
+    private var cwdMissByFile: [String: Date] = [:]
     /// transcript별 가장 새로운 줄 타임스탬프. 파일의 mtime이 그대로인 동안 유효하다.
     private var lastEntryByFile: [String: (modified: Date, entry: Date)] = [:]
     /// 레지스트리 레코드가 없다고 해서 세션을 끝내려면 이만큼 조용해야 한다. 새 세션이나 /clear한 세션이
@@ -214,8 +216,11 @@ final class ClaudeCodeManager: ObservableObject {
 
     // MARK: - 공개 메서드
 
-    /// 활성 Claude Code 세션을 스캔한다
-    func scanForSessions() {
+    /// 활성 Claude Code 세션을 스캔한다.
+    /// `listing`: 메인 밖에서 미리 읽은 프로젝트 폴더와 transcript(`scanInBackground`). 없으면(폴더 감시자, 모르는
+    /// transcript 의 훅) 여기서 읽어 새 파일을 바로 잡는다(업스트림 227b1dd).
+    func scanForSessions(listing: [ProjectFolder]? = nil) {
+        scanGeneration += 1
         let fm = FileManager.default
         var sessions: [ClaudeSession] = []
 
@@ -266,11 +271,8 @@ final class ClaudeCodeManager: ObservableObject {
             debugLog("[ClaudeCode] Scanning projects dir for active terminal sessions...")
 
             do {
-                let projectDirs = try fm.contentsOfDirectory(at: projectsDir, includingPropertiesForKeys: [.contentModificationDateKey])
-                    .filter { url in
-                        var isDir: ObjCBool = false
-                        return fm.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
-                    }
+                let folders = listing ?? Self.projectFolders(in: projectsDir)
+                var listed: Set<String> = []
 
                 // IDE lock 세션이 이미 나타내는 프로젝트(같은 JSONL). 한 세션이 IDE 행과 터미널 행으로 두 번
                 // 보이지 않게 여기서는 건너뛴다.
@@ -279,7 +281,8 @@ final class ClaudeCodeManager: ObservableObject {
                 // 최근 JSONL마다 합성 세션 하나. 한 폴더에서 여러 Claude 세션이 도는 일이 흔한데, 가장 새 파일만
                 // 고르면 나머지가 가려졌다. 권한 프롬프트를 기다리느라 쓰기를 멈춘 세션도 그랬다. 조용해진 파일은
                 // 세션이 아직 working이나 waiting일 때만 유지한다.
-                for projectDir in projectDirs {
+                for folder in folders {
+                    let projectDir = folder.dir
                     if ideProjectKeys.contains(projectDir.lastPathComponent) {
                         debugLog("[ClaudeCode] Skipping terminal scan for \(projectDir.lastPathComponent) (covered by IDE session)")
                         continue
@@ -290,14 +293,15 @@ final class ClaudeCodeManager: ObservableObject {
                     let workspacePath = projectDir.lastPathComponent
                         .replacingOccurrences(of: "-", with: "/")
 
-                    for jsonlFile in findActiveSessionFiles(in: projectDir) {
-                        let sessionId = jsonlFile.deletingPathExtension().lastPathComponent
+                    for transcript in folder.transcripts {
+                        let jsonlFile = transcript.url
+                        let sessionId = transcript.id
                         var session = ClaudeSession(
                             pid: 0,  // 터미널 세션에는 단일 PID가 없다
                             workspaceFolders: ["\(workspacePath)#\(sessionId)"],
                             ideName: "Terminal"
                         )
-                        let modified = (try? jsonlFile.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                        let modified = transcript.modified
                         // 다른 곳에서 이어졌다: 그 행은 이어진 세션이다. 그 뒤 다시 쓰였다면 예외다.
                         if let ended = continuedTranscripts[jsonlFile.path] {
                             if modified <= ended { continue }
@@ -305,7 +309,7 @@ final class ClaudeCodeManager: ObservableObject {
                         }
                         // 방금 만들어진 파일은 아직 날짜가 있는 줄이 없을 수 있다: 처음부터 감시해서 첫 프롬프트를
                         // 실시간으로 읽는다.
-                        let born = (try? jsonlFile.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+                        let born = transcript.born
                         switch SessionRowRetention.decide(alive: live.map { $0[sessionId] != nil },
                                                           seenLive: seenLiveConversationIds.contains(sessionId),
                                                           acknowledged: acknowledgedSessions.contains(session.id),
@@ -323,16 +327,14 @@ final class ClaudeCodeManager: ObservableObject {
 
                         // JSONL `cwd` 필드의 실제 경로(디렉터리 이름 인코딩은 손실이 있다: 예컨대 "-Users-clang-error"는
                         // "_"와 "/"를 구분하지 못한다). 새 파일에는 첫 `cwd` 줄이 아직 없을 수 있으므로 찾은 것만 캐시한다.
-                        if let cwd = cwdByFile[jsonlFile.path] ?? extractCwd(from: jsonlFile) {
-                            cwdByFile[jsonlFile.path] = cwd
-                            session.cwd = cwd
-                        }
+                        if let cwd = cachedCwd(of: jsonlFile, modified: modified) { session.cwd = cwd }
+                        listed.insert(jsonlFile.path)
                         debugLog("[ClaudeCode] Terminal session: \(session.displayName) [id: \(sessionId.prefix(8))...]")
                         sessions.append(session)
                     }
                 }
-            } catch {
-                debugLog("[ClaudeCode] Error scanning projects: \(error)")
+                // 목록에서 빠진 파일의 미스는 잊는다: 다시 보이면 한 번 더 읽는다.
+                cwdMissByFile = cwdMissByFile.filter { listed.contains($0.key) }
             }
         }
 
@@ -693,13 +695,26 @@ final class ClaudeCodeManager: ObservableObject {
         scheduleNextScan()
     }
 
+    /// 스캔마다 올린다: 백그라운드에서 읽은 목록이 그사이 돈 스캔(더 새 파일을 봤을 수 있는 폴더 감시자의 것) 위에
+    /// 덮이지 않게.
+    private var scanGeneration = 0
+
+    /// 타이머의 스캔: 폴더 목록은 메인 밖에서 읽고, 무엇을 보일지는 여기서 현재 상태로 정한다(업스트림 227b1dd).
+    private func scanInBackground() async {
+        let generation = scanGeneration
+        let dir = projectsDir
+        let listing = await Task.detached(priority: .utility) { Self.projectFolders(in: dir) }.value
+        guard generation == scanGeneration else { return }
+        scanForSessions(listing: listing)
+    }
+
     private func scheduleNextScan() {
         sessionScanTimer?.invalidate()
         let interval = hasAnySessionActivity || Date() < fastScanUntil ? Self.busyScanInterval : Self.quietScanInterval
         sessionScanTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.sessionScanTimer != nil else { return }
-                self.scanForSessions()
+                await self.scanInBackground()
                 self.scheduleNextScan()
             }
         }
@@ -2169,6 +2184,20 @@ final class ClaudeCodeManager: ObservableObject {
         if needingPermission != sessionsNeedingPermission { sessionsNeedingPermission = needingPermission }
     }
 
+    /// transcript 의 실제 `cwd`. 찾은 것은 캐시하고, 앞부분에 아직 없으면 그때의 수정 시각을 적어 두어 파일이 바뀐
+    /// 뒤에만 다시 읽는다(매 스캔이 아니라. 업스트림 a416cc5).
+    private func cachedCwd(of file: URL, modified: Date) -> String? {
+        if let cwd = cwdByFile[file.path] { return cwd }
+        guard cwdMissByFile[file.path] != modified else { return nil }
+        guard let cwd = extractCwd(from: file) else {
+            cwdMissByFile[file.path] = modified
+            return nil
+        }
+        cwdByFile[file.path] = cwd
+        cwdMissByFile[file.path] = nil
+        return cwd
+    }
+
     /// 세션 JSONL의 최상위 `cwd` 필드에서 실제 작업 디렉터리를 읽는다. 제한된 앞부분만 읽는다 — `cwd`는
     /// 첫 메시지 줄에 나온다. 못 찾으면 nil(예: 파일이 summary만 있는 줄로 시작하고 짧을 때).
     private func extractCwd(from jsonlFile: URL) -> String? {
@@ -2226,34 +2255,58 @@ final class ClaudeCodeManager: ObservableObject {
         }
     }
 
-    private func findActiveSessionFiles(in projectDir: URL) -> [URL] {
+    /// 프로젝트 폴더와 그 transcript.
+    struct ProjectFolder: Sendable {
+        let dir: URL
+        let transcripts: [Transcript]
+    }
+
+    /// 모든 프로젝트 폴더와 transcript: 스캔의 파일 시스템 부분, 메인 밖에서 돌려도 된다. 폴더인지는 목록과 같이
+    /// 오고, 심볼릭 링크만 따로 본다(폴더마다 매 스캔 stat 하던 것이 낭비였다). 업스트림 227b1dd.
+    nonisolated static func projectFolders(in projectsDir: URL) -> [ProjectFolder] {
         let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: projectsDir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return [] }
+        return entries
+            .filter { url in
+                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if values?.isDirectory == true { return true }
+                guard values?.isSymbolicLink != false else { return false }
+                var isDir: ObjCBool = false
+                return fm.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+            }
+            .map { ProjectFolder(dir: $0, transcripts: transcripts(in: $0)) }
+    }
 
-        guard fm.fileExists(atPath: projectDir.path) else {
-            debugLog("[ClaudeCode] findActiveSessionFiles: directory does not exist: \(projectDir.path)")
-            return []
-        }
+    /// 스캔에 필요한 두 날짜를 가진 transcript.
+    struct Transcript: Sendable {
+        let url: URL
+        /// ".jsonl" 을 뗀 파일 이름: 대화 id.
+        let id: String
+        let modified: Date
+        let born: Date
+    }
 
-        do {
-            let allFiles = try fm.contentsOfDirectory(at: projectDir, includingPropertiesForKeys: [.contentModificationDateKey])
-            debugLog("[ClaudeCode] findActiveSessionFiles: \(allFiles.count) files in \(projectDir.lastPathComponent)")
+    /// 폴더의 transcript, 새것부터. 날짜는 목록과 같이 파일마다 한 번 읽는다: 정렬 비교 안에서 날짜를 읽고 파일마다
+    /// 생성일을 또 읽던 것이 스캔의 대부분이었다(업스트림 a416cc5).
+    nonisolated private static func transcripts(in projectDir: URL) -> [Transcript] {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .creationDateKey]
+        guard let allFiles = try? FileManager.default.contentsOfDirectory(
+            at: projectDir, includingPropertiesForKeys: Array(keys)) else { return [] }
+        return allFiles
+            .compactMap { url -> Transcript? in
+                // "<id>.jsonl", 서브에이전트의 "agent-…" 는 아니다.
+                let name = url.lastPathComponent
+                guard name.count > 6, name.hasSuffix(".jsonl"), !name.hasPrefix("agent-") else { return nil }
+                let values = try? url.resourceValues(forKeys: keys)
+                return Transcript(url: url, id: String(name.dropLast(6)),
+                                  modified: values?.contentModificationDate ?? .distantPast,
+                                  born: values?.creationDate ?? .distantPast)
+            }
+            .sorted { $0.modified > $1.modified }
+    }
 
-            let files = allFiles
-                .filter { $0.pathExtension == "jsonl" && !$0.lastPathComponent.hasPrefix("agent-") }
-                .sorted { url1, url2 in
-                    let date1 = (try? url1.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-                    let date2 = (try? url2.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-                    return date1 > date2
-                }
-
-            debugLog("[ClaudeCode] findActiveSessionFiles: \(files.count) JSONL files found")
-
-            // 첫 파일만이 아니라 최근 파일을 모두 돌려준다
-            return files
-        } catch {
-            debugLog("[ClaudeCode] findActiveSessionFiles: error: \(error)")
-            return []
-        }
+    private func findActiveSessionFiles(in projectDir: URL) -> [URL] {
+        Self.transcripts(in: projectDir).map(\.url)
     }
 }
 
