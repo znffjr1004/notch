@@ -38,6 +38,7 @@ struct DismissPill: View {
     var claudeQuestionAnswer: (([String: Any]) -> Void)? = nil
     var codexQuestionAnswer: (([String: Any]) -> Void)? = nil
     var askingSessionOpenTitle = "Go"
+    var askingSessionOpenIcon = "terminal"
     let codexGlowColor = Color.blue
     init(notchVM: NotchViewModel) { self.notchVM = notchVM }
     func goToAskingSession() {}
@@ -107,6 +108,7 @@ questions += '''
 '''
 questions += block("private var baseNotchActive:").replace("private var", "var", 1) + "\n"
 questions += block("private var notchActive:").replace("private var", "var", 1) + "\n"
+questions += block("private var wingsOut:").replace("private var", "var", 1) + "\n"
 questions += (block("private var notchBackground:").replace("private var", "var", 1)
               .replace("notchVM.isSettlingClosed", "isSettlingClosed")
               .replace("notchVM.hasPhysicalNotch", "hasPhysicalNotch")) + "\n}\n"
@@ -178,6 +180,28 @@ questions += '''
     }
 '''
 questions += block("private var closedWingMetrics:") + "\n}\n"
+# 드롭다운의 이동 버튼: 지금 보이는 질문을 한 세션을 찾는 실제 코드, 목적지 제목·아이콘은 스텁.
+questions += '''
+@MainActor final class AskingSessionFixture {
+    struct DoneFlash { enum Source { case claude, codex } }
+    struct Codex {
+        var availableSessions: [FixtureSession] = []
+        var sessionStates: [String: CodexState] = [:]
+    }
+    struct Claude {
+        var sessionsAwaitingInput: [FixtureSession] = []
+        var sessionStates: [String: ClaudeCodeState] = [:]
+    }
+    var codexManager = Codex()
+    var claudeCodeManager = Claude()
+    var codexInputRequest: CodexInputRequest?
+    var claudeInputRequest: ClaudeInputRequest?
+    func openTitle(_ source: DoneFlash.Source, _ id: String) -> String { "\\(source) \\(id)" }
+    func openIcon(_ source: DoneFlash.Source, _ id: String) -> String { source == .codex ? "macwindow" : "terminal-\\(id)" }
+'''
+for signature in ["private var askingSessionOpenTitle:", "private var askingSessionOpenIcon:", "private var askingSession:"]:
+    questions += block(signature).replace("private var", "var", 1) + "\n"
+questions += "}\n"
 with tempfile.TemporaryDirectory(prefix="clangnotch-layout-checks-") as folder:
     temp = Path(folder)
     enum_file = temp / "NotchMode.swift"

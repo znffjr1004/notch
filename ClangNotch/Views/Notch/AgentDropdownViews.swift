@@ -496,6 +496,7 @@ struct DoneDropdownView: View {
     let turn: CompletedTurn
     let accent: Color
     var openTitle = L("터미널 열기", "Open terminal")
+    var openIcon = "terminal"
     let onOpen: () -> Void
 
     /// 에이전트, 완료, 걸린 시간은 날개 헤더(`DonePeekHeader`)에 있다. 본문은 다른 드롭다운처럼 그린다:
@@ -518,7 +519,7 @@ struct DoneDropdownView: View {
             }
             .popIn()
             // 다른 드롭다운의 하단 줄처럼 드롭다운 폭 전체로: 완료는 한눈에 읽히고, 돌아가는 길은 누르기 쉬워야 한다.
-            PeekBarButton(title: openTitle, icon: "terminal", action: onOpen)
+            PeekBarButton(title: openTitle, icon: openIcon, glass: true, action: onOpen)
                 .newHighlight(cornerRadius: 10, delay: 0.25)
                 .popIn(delay: 0.07)
         }
@@ -669,8 +670,12 @@ struct PeekBarButton: View {
     var icon: String? = nil
     var style: Style = .grey
     var height: CGFloat = 32
+    /// 유리 바탕 위에서는 버튼 색을 입힌 노치 재질의 유리(업스트림 66e300f).
+    var glass = false
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.notchGlass) private var surfaceIsGlass
+    @Environment(\.notchGlassMaterial) private var material
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -690,6 +695,10 @@ struct PeekBarButton: View {
                     label
                         .background(shape.fill(fill))
                         .overlay(shape.stroke(NotchPalette.ink.opacity(0.22)))
+                } else if glass, surfaceIsGlass, #available(macOS 26, *) {
+                    label
+                        .background(shape.fill(fill))
+                        .glassEffect(material.glass(tint: fill), in: shape)
                 } else {
                     label.notchPiece(shape, fill: fill)
                 }

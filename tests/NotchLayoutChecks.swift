@@ -218,6 +218,40 @@ struct NotchLayoutChecks {
         questions.triggerCodexInputNotice(request("짧은 질문"))
         check(questions.notchVM.notchSize.height == shortHeight, "A shorter replacement must shrink again")
 
+        check(!chrome.wingsOut, "No wings out on a quiet notch: an agent starting pops the notch out")
+        chrome.nowPlayingMonitor.isShowing = true
+        check(chrome.wingsOut, "Music wings out: an agent starting widens them")
+        chrome.nowPlayingMonitor.isShowing = false
+        chrome.tetherMonitor.activePlaceName = "Office"
+        check(chrome.wingsOut, "Tethering wings out")
+        chrome.tetherMonitor.activePlaceName = nil
+        chrome.batteryManager.closedNotchLowBattery = 9
+        check(chrome.wingsOut, "Low battery wings out")
+        chrome.batteryManager.closedNotchLowBattery = nil
+
+        let asking = AskingSessionFixture()
+        check(asking.askingSession == nil && asking.askingSessionOpenTitle == "이동" && asking.askingSessionOpenIcon == "terminal",
+              "No asking session: Go with the terminal icon")
+        let codexAsk = CodexInputRequest(id: "codex-ask", questions: [AgentInputQuestion(header: "Q", question: "?", options: [])])
+        var codexState = CodexState()
+        codexState.pendingInputRequest = codexAsk
+        asking.codexManager.availableSessions = [FixtureSession(id: "other"), FixtureSession(id: "cx")]
+        asking.codexManager.sessionStates = ["cx": codexState]
+        asking.codexInputRequest = codexAsk
+        check(asking.askingSessionOpenTitle == "codex cx" && asking.askingSessionOpenIcon == "macwindow",
+              "A Codex question goes to the Codex session that asked")
+        asking.codexInputRequest = nil
+        let claudeAsk = ClaudeInputRequest(id: "claude-ask", input: ["questions": [["question": "?"]]])
+        var claudeState = ClaudeCodeState()
+        claudeState.pendingInputRequests = [claudeAsk]
+        asking.claudeCodeManager.sessionsAwaitingInput = [FixtureSession(id: "cl")]
+        asking.claudeCodeManager.sessionStates = ["cl": claudeState]
+        asking.claudeInputRequest = claudeAsk
+        check(asking.askingSessionOpenTitle == "claude cl" && asking.askingSessionOpenIcon == "terminal-cl",
+              "A Claude question goes to the Claude session that asked")
+        asking.claudeCodeManager.sessionStates = [:]
+        check(asking.askingSession == nil, "A question no session holds falls back to Go")
+
         let claudeQuestion = CodexQuestionLayoutFixture(notchVM: NotchViewModel())
         claudeQuestion.triggerCodexInputNotice(request("이전 질문"))
         let claudeInput = ClaudeInputRequest(id: "claude", input: ["questions": [["header": "질문", "question": "선택지를 골라 주세요", "options": [["label": "선택", "description": "자세한 설명"]]]]])

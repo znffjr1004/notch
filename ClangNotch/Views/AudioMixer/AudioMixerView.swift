@@ -16,9 +16,20 @@ struct AudioMixerView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .padding(.top, 20)
                 } else {
-                    ForEach(manager.apps) { app in
-                        AppVolumeRow(app: app, manager: manager)
+                    // 앱마다 줄 하나, 한 상자 안에서 이름 위치부터 가는 선으로 나눈다(업스트림 66e300f).
+                    VStack(spacing: 0) {
+                        ForEach(Array(manager.apps.enumerated()), id: \.element.id) { index, app in
+                            if index > 0 {
+                                Rectangle()
+                                    .fill(NotchPalette.ink.opacity(0.08))
+                                    .frame(height: 0.5)
+                                    .padding(.leading, AppVolumeRow.nameInset)
+                            }
+                            AppVolumeRow(app: app, manager: manager)
+                        }
                     }
+                    .notchCard(cornerRadius: 8)
+                    .padding(.horizontal, 4)
                 }
             }
             .padding(.vertical, 4)
@@ -61,6 +72,9 @@ private struct AppVolumeRow: View {
     /// 스피커 누름이 0 으로 만든 값. 다음 누름이 되돌린다.
     @State private var beforeMute: Float?
 
+    /// 이름이 시작하는 위치: 줄 여백 14, 아이콘 26, 그 뒤 간격 12.
+    static let nameInset: CGFloat = 14 + 26 + 12
+
     init(app: AudioApp, manager: AudioMixerManager) {
         self.app = app
         self.manager = manager
@@ -90,8 +104,6 @@ private struct AppVolumeRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .notchCard(cornerRadius: 8)
-        .padding(.horizontal, 4)
         // 외부 갱신을 반영한다(앱 목록을 다시 조회해도 모델 게인이 우선한다).
         .onChange(of: app.gain) { _, newValue in
             if abs(newValue - gain) > 0.001 { gain = newValue }

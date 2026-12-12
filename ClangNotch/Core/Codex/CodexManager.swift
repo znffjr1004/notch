@@ -119,7 +119,15 @@ final class CodexManager: ObservableObject {
         Task.detached(priority: .userInitiated) {
             let outcome = send()
             debugLog("[Codex] Question \(request.id.prefix(13)) answered from the notch: \(outcome)")
-            guard case .refused = outcome else { return }
+            var stillWaiting = true
+            if case .unknown = outcome {
+                // 앱의 응답이 없다: 기록에 답 줄이 들어와 질문이 사라지는 것만이 도착의 증거다(업스트림 3e61744).
+                try? await Task.sleep(for: .seconds(15))
+                stillWaiting = await MainActor.run {
+                    CodexManager.shared.pendingInputRequests.contains { $0.id == request.id }
+                }
+            }
+            guard Self.opensApp(after: outcome, questionStillWaiting: stillWaiting) else { return }
             await MainActor.run {
                 let manager = CodexManager.shared
                 manager.answeringInputRequestIDs.remove(request.id)
@@ -127,6 +135,15 @@ final class CodexManager: ObservableObject {
                     manager.focusApp(for: session)
                 }
             }
+        }
+    }
+
+    /// 노치에서 보낸 답 뒤에 Codex 앱을 앞으로 가져올지: 거절이면 늘, 응답이 없었으면 15초 뒤에도 질문이 남았을 때만.
+    nonisolated static func opensApp(after outcome: CodexAppIPC.Outcome, questionStillWaiting: Bool) -> Bool {
+        switch outcome {
+        case .accepted: false
+        case .refused: true
+        case .unknown: questionStillWaiting
         }
     }
 

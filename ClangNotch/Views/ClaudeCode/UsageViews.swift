@@ -142,18 +142,21 @@ enum UsagePace {
 }
 
 /// 10pt 짜리 사용량 막대. 작은 회색 눈금이 리셋 때 사용량이 닿을 것으로 예측되는 지점을 표시한다.
+/// 노치가 리퀴드 글래스면 바탕 홈과 쓴 부분이 노치 재질의 유리다(업스트림 bbc89dc).
 struct UsageBar: View {
     let percent: Double
     let color: Color
     var projectedFraction: Double? = nil
+    @Environment(\.notchGlass) private var glass
+    @Environment(\.notchGlassMaterial) private var material
+
+    private static let shape = RoundedRectangle(cornerRadius: 3)
 
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(NotchPalette.ink.opacity(0.1))
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(color)
+                track
+                used
                     .frame(width: geometry.size.width * CGFloat(min(percent, 100) / 100))
             }
             // 오버레이라서, 더 큰 눈금이 막대 자체의 높이를 바꾸는 일은 없다.
@@ -168,6 +171,26 @@ struct UsageBar: View {
             .animation(.smooth(duration: 0.5), value: percent)
         }
         .frame(height: 10)
+    }
+
+    @ViewBuilder
+    private var track: some View {
+        if glass, #available(macOS 26, *) {
+            Self.shape.fill(NotchPalette.inkInverse.opacity(0.22))
+                .glassEffect(material.glass(tint: NotchPalette.inkInverse.opacity(0.2)), in: Self.shape)
+        } else {
+            Self.shape.fill(NotchPalette.ink.opacity(0.1))
+        }
+    }
+
+    @ViewBuilder
+    private var used: some View {
+        if glass, #available(macOS 26, *) {
+            Self.shape.fill(color.opacity(0.6))
+                .glassEffect(material.glass(tint: color.opacity(0.75)), in: Self.shape)
+        } else {
+            Self.shape.fill(color)
+        }
     }
 }
 

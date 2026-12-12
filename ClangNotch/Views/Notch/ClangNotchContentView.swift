@@ -267,6 +267,12 @@ struct ClangNotchContentView: View {
             || nowPlayingMonitor.isShowing
     }
 
+    /// 에이전트 없이 닫힌 노치에 나와 있는 날개: 음악, 테더링, 배터리 부족.
+    private var wingsOut: Bool {
+        nowPlayingMonitor.isShowing || tetherMonitor.activePlaceName != nil
+            || batteryManager.closedNotchLowBattery != nil
+    }
+
     private var notchActive: Bool {
         baseNotchActive || showClosedJellyDismiss || isHoverGrown
     }
@@ -663,7 +669,8 @@ struct ClangNotchContentView: View {
                 .onChange(of: hasLiveAgentActivity) { wasActive, isActive in
                     if !wasActive && isActive {
                         cancelClosedJellyDismiss()
-                        triggerClosedJellyReveal()
+                        // 이미 나와 있는 날개는 에이전트 날개로 넓어진다: 표면을 다시 튀어나오게 하면 날개가 먼저 닫혔다(업스트림 4bc7ed9).
+                        if !wingsOut { triggerClosedJellyReveal() }
                     } else if !isActive {
                         resetClosedJellyReveal()
                     }
@@ -1996,6 +2003,7 @@ struct ClangNotchContentView: View {
                 ScrollView(.vertical) {
                     QuestionOptionsView(questions: request.questions, sourceName: "Codex", accentColor: .blue,
                                         onSubmit: codexQuestionAnswer, goTitle: askingSessionOpenTitle,
+                                        goIcon: askingSessionOpenIcon,
                                         onGo: { goToAskingSession() }, scale: questionScale,
                                         onStep: { questionStep = $0 })
                         .id(request.id)
@@ -2005,6 +2013,7 @@ struct ClangNotchContentView: View {
                 ScrollView(.vertical) {
                     QuestionOptionsView(questions: request.questions, sourceName: "Claude", accentColor: .orange,
                                         onSubmit: claudeQuestionAnswer, goTitle: askingSessionOpenTitle,
+                                        goIcon: askingSessionOpenIcon,
                                         onGo: { goToAskingSession() }, scale: questionScale,
                                         onStep: { questionStep = $0 })
                         .id(request.id)
@@ -2046,6 +2055,7 @@ struct ClangNotchContentView: View {
         var onOpen: (() -> Void)? = nil
         /// 질문 드롭다운: 완료 드롭다운의 이동 버튼(터미널 열기 / GUI 열기)을 오른쪽 아래에 둔다.
         var goTitle: String? = nil
+        var goIcon = "terminal"
         var onGo: (() -> Void)? = nil
         /// 확대된 질문 드롭다운은 모든 것을 이만큼 크게 그린다.
         var scale: CGFloat = 1
@@ -2187,7 +2197,7 @@ struct ClangNotchContentView: View {
                     .disabled(!ready)
                 }
                 if let onGo, let goTitle {
-                    PeekBarButton(title: goTitle, icon: "terminal", height: 28 * scale, action: onGo)
+                    PeekBarButton(title: goTitle, icon: goIcon, height: 28 * scale, action: onGo)
                         .fixedSize()
                         .newHighlight(cornerRadius: 10, delay: 0.25)
                         .help(L("질문한 에이전트가 실행 중인 터미널이나 앱으로 이동", "Go to the terminal or app running the agent that asked"))
@@ -2511,19 +2521,28 @@ struct ClangNotchContentView: View {
 
     /// 질문 드롭다운의 이동 버튼은 세션의 것처럼 읽힌다: 터미널 열기 또는 GUI 열기.
     private var askingSessionOpenTitle: String {
+        askingSession.map { openTitle($0.source, $0.id) } ?? L("이동", "Go")
+    }
+
+    private var askingSessionOpenIcon: String {
+        askingSession.map { openIcon($0.source, $0.id) } ?? "terminal"
+    }
+
+    /// 지금 드롭다운에 보이는 질문을 한 세션.
+    private var askingSession: (source: DoneFlash.Source, id: String)? {
         if let request = codexInputRequest,
            let session = codexManager.availableSessions.first(where: {
                codexManager.sessionStates[$0.id]?.pendingInputRequest?.id == request.id
            }) {
-            return openTitle(.codex, session.id)
+            return (.codex, session.id)
         }
         if let request = claudeInputRequest,
            let session = claudeCodeManager.sessionsAwaitingInput.first(where: {
                claudeCodeManager.sessionStates[$0.id]?.pendingInputRequests.contains { $0.id == request.id } == true
            }) {
-            return openTitle(.claude, session.id)
+            return (.claude, session.id)
         }
-        return L("이동", "Go")
+        return nil
     }
 
     /// 질문한 세션의 앱이나 터미널을 앞으로 가져온다 — 답을 거기서 입력해야 하므로 세션 화면의
@@ -2638,7 +2657,8 @@ struct ClangNotchContentView: View {
         DoneDropdownView(
             agent: notice.source == .codex ? .codex : .claude,
             projectName: notice.projectName, turn: notice.turn, accent: doneBlue,
-            openTitle: openTitle(notice.source, notice.turn.sessionId)
+            openTitle: openTitle(notice.source, notice.turn.sessionId),
+            openIcon: openIcon(notice.source, notice.turn.sessionId)
         ) {
             // 먼저 접고, 그다음 앱을 전환한다: 둘을 한꺼번에 하면 접힘이 중간에 끊겼다.
             dismissDoneNotice()
@@ -2842,6 +2862,10 @@ struct ClangNotchContentView: View {
     /// 세션이 도는 곳에 따라 "터미널 열기" 또는 "GUI 열기", SSH 호스트의 것은 "확인".
     private func openTitle(_ source: DoneFlash.Source, _ sessionId: String) -> String {
         (sessionDestination(source, sessionId) ?? .terminal).openTitle
+    }
+
+    private func openIcon(_ source: DoneFlash.Source, _ sessionId: String) -> String {
+        (sessionDestination(source, sessionId) ?? .terminal).openIcon
     }
 
     /// SSH 호스트의 질문에 대한 확인: 질문이 사라지고, Claude Code가 함께 띄우는 승인 마크

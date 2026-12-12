@@ -9,6 +9,8 @@ struct SessionAppChecks {
         precondition(SessionAppDestination.codex(originator: "air-plugin:idea", source: "appServer") == .air)
         precondition(SessionAppDestination(bundleIdentifier: "com.jetbrains.intellij") == .intelliJ)
         precondition(SessionAppDestination.intelliJ.isEditor)
+        precondition(SessionAppDestination.terminal.openIcon == "terminal" && SessionAppDestination.ssh.openIcon == "terminal", "Terminal destinations show the terminal icon")
+        precondition(SessionAppDestination.vscode.openIcon == "macwindow" && SessionAppDestination.codex.openIcon == "macwindow", "Apps and editors show a window icon")
         precondition(SessionAppResolver.isAirAgent("/Users/example/Library/Caches/JetBrains/IntelliJIdea2026.2/acp-agents/codex-acp/2.13.0/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex"))
         precondition(!SessionAppResolver.isAirAgent("/opt/homebrew/bin/codex"))
         precondition(SessionAppDestination.codex(originator: "codex_chatgpt_ios_remote", source: "vscode") == .codex)
