@@ -17,6 +17,58 @@ final class HookHTTPServer {
         var reply: HookReply? = nil
     }
 
+    /// 요청 헤더가 허용하는 것. 권한 요청은 도구 입력 전체(Write 의 파일 내용)를 실으므로 본문 한도는
+    /// 넉넉하다: 폭주하는 길이만 막는다.
+    enum HeaderVerdict: Equatable {
+        case accept(route: Route, contentLength: Int)
+        case reject
+    }
+    static let maxHeaderBytes = 64 * 1024
+    static let maxBodyBytes = 32 * 1024 * 1024
+
+    /// 훅 curl 은 Origin 을 보내지 않고 Host 에 루프백을 적는다. 브라우저 페이지는 늘 Origin 을 보내고,
+    /// DNS 리바인딩 페이지는 자기 호스트 이름을 적으므로 둘 다 거부한다(업스트림 a551d64).
+    static func verdict(forHeader header: String) -> HeaderVerdict {
+        let lines = header.split(separator: "\r\n", omittingEmptySubsequences: false)
+        guard let requestLine = lines.first else { return .reject }
+        let parts = requestLine.split(separator: " ")
+        // curl 은 POST 만 보낸다. GET 은 페이지의 <img> 나 링크가 보내는 것이다.
+        guard parts.first == "POST" else { return .reject }
+        let route = parts.count >= 2 ? route(for: String(parts[1])) : .other
+        var contentLength = 0
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let name = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            switch name {
+            case "content-length":
+                guard let length = Int(value), (0...maxBodyBytes).contains(length) else { return .reject }
+                contentLength = length
+            case "origin":
+                return .reject
+            case "host":
+                let hostName = value.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
+                guard ["127.0.0.1", "localhost"].contains(hostName.lowercased()) else { return .reject }
+            default:
+                break
+            }
+        }
+        return .accept(route: route, contentLength: contentLength)
+    }
+
+    private static func route(for path: String) -> Route {
+        if path.hasSuffix("/claude-hook") {
+            return .claudeHook
+        }
+        if path.hasSuffix("/permission-hook") {
+            return .permissionHook
+        }
+        if path.hasSuffix("/next-step-hook") {
+            return .nextStepHook
+        }
+        return .other
+    }
+
     var onRequest: ((Request) -> Void)?
     var onError: ((String) -> Void)?
 
@@ -69,6 +121,8 @@ private final class HTTPConnectionHandler {
     private var contentLength: Int = 0
     private var route: HookHTTPServer.Route = .other
     private var didFinish = false
+    /// 거부 응답이 나가는 중이다: 이 연결의 이후 바이트는 무시한다.
+    private var refused = false
     private var heldReply: HookReply?
 
     init(
@@ -112,10 +166,21 @@ private final class HTTPConnectionHandler {
     }
 
     private func processBuffer() {
+        guard !didFinish, !refused else { return }
         if !headerParsed {
-            guard let headerRange = buffer.range(of: Data("\r\n\r\n".utf8)) else { return }
+            guard let headerRange = buffer.range(of: Data("\r\n\r\n".utf8)) else {
+                if buffer.count > HookHTTPServer.maxHeaderBytes { refuse(status: 431) }
+                return
+            }
             let headerData = buffer.subdata(in: 0..<headerRange.lowerBound)
-            parseHeaders(headerData)
+            guard case .accept(let route, let contentLength) =
+                    HookHTTPServer.verdict(forHeader: String(decoding: headerData, as: UTF8.self)) else {
+                // 거부된 권한 요청에는 결정이 가지 않으므로 에이전트가 자기 프롬프트로 묻는다.
+                refuse(status: 403)
+                return
+            }
+            self.route = route
+            self.contentLength = contentLength
             buffer.removeSubrange(0..<headerRange.upperBound)
             headerParsed = true
         }
@@ -145,23 +210,10 @@ private final class HTTPConnectionHandler {
         onComplete(self)
     }
 
-    private func parseHeaders(_ data: Data) {
-        let headerString = String(decoding: data, as: UTF8.self)
-        let lines = headerString.split(separator: "\r\n", omittingEmptySubsequences: false)
-        guard let requestLine = lines.first else { return }
-
-        let parts = requestLine.split(separator: " ")
-        if parts.count >= 2 {
-            route = Self.route(for: String(parts[1]))
-        }
-
-        for line in lines.dropFirst() {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.lowercased().hasPrefix("content-length:") {
-                let value = trimmed.split(separator: ":").dropFirst().joined(separator: ":").trimmingCharacters(in: .whitespaces)
-                contentLength = Int(value) ?? 0
-            }
-        }
+    private func refuse(status: Int) {
+        refused = true
+        buffer.removeAll()
+        sendResponseAndFinish(status: status)
     }
 
     private func sendResponseAndFinish(status: Int, body: Data? = nil) {
@@ -178,19 +230,6 @@ private final class HTTPConnectionHandler {
             }
             self?.finish()
         })
-    }
-
-    private static func route(for path: String) -> HookHTTPServer.Route {
-        if path.hasSuffix("/claude-hook") {
-            return .claudeHook
-        }
-        if path.hasSuffix("/permission-hook") {
-            return .permissionHook
-        }
-        if path.hasSuffix("/next-step-hook") {
-            return .nextStepHook
-        }
-        return .other
     }
 }
 

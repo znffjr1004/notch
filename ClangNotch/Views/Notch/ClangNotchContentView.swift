@@ -65,6 +65,11 @@ struct ClangNotchContentView: View {
     /// 질문 드롭다운이나 다음 단계 드롭다운의 닫기 알약이 열려 있다. 드롭다운이 들어올 때
     /// 지우고 나갈 때는 지우지 않아서, 접혀 사라지는 드롭다운은 계속 캡슐을 보여 준다.
     @State private var questionDismissOpen = false
+    @ObservedObject private var chatQuestionCenter = ChatQuestionCenter.shared
+    /// 확인 필요 드롭다운의 X 캡슐이 "지우기"로 펼쳐졌는지.
+    @State private var chatQuestionDismissOpen = false
+    /// 질문 드롭다운이 지금 보여 주는 질문(한 번에 하나씩). 날개 헤더의 "질문 n/m" 이 쓴다.
+    @State private var questionStep = 0
     @State private var codexInputRequest: CodexInputRequest?
     @State private var claudeInputRequest: ClaudeInputRequest?
     /// 방금 정상적으로 끝난 Claude나 Codex의 턴. 닫힌 윙이 3s 동안 Done을 보여 준다.
@@ -76,12 +81,18 @@ struct ClangNotchContentView: View {
     @State private var showPermissionNotice = false
     /// 화면에 있는 요청으로, 드롭다운이 접히는 동안에도 계속 보여 주기 위해 보관한다.
     @State private var shownPermission: PermissionRequestItem?
+    /// 전체 보기를 누른 권한 요청.
+    @State private var expandedPermission: UUID?
+    /// 노치 아래 매달린 탭 독의 크기: 클릭 영역(`updateInteractiveRegion`)에 쓴다.
+    @State private var detachedDockSize = CGSize.zero
     /// 세션 줄에서 열어 세션 화면이 보여 주는 세션.
     @State private var sessionDetail: SessionDetailTarget?
     @State private var doneNotice: DoneNotice?
     @State private var doneNoticeTask: Task<Void, Never>?
     /// 다른 드롭다운이 노치를 쥐고 있는 동안 도착한 종료로, 그 드롭다운이 사라지면 보여 준다.
     @State private var pendingDoneNotice: DoneNotice?
+    /// clear 가 아직 안 돈 `foldPeek`: 닫힌 뒤 다시 보기는 노치를 그쪽에 맡긴다.
+    @State private var foldingPeek = false
     @State private var tetherPlaceName: String?
     @State private var tetherNoticeTask: Task<Void, Never>?
     @State private var closedJellyScaleX: CGFloat = 1
@@ -144,7 +155,9 @@ struct ClangNotchContentView: View {
     private struct DoneNotice: Equatable {
         let source: DoneFlash.Source
         let turn: CompletedTurn
-        let projectName: String
+        let projectName: SessionLabel
+        /// 턴이 채팅으로 묻는 질문으로 끝났다: 완료 대신 확인 필요 드롭다운이고, 저절로 접히지 않는다.
+        var question: ChatQuestionCenter.Item? = nil
         let at = Date()
     }
 
@@ -232,6 +245,11 @@ struct ClangNotchContentView: View {
     /// 키보드가 아직 막혀 있는데 잠금 해제 컨트롤이 사라지면 안 된다.
     private var hasKeyboardLock: Bool { settings.enableKeyboardLock || keyboardLockManager.isLocked }
 
+    /// 리퀴드 글래스: 열린 노치와 드롭다운만, 닫힌 노치나 그 날개는 아니다.
+    private var surfaceIsGlass: Bool {
+        settings.notchLiquidGlass && NotchGlass.available && notchVM.notchState != .closed
+    }
+
     /// 패널에서 접으면 물리적 노치에 내려앉을 때까지 표면을 검게 두었다가 한 프레임에 내린다 —
     /// 이미 카메라 하우징 아래에 있어서 퇴장 효과가 없다.
     private var notchBackground: Color {
@@ -249,9 +267,18 @@ struct ClangNotchContentView: View {
             || !claudeCodeManager.sessionsNeedingPermission.isEmpty
             || !claudeCodeManager.sessionsAwaitingInput.isEmpty
             || (settings.showSourceCodex && !codexManager.pendingInputRequests.isEmpty)
+            // 채팅 질문은 훅 질문과 달리 세션을 기다림 상태로 두지 않는다: 이것 없이는 활동 유예 뒤 배경이
+            // 투명해지고 질문 날개만 남는다.
+            || hasChatQuestions
             || batteryManager.closedNotchLowBattery != nil
             || doneFlash != nil
             || nowPlayingMonitor.isShowing
+    }
+
+    /// 에이전트 없이 닫힌 노치에 나와 있는 날개: 음악, 테더링, 배터리 부족.
+    private var wingsOut: Bool {
+        nowPlayingMonitor.isShowing || tetherMonitor.activePlaceName != nil
+            || batteryManager.closedNotchLowBattery != nil
     }
 
     private var notchActive: Bool {
@@ -495,11 +522,20 @@ struct ClangNotchContentView: View {
                 // 각진 모서리가 보였다.
                 ZStack {
                     notchBackground
+                        .opacity(surfaceIsGlass ? 0 : 1)
                     // 고른 색은 어디서나 평평하고, 원래의 어두운 모습만
                     // 열린 노치의 검정에서 슬레이트로 가는 페이드를 갖는다.
                     if theme.surface == nil {
                         LinearGradient(colors: [.black, NotchPalette.background], startPoint: .top, endPoint: .bottom)
-                            .opacity(notchVM.notchState == .open ? 1 : 0)
+                            .opacity(notchVM.notchState == .open && !surfaceIsGlass ? 1 : 0)
+                    }
+                    // 닫혀 있는 동안에는 유리와 함께 트리에서 빠진다.
+                    if surfaceIsGlass {
+                        NotchGlassSurface(color: theme.surface ?? .black,
+                                          shape: NotchShape(topCornerRadius: topCornerRadius, bottomCornerRadius: bottomCornerRadius),
+                                          clarity: settings.notchGlassClarity, topBand: settings.notchGlassTopBand,
+                                          raisedTop: NotchGlass.raisedTop)
+                            .transition(.opacity)
                     }
                 }
                 .frame(width: notchSurfaceSize.width, height: notchSurfaceSize.height)
@@ -517,6 +553,14 @@ struct ClangNotchContentView: View {
                 if settings.wingOpenHint {
                     WingOpenHint(notchHeight: notchVM.closedNotchSize.height, shown: !wingFade.isSolid,
                                  surface: theme.surface ?? .black)
+                }
+            }
+            .overlay(alignment: .top) {
+                if dockDetached {
+                    modeSwitcher
+                        .onGeometryChange(for: CGSize.self) { $0.size } action: { detachedDockSize = $0 }
+                        .padding(.top, notchSurfaceSize.height + Self.detachedDockGap)
+                        .transition(.opacity)
                 }
             }
             .overlay(alignment: .top) {
@@ -561,6 +605,24 @@ struct ClangNotchContentView: View {
 
     private var notchChangesA: some View {
         notchVisual
+                .onChange(of: chatQuestionSyncKey) { _, key in
+                    chatQuestionCenter.sync(claudeActive: key.claudeActive, claudeListed: key.claudeListed,
+                                            claudeHookSessions: key.claudeHookSessions,
+                                            codexActive: key.codexActive, codexListed: key.codexListed,
+                                            codexHookSessions: key.codexHookSessions)
+                }
+                .onChange(of: settings.detectChatQuestions) { _, on in
+                    if !on { chatQuestionCenter.clearAll() }
+                }
+                .onChange(of: chatQuestionCenter.items) { _, items in
+                    // 답을 받았거나(세션이 다시 일함) 지운 질문의 드롭다운은 걷는다.
+                    if let pending = pendingDoneNotice?.question, !items.contains(where: { $0.id == pending.id }) {
+                        pendingDoneNotice = nil
+                    }
+                    if let shown = doneNotice?.question, !items.contains(where: { $0.id == shown.id }) {
+                        dismissDoneNotice()
+                    }
+                }
                 .onChange(of: notchVM.notchState) { _, newState in
                     if newState != .closed {
                         resetClosedJellyReveal()
@@ -578,6 +640,11 @@ struct ClangNotchContentView: View {
                 .onChange(of: settings.wingStepAside) { _, _ in
                     updateInteractiveRegion()
                 }
+                .onChange(of: settings.showSourceClaudeCode) { _, _ in
+                    claudeCodeManager.syncHooks()
+                }
+                .onChange(of: dockDetached) { updateInteractiveRegion() }
+                .onChange(of: detachedDockSize) { updateInteractiveRegion() }
                 .onChange(of: settings.showSourceCodex) { _, enabled in
                     codexManager.setTrackingEnabled(enabled)
                 }
@@ -608,14 +675,16 @@ struct ClangNotchContentView: View {
                 }
             }
             .onChange(of: notchVM.notchState) { _, state in
-                // 패널이 열려 있는 동안 도착한 요청은 닫히면 내려온다.
-                // 속도 알림처럼 닫힘 애니메이션이 끝나기를 기다려서 둘이 부딪치지 않게 한다.
+                // 패널이 열려 있는 동안 도착한 요청이나 차례를 기다린 Done 은 닫히면 내려온다.
+                // 속도 알림처럼 닫힘 애니메이션이 끝나기를 기다려서 둘이 부딪치지 않게 한다. 아직 접히는 중인
+                // 드롭다운은 스스로 다시 확인한다(업스트림 b074543).
                 if state == .closed { sessionDetail = nil }
-                guard state == .closed, !permissionCenter.queue.isEmpty else { return }
+                guard state == .closed else { return }
                 Task {
                     try? await Task.sleep(for: .milliseconds(400))
-                    guard notchVM.notchState == .closed else { return }
-                    handlePermissionQueue(permissionCenter.queue)
+                    guard notchVM.notchState == .closed, !foldingPeek,
+                          !permissionCenter.queue.isEmpty || pendingDoneNotice != nil else { return }
+                    restorePeek()
                 }
             }
     }
@@ -626,7 +695,8 @@ struct ClangNotchContentView: View {
                 .onChange(of: hasLiveAgentActivity) { wasActive, isActive in
                     if !wasActive && isActive {
                         cancelClosedJellyDismiss()
-                        triggerClosedJellyReveal()
+                        // 이미 나와 있는 날개는 에이전트 날개로 넓어진다: 표면을 다시 튀어나오게 하면 날개가 먼저 닫혔다(업스트림 4bc7ed9).
+                        if !wingsOut { triggerClosedJellyReveal() }
                     } else if !isActive {
                         resetClosedJellyReveal()
                     }
@@ -722,8 +792,12 @@ struct ClangNotchContentView: View {
         .padding(.bottom, isExpanded ? 8 : closedNotchGlowPadding)
         .frame(maxWidth: windowSize.width, maxHeight: windowSize.height, alignment: .top)
         .compositingGroup()
+        .environment(\.notchGlass, surfaceIsGlass)
+        .environment(\.notchGlassMaterial, NotchGlassMaterial(rawValue: settings.notchGlassMaterial) ?? .frosted)
         .environment(\.colorScheme, notchScheme)
         .preferredColorScheme(notchScheme)
+        // 노치 안 스크롤 뷰는 스크롤바를 그리지 않는다. 마우스가 연결되면 넓은 스크롤바가 내용을 가렸다.
+        .scrollIndicators(.never)
         // ⌘1–⌘7은 n번째 보이는 탭을 고르지만 열려 있을 때만이다: 이를 공급하는 탭은
         // 열 때 만들어지고 닫을 때 해체되므로 그 외에는 아무것도 가로채지 않는다.
         .onChange(of: notchVM.notchState) { _, state in
@@ -826,6 +900,8 @@ struct ClangNotchContentView: View {
             // 헤더 - 항상 보인다
             notchHeader
                 .frame(height: headerHeight)
+                // 본문 위에: 닫기 알약이 헤더에서 본문 위로 매달린다(업스트림 1155f68).
+                .zIndex(1)
 
             // 펼친 콘텐츠
             if notchVM.notchState == .open {
@@ -897,17 +973,20 @@ struct ClangNotchContentView: View {
         _ = hatClock
         let now = Date()
         let selected = claudeCodeManager.selectedSession?.id
-        return claudeCodeManager.availableSessions
+        let working = claudeCodeManager.availableSessions
             .filter { !claudeCodeManager.isHidden($0.id) }
             .compactMap { session in claudeCodeManager.sessionStates[session.id].map { (id: session.id, state: $0) } }
             .filter { $0.state.isActive }
+        let sessions: [ClaudeIconHat?] = working
             .sorted { a, b in
                 if (a.id == selected) != (b.id == selected) { return a.id == selected }
                 let (x, y) = (a.state.turnStartTime ?? .distantPast, b.state.turnStartTime ?? .distantPast)
                 return x != y ? x < y : a.id < b.id
             }
-            .prefix(ClosedAgentIconStack.maxIcons)
             .map { ClaudeIconHat.wearing($0.state, now: now) }
+        // 서브에이전트 복사본은 세션 아이콘 뒤에 오고 프로펠러 모자를 쓴다(업스트림 d72352e).
+        let subagents = working.reduce(0) { $0 + $1.state.subagents.count }
+        return Array((sessions + Array(repeating: .propeller, count: subagents)).prefix(ClosedAgentIconStack.maxIcons))
     }
 
     private var claudeHardhatDue: Date? {
@@ -926,6 +1005,10 @@ struct ClangNotchContentView: View {
             ?? visibleClaudeStates.compactMap { $0.activeTools.first }.first
             // 서브에이전트만 기다리는 세션은 그중 하나가 실행하는 것을 보여 준다.
             ?? visibleClaudeStates.compactMap { $0.subagents.compactMap(\.tool).first }.first
+            // 끝난 턴이 백그라운드 셸만 기다리는 세션은 "Shell"/"Monitor"와 그 셸이 돈 시간.
+            ?? (settings.showClaudeBackgroundShells
+                ? visibleClaudeStates.first { $0.shellWaitSince != nil && $0.turnStartTime == nil }?.backgroundShells.first?.asTool
+                : nil)
         // 최근 완료된 Claude 도구(지난 5초 이내).
         // 세션이 아직 활성일 때만 — 활동이 끝나면 notchActive가 false(투명 배경)가 되므로
         // 여기서 윙을 그리면 바탕화면 위에 잔상이 남는다.
@@ -960,6 +1043,11 @@ struct ClangNotchContentView: View {
         // "작업 중 N"은 여전히 센다). 윙 아이콘은 세션이 하나 늘 때마다 뒤에 지그재그 복사본이 하나 붙는다.
         let claudeWorkingCount = claudeCodeManager.availableSessions
             .filter { claudeCodeManager.sessionStates[$0.id]?.isActive == true && !claudeCodeManager.isHidden($0.id) }.count
+        // 작업 중인 서브에이전트도 세션처럼 Claude 아이콘 복사본을 하나씩 받는다: 모자(실험 기능)만 그것을 알렸다
+        // (업스트림 d72352e).
+        let claudeIconCount = claudeWorkingCount + claudeCodeManager.availableSessions
+            .filter { !claudeCodeManager.isHidden($0.id) }
+            .reduce(0) { $0 + (claudeCodeManager.sessionStates[$1.id].map { $0.isActive ? $0.subagents.count : 0 } ?? 0) }
         let codexWorkingCount = codexManager.availableSessions
             .filter { codexManager.sessionStates[$0.id]?.isActive == true }.count
         let thinkingModelName: String? = {
@@ -975,8 +1063,8 @@ struct ClangNotchContentView: View {
             codexActive: settings.showSourceCodex && codexManager.hasAnySessionActivity,
             claudeRealActivity: claudeHasRealActivity,
             codexRealActivity: codexHasRealActivity,
-            claudeQuestionWait: settings.showSourceClaudeCode && !claudeCodeManager.pendingInputRequests.isEmpty,
-            codexQuestionWait: settings.showSourceCodex && !codexManager.pendingInputRequests.isEmpty,
+            claudeQuestionWait: settings.showSourceClaudeCode && (!claudeCodeManager.pendingInputRequests.isEmpty || claudeHasChatQuestion),
+            codexQuestionWait: settings.showSourceCodex && (!codexManager.pendingInputRequests.isEmpty || codexHasChatQuestion),
             permissionNeeded: settings.showPermissionIndicator
                 && (!claudeCodeManager.sessionsNeedingPermission.isEmpty || !codexManager.pendingInputRequests.isEmpty),
             // 시스템 전체의 키보드 차단은 아무것도 열지 않고도 보여야 한다.
@@ -991,7 +1079,7 @@ struct ClangNotchContentView: View {
             codexToolRunningNow: codexActiveTool != nil,
             thinkingModel: thinkingModelName,
             displayedLabel: closedDisplayedLabel,
-            claudeWorking: claudeWorkingCount,
+            claudeWorking: claudeIconCount,
             codexWorking: codexWorkingCount,
             tetherPlace: tetherMonitor.activePlaceName,
             tetherConnected: tetherMonitor.connectedLabel,
@@ -1071,8 +1159,9 @@ struct ClangNotchContentView: View {
                                     .resizable()
                                     .frame(width: 12, height: 12)
                                     .overlay {
-                                        if settings.experimentalClaudeIconHats { ClaudeIconHatView(hat: .crown) }
+                                        if settings.experimentalClaudeIconHats { ClaudeIconHatView(hat: .crown, cutsOut: true) }
                                     }
+                                    .compositingGroup()
                             } else {
                                 Image("ChatGPTIcon")
                                     .resizable()
@@ -1089,7 +1178,7 @@ struct ClangNotchContentView: View {
                             let indicatorColor = plan.isCodexActive ? codexIndicatorColor : claudeGlowColor
                             let isActive = plan.isCodexActive || plan.isClaudeActive
                             if plan.showsClaudeIcon {
-                                claudeWingIcons(count: claudeWorkingCount, spreadsLeading: true, glowColor: indicatorColor)
+                                claudeWingIcons(count: claudeIconCount, spreadsLeading: true, glowColor: indicatorColor)
                                     .matchedGeometryEffect(id: "claudeWingIcon", in: wingIconNamespace)
                             } else if plan.showsCodexIcon {
                                 ClosedAgentIconStack(agent: .codex, count: codexWorkingCount,
@@ -1164,7 +1253,7 @@ struct ClangNotchContentView: View {
                                     foregroundOpacity: currentClaudeTool != nil ? 0.85 : 0.7,
                                     glowColor: claudeGlowColor
                                 )
-                                claudeWingIcons(count: claudeWorkingCount, spreadsLeading: false, glowColor: claudeGlowColor)
+                                claudeWingIcons(count: claudeIconCount, spreadsLeading: false, glowColor: claudeGlowColor)
                                     // 왼쪽 윙의 Claude 아이콘과 같은 id: Codex가 합류하면
                                     // Claude의 아이콘이 튀지 않고 노치를 가로질러 미끄러진다.
                                     .matchedGeometryEffect(id: "claudeWingIcon", in: wingIconNamespace)
@@ -1406,14 +1495,12 @@ struct ClangNotchContentView: View {
     }
 
     private var expandedContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if visibleModes.count > 1 { modeSwitcher }
-            selectedModeContent
-                .id(activeMode)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .transition(modeContentTransition)
-        }
-        .padding(.top, 8)
+        // 탭 독은 노치 아래에 매달리므로(`dockDetached`) 노치 안은 탭 내용만 차지한다.
+        selectedModeContent
+            .id(activeMode)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .transition(modeContentTransition)
+            .padding(.top, 8)
     }
 
     @ViewBuilder
@@ -1439,31 +1526,36 @@ struct ClangNotchContentView: View {
         }
     }
 
-    /// 칩이 들어가면 가운데 정렬하고, 안 들어갈 때만 옆으로 스크롤한다.
+    /// 노치 아래 매달린 탭 독: 캡슐 하나에 탭이 아이콘·이름으로 늘어서고, 고른 탭은 잉크 캡슐(업스트림 ab31232).
     private var modeSwitcher: some View {
-        ViewThatFits(in: .horizontal) {
-            modeChips(matchID: "selectedChip-fit")
-                .frame(maxWidth: .infinity)
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    modeChips(matchID: "selectedChip-scroll")
-                }
-                .onAppear { proxy.scrollTo(activeMode, anchor: .center) }
-                .onChange(of: activeMode) { _, mode in
-                    withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(mode, anchor: .center) }
+        modeChips(matchID: "selectedChip-dock")
+            .padding(4)
+            .notchPiece(Capsule(), fill: NotchPalette.ink.opacity(0.1))
+            .background {
+                if !surfaceIsGlass {
+                    Capsule().fill(theme.surface ?? .black)
+                } else {
+                    // 노치 밖에는 뒤에 깔린 유리가 없으므로 노치의 유리를 따로 입는다.
+                    NotchGlassSurface(color: theme.surface ?? .black, shape: Capsule(),
+                                      clarity: settings.notchGlassClarity, topBand: false)
                 }
             }
-        }
-        .fixedSize(horizontal: false, vertical: true)
+            .overlay(Capsule().strokeBorder(NotchPalette.ink.opacity(0.1), lineWidth: 1))
+            .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
+            .fixedSize()
     }
+
+    /// 탭 독이 열린 노치 아래로 떨어진 거리.
+    static let detachedDockGap: CGFloat = 8
+    /// 노치가 다 열린 뒤에만: 일찍 넣으면 자라는 가장자리보다 먼저 제자리에 서 있었다.
+    private var dockDetached: Bool { notchVM.notchState == .open && notchVM.isOpenSettled && visibleModes.count > 1 }
 
     @Namespace private var chipNamespace
     /// 왼쪽과 오른쪽 윙의 Claude 아이콘을 묶어서 둘 사이를 옮겨 다니게 한다.
     @Namespace private var wingIconNamespace
 
-    /// 두 가지가 동시에 측정되는 경우를 대비해 각 `ViewThatFits` 분기는 자기 캡슐 id를 갖는다.
     private func modeChips(matchID: String) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(visibleModes) { mode in
                 NotchNavigationButton(mode: mode, selected: activeMode == mode,
                                       needsAttention: mode == .ai && attentionCount > 0,
@@ -1481,6 +1573,52 @@ struct ClangNotchContentView: View {
         (settings.showSourceClaudeCode ? claudeCodeManager.sessionsNeedingPermission.count : 0)
             + (settings.showSourceClaudeCode ? claudeCodeManager.sessionsAwaitingInput.count : 0)
             + (settings.showSourceCodex ? codexManager.pendingInputRequests.count : 0)
+            + chatQuestions.count
+    }
+
+    /// 보이는 에이전트의, 채팅으로 물은 질문들(최신이 먼저).
+    private var chatQuestions: [ChatQuestionCenter.Item] {
+        guard settings.detectChatQuestions else { return [] }
+        return chatQuestionCenter.items.filter { $0.agent == .codex ? settings.showSourceCodex : settings.showSourceClaudeCode }
+    }
+
+    private var hasChatQuestions: Bool { !chatQuestions.isEmpty }
+    private var claudeHasChatQuestion: Bool { chatQuestions.contains { $0.agent == .claude } }
+    private var codexHasChatQuestion: Bool { chatQuestions.contains { $0.agent == .codex } }
+
+    private func chatAccent(_ agent: PermissionRequestItem.Agent) -> Color {
+        agent == .codex ? codexGlowColor : claudeGlowColor
+    }
+
+    private func chatSource(_ item: ChatQuestionCenter.Item) -> DoneFlash.Source {
+        item.agent == .codex ? .codex : .claude
+    }
+
+    /// `ChatQuestionCenter.sync` 의 입력: 바뀔 때만 센터를 맞춘다.
+    private struct ChatQuestionSyncKey: Equatable {
+        let claudeActive: Set<String>, claudeListed: Set<String>, claudeHookSessions: Set<String>
+        let codexActive: Set<String>, codexListed: Set<String>, codexHookSessions: Set<String>
+    }
+
+    private var chatQuestionSyncKey: ChatQuestionSyncKey {
+        let claude = claudeCodeManager.sessionStates, codex = codexManager.sessionStates
+        return ChatQuestionSyncKey(
+            claudeActive: Set(claude.filter { $0.value.isActive }.map(\.key)),
+            claudeListed: Set(claudeCodeManager.availableSessions.map(\.id)),
+            claudeHookSessions: Set(claude.filter { !$0.value.pendingInputRequests.isEmpty || $0.value.stagedWrapUp != nil }.map(\.key)),
+            codexActive: Set(codex.filter { $0.value.isActive }.map(\.key)),
+            codexListed: Set(codexManager.availableSessions.map(\.id)),
+            codexHookSessions: Set(codex.filter { $0.value.pendingInputRequest != nil }.map(\.key)))
+    }
+
+    /// 채팅 질문의 세션으로 간다. 질문은 그 세션이 다시 일하기 시작하면(답을 받으면) 사라진다.
+    private func goToChatQuestionSession(_ item: ChatQuestionCenter.Item) {
+        let src = chatSource(item)
+        if acknowledgesOnly(src, item.sessionId) {
+            chatQuestionCenter.dismiss(id: item.id)
+        } else {
+            focusSession(src, item.sessionId)
+        }
     }
 
     /// ⌃⌥⌘J의 정지 지점(`WaitingSessionHotKey.stops`). 질문은 다음 단계 박스가 아닌 진짜 질문이다.
@@ -1540,12 +1678,10 @@ struct ClangNotchContentView: View {
             let glow = overviewGlow
             HStack(spacing: 6) {
                 StatusDot(active: overviewHasActivity, color: glow.color, secondary: glow.secondary)
-                Text(!overviewHasActivity ? L("대기 중", "Quiet")
-                     : working > 0 ? L("작업 중 \(working)", "Working \(working)") : L("작업 중", "Working"))
-                    // 글로우가 먼저: 그 그라디언트가 글자에 가장 가깝고 작업 중에는 이긴다.
-                    // 회색은 유휴일 때만 글자에 닿는다(글로우보다 먼저 준 스타일이
-                    // 글로우 색까지 흐리게 했다).
-                    .modifier(glow)
+                // 작업 중에는 글로우가 글자를 밝히고, 회색은 유휴일 때만 글자에 닿는다.
+                SweptText(text: !overviewHasActivity ? L("대기 중", "Quiet")
+                          : working > 0 ? L("작업 중 \(working)", "Working \(working)") : L("작업 중", "Working"),
+                          glow: glow)
                     .foregroundStyle(NotchPalette.ink.opacity(0.55))
             }
             .padding(.horizontal, 10)
@@ -1716,6 +1852,20 @@ struct ClangNotchContentView: View {
                             .id(request.id)
                     }
                 }
+                if let item = chatQuestions.first {
+                    NotchSection(title: item.agent == .codex ? "NEEDS YOU · Codex" : "NEEDS YOU · Claude",
+                                 rail: chatAccent(item.agent), onDismiss: { chatQuestionCenter.dismiss(id: item.id) }) {
+                        ChatQuestionCardView(item: item, projectName: sessionLabel(chatSource(item), item.sessionId),
+                                             accent: chatAccent(item.agent),
+                                             openTitle: openTitle(chatSource(item), item.sessionId),
+                                             openIcon: openIcon(chatSource(item), item.sessionId),
+                                             onOpen: {
+                                                 goToChatQuestionSession(item)
+                                                 notchVM.close()
+                                             })
+                            .id(item.id)
+                    }
+                }
 
 
                 // 바깥쪽 AI 스크롤 뷰가 스크롤을 맡으므로 세션 목록은 모든 행을 그린다.
@@ -1743,16 +1893,49 @@ struct ClangNotchContentView: View {
             .padding(.top, 1)
             .padding(.bottom, 8)
         }
-        .scrollIndicators(.visible)
     }
 
+    /// 드롭다운 첫 줄에서 하드웨어 노치 한쪽 옆의 폭(카메라 옆, 날개 헤더가 쓰는 자리).
+    private var wingSide: CGFloat {
+        (notchVM.notchSize.width - 2 * expandedNotchInset - notchVM.closedNotchSize.width) / 2 - 8
+    }
+
+    /// 드롭다운의 첫 줄, 카메라 양옆(업스트림 1855f27): 무엇인지는 왼쪽에, 닫기는 오른쪽에.
     @ViewBuilder
     private var peekHeader: some View {
         Group {
-            if showPermissionNotice || showQuestionNotice {
+            if showPermissionNotice, let item = permissionCenter.queue.first ?? shownPermission {
+                // X 는 노치에서 닫기만 한다: 하단의 "터미널에서" 와 달리 터미널을 앞으로 가져오지 않는다.
+                PermissionPeekHeader(item: item, position: 1, total: permissionCenter.queue.count,
+                                     accent: agentAccent(item.agent), side: wingSide) {
+                    permissionCenter.decide(item.id, .terminal)
+                }
+            } else if showQuestionNotice {
+                let wrapUp = claudeInputRequest?.isWrapUp == true
+                let count = (codexInputRequest?.questions ?? claudeInputRequest?.questions ?? []).count
+                AskPeekHeader(agent: codexInputRequest == nil ? .claude : .codex,
+                              title: wrapUp ? L("다음 단계", "Next step")
+                                  : count > 1 ? L("질문 \(min(questionStep, count - 1) + 1)/\(count)", "Question \(min(questionStep, count - 1) + 1)/\(count)")
+                                  : L("질문", "Question"),
+                              accent: questionNoticeColor, side: wingSide, dismissOpen: $questionDismissOpen,
+                              scale: wrapUp ? 1 : questionScale,
+                              onDismiss: { dismissQuestionNotice() }, onClear: { clearQuestionNotice() })
+            } else if showPermissionNotice {
                 Color.clear
             } else if let tetherPlaceName {
                 TetherPeekHeader(placeName: tetherPlaceName)
+            } else if let doneNotice, let item = doneNotice.question {
+                AskPeekHeader(agent: item.agent, title: L("확인 필요", "Needs reply"),
+                              accent: chatAccent(item.agent), side: wingSide, dismissOpen: $chatQuestionDismissOpen,
+                              onDismiss: { dismissDoneNotice() },
+                              // 센터에서 지우기만 한다: 드롭다운은 `onChange(of: chatQuestionCenter.items)` 가 한 번 접는다.
+                              // 여기서도 접으면 그 onChange 가 접히는 중(닫힘)에 다시 불러 내용을 바로 비운다.
+                              onClear: { chatQuestionCenter.dismiss(id: item.id) })
+            } else if let doneNotice {
+                DonePeekHeader(agent: doneNotice.source == .codex ? .codex : .claude,
+                               elapsed: doneNotice.turn.elapsed, accent: doneBlue, side: wingSide) {
+                    dismissDoneNotice()
+                }
             } else {
                 Color.clear
             }
@@ -1816,53 +1999,30 @@ struct ClangNotchContentView: View {
     /// 질문 드롭다운의 글자 크기: 확대되면 커져서 늘어난 공간이 읽힌다.
     private var questionScale: CGFloat { questionExpanded ? 1.4 : 1 }
 
+    /// 누가 어디서 물었는지: 물은 세션의 이름과 폴더(업스트림 0d3be00, 완료 드롭다운과 같다), 원격이면 SSH 마크와
+    /// 호스트. "질문"·몇 번째·닫기 알약은 날개 헤더(`AskPeekHeader`)에 있다.
     private var questionHeader: some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(questionNoticeColor)
-                .frame(width: 12 * questionScale, height: 12 * questionScale)
-                .shadow(color: questionNoticeColor.opacity(0.6), radius: 4)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Waiting for Your Answer")
-                    .font(.system(size: 13 * questionScale, weight: .semibold))
-                    .foregroundColor(NotchPalette.ink)
-
-                // 누가 어디서 물었는지를 다음 단계 드롭다운과 완료 드롭다운이 말하는 대로:
-                // 세션 이름과 폴더, 원격이면 SSH 마크와 호스트 뒤에.
-                HStack(spacing: 4) {
-                    Text(codexInputRequest == nil ? L("Claude가 질문했습니다", "Claude asked a question") : L("Codex가 질문했습니다", "Codex asked a question"))
-                    if let origin = askingSessionOrigin {
-                        if let host = origin.host {
-                            Text("·")
-                            // `SessionAppDestination.ssh`'s mark.
-                            Image(systemName: "network")
-                                .font(.system(size: 10 * questionScale, weight: .semibold))
-                            Text(host)
-                        }
-                        if !origin.label.isEmpty {
-                            Text("·")
-                            Text(origin.label)
-                                .truncationMode(.middle)
-                        }
+        HStack(spacing: 6) {
+            if let origin = askingSessionOrigin {
+                SessionLabelText(label: origin.label, size: 15 * questionScale, prominent: true)
+                if let host = origin.host {
+                    // `SessionAppDestination.ssh`'s mark.
+                    HStack(spacing: 3) {
+                        Image(systemName: "network").font(.system(size: 10 * questionScale, weight: .semibold))
+                        Text(host)
                     }
+                    .font(.system(size: 11 * questionScale))
+                    .foregroundColor(NotchPalette.ink.opacity(0.6))
+                    .lineLimit(1)
                 }
-                .font(.system(size: 11 * questionScale))
-                .foregroundColor(NotchPalette.ink.opacity(0.7))
-                .lineLimit(1)
             }
-
-            Spacer()
-
-            // 이동 버튼은 완료 드롭다운처럼 맨 아래에 있다(`QuestionOptionsView`).
-            DismissPill(expanded: $questionDismissOpen, scale: questionScale,
-                        onCollapse: { dismissQuestionNotice() }, onClear: { clearQuestionNotice() })
+            Spacer(minLength: 0)
         }
     }
 
     /// 질문 드롭다운의 질문이 어디서 왔는지: 질문한 세션의 이름과 폴더,
     /// 그리고 SSH 호스트에서 돌고 있으면 그 호스트.
-    private var askingSessionOrigin: (label: String, host: String?)? {
+    private var askingSessionOrigin: (label: SessionLabel, host: String?)? {
         if let request = codexInputRequest,
            let session = codexManager.availableSessions.first(where: {
                codexManager.sessionStates[$0.id]?.pendingInputRequest?.id == request.id
@@ -1907,7 +2067,7 @@ struct ClangNotchContentView: View {
         let sessionId = claudeSessionId(asking: request)
         return WrapUpDropdownView(
             request: request,
-            projectName: sessionId.map { sessionLabel(.claude, $0) } ?? "",
+            projectName: sessionId.map { sessionLabel(.claude, $0) } ?? SessionLabel(title: nil, folder: ""),
             accent: agentAccent(.claude),
             openTitle: askingSessionOpenTitle,
             onOpen: { goToAskingSession() },
@@ -1930,14 +2090,16 @@ struct ClangNotchContentView: View {
     }
 
     private var plainQuestionContent: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             questionHeader
 
             if let request = codexInputRequest {
                 ScrollView(.vertical) {
                     QuestionOptionsView(questions: request.questions, sourceName: "Codex", accentColor: .blue,
                                         onSubmit: codexQuestionAnswer, goTitle: askingSessionOpenTitle,
-                                        onGo: { goToAskingSession() }, scale: questionScale)
+                                        goIcon: askingSessionOpenIcon,
+                                        onGo: { goToAskingSession() }, scale: questionScale,
+                                        onStep: { questionStep = $0 })
                         .id(request.id)
                         .background(ThinScrollers())
                 }
@@ -1945,13 +2107,15 @@ struct ClangNotchContentView: View {
                 ScrollView(.vertical) {
                     QuestionOptionsView(questions: request.questions, sourceName: "Claude", accentColor: .orange,
                                         onSubmit: claudeQuestionAnswer, goTitle: askingSessionOpenTitle,
-                                        onGo: { goToAskingSession() }, scale: questionScale)
+                                        goIcon: askingSessionOpenIcon,
+                                        onGo: { goToAskingSession() }, scale: questionScale,
+                                        onStep: { questionStep = $0 })
                         .id(request.id)
                         .background(ThinScrollers())
                 }
             }
         }
-        .padding(.top, 10)
+        .padding(.top, 4)
     }
 
     /// 질문 드롭다운의 크기 손잡이로, Claude와 Codex 질문에 모두 쓴다. 다음 단계
@@ -1985,15 +2149,17 @@ struct ClangNotchContentView: View {
         var onOpen: (() -> Void)? = nil
         /// 질문 드롭다운: 완료 드롭다운의 이동 버튼(터미널 열기 / GUI 열기)을 오른쪽 아래에 둔다.
         var goTitle: String? = nil
+        var goIcon = "terminal"
         var onGo: (() -> Void)? = nil
         /// 확대된 질문 드롭다운은 모든 것을 이만큼 크게 그린다.
         var scale: CGFloat = 1
+        /// 지금 보이는 질문, 날개 헤더의 "질문 1/2" 용.
+        var onStep: ((Int) -> Void)? = nil
         @State private var picks: [Int: Set<Int>] = [:]
-
-        /// 단일 선택 질문 하나에는 Send가 필요 없다: 탭이 곧 답이다.
-        private var answersOnTap: Bool {
-            questions.count == 1 && questions.first?.multiSelect == false
-        }
+        /// 답할 수 있는 질문은 하나씩 온다(업스트림 1855f27): 고른 것이 잠깐 보인 뒤 다음 질문이 오고,
+        /// ‹ 이전 은 앞의 선택이 표시된 채로 돌아간다.
+        @State private var step = 0
+        @State private var advancing = false
 
         private var canSend: Bool {
             questions.indices.allSatisfy { picks[$0]?.isEmpty == false }
@@ -2001,31 +2167,22 @@ struct ClangNotchContentView: View {
 
         var body: some View {
             VStack(alignment: .leading, spacing: 10 * scale) {
-                ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
-                    VStack(alignment: .leading, spacing: 5 * scale) {
-                        Text(question.multiSelect ? L("\(question.header) · 복수 선택", "\(question.header) · multiple choice") : question.header)
-                            .font(.system(size: 10 * scale, weight: .semibold))
-                            .foregroundColor(accentColor)
-                        Text(question.question)
-                            .font(.system(size: 11 * scale, weight: .medium))
-                            .foregroundColor(NotchPalette.ink)
-                        ForEach(Array(question.options.enumerated()), id: \.offset) { optionIndex, option in
-                            if onSubmit != nil {
-                                optionButton(option, picked: picks[index]?.contains(optionIndex) == true,
-                                             multiSelect: question.multiSelect) {
-                                    pick(optionIndex, in: index, multiSelect: question.multiSelect)
-                                }
-                                .popIn(.rise, delay: Double(min(optionIndex, 6)) * 0.035)
-                            } else {
-                                HStack(alignment: .top, spacing: 5) {
-                                    Circle()
-                                        .fill(NotchPalette.ink.opacity(0.5))
-                                        .frame(width: 4, height: 4)
-                                        .padding(.top, 5)
-                                    optionText(option)
-                                }
-                            }
+                if onSubmit != nil, !questions.isEmpty {
+                    // 모두 배치하고 하나만 보인다: 드롭다운 높이는 가장 큰 질문 기준으로 한 번 재고, 다음 질문이
+                    // 버튼을 밀어내지 못한다. 고른 것이 보인 뒤 바로 바뀐다(교차 페이드는 둘이 잠깐 겹쳐 보였다).
+                    ZStack(alignment: .topLeading) {
+                        ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
+                            questionBlock(question, index: index)
+                                .opacity(index == step ? 1 : 0)
+                                .allowsHitTesting(index == step)
+                                .accessibilityHidden(index != step)
                         }
+                    }
+                } else {
+                    // 읽기만(답은 에이전트에서): 모두, 구분선으로 나눠.
+                    ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
+                        if index > 0 { Rectangle().fill(NotchPalette.ink.opacity(0.1)).frame(height: 1) }
+                        questionBlock(question, index: index)
                     }
                 }
 
@@ -2034,58 +2191,114 @@ struct ClangNotchContentView: View {
                         .font(.system(size: 11 * scale))
                         .foregroundColor(NotchPalette.ink.opacity(0.7))
                 }
-                HStack {
-                    if let onOpen {
-                        Button(action: onOpen) {
-                            Label(openTitle ?? L("\(sourceName)에서 응답", "Answer in \(sourceName)"),
-                                  systemImage: "arrow.up.right.square")
-                                .font(.system(size: 11 * scale, weight: .semibold))
-                                .foregroundColor(accentColor)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(NotchPalette.ink.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    } else if onGo != nil {
-                        // 옆의 이동 버튼이 이동을 하고, 이것은 어디서 답하는지만 말한다.
-                        Text(onSubmit == nil ? L("\(sourceName)에서 응답", "Answer in \(sourceName)")
-                                             : L("다른 답은 \(sourceName)에서", "Other answers in \(sourceName)"))
-                            .font(.system(size: 10 * scale, weight: .medium))
-                            .foregroundColor(NotchPalette.ink.opacity(0.55))
-                    } else {
-                        Label(onSubmit == nil ? L("\(sourceName)에서 응답", "Answer in \(sourceName)")
-                                              : L("다른 답은 \(sourceName)에서", "Other answers in \(sourceName)"),
-                              systemImage: "arrow.up.right.square")
-                            .font(.system(size: 10 * scale, weight: .medium))
-                            .foregroundColor(accentColor.opacity(0.8))
+                footer
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onAppear { onStep?(step) }
+            .onChange(of: step) { _, now in onStep?(now) }
+        }
+
+        /// 질문(0d3be00 의 12.5pt 보통 굵기) 아래 선, 그 아래 선택지.
+        private func questionBlock(_ question: AgentInputQuestion, index: Int) -> some View {
+            VStack(alignment: .leading, spacing: 8 * scale) {
+                VStack(alignment: .leading, spacing: 4 * scale) {
+                    if question.multiSelect || (onSubmit == nil && questions.count > 1) {
+                        Text(question.multiSelect ? L("\(question.header) · 복수 선택", "\(question.header) · multiple choice") : question.header)
+                            .font(.system(size: 10.5 * scale, weight: .semibold))
+                            .foregroundColor(accentColor)
                     }
-                    Spacer(minLength: 0)
-                    if onSubmit != nil, !answersOnTap {
-                        Button(action: submit) {
-                            Text(L("보내기", "Send"))
-                                .font(.system(size: 11 * scale, weight: .semibold))
-                                .foregroundColor(canSend ? .black : NotchPalette.ink.opacity(0.4))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
-                                .background(Capsule().fill(canSend ? accentColor : NotchPalette.ink.opacity(0.08)))
-                                .contentShape(Capsule())
+                    Text(question.question)
+                        .font(.system(size: 12.5 * scale))
+                        .foregroundColor(NotchPalette.ink.opacity(0.8))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Rectangle().fill(NotchPalette.ink.opacity(0.1)).frame(height: 1)
+                VStack(alignment: .leading, spacing: 5 * scale) {
+                    ForEach(Array(question.options.enumerated()), id: \.offset) { optionIndex, option in
+                        if onSubmit != nil {
+                            optionButton(option, picked: picks[index]?.contains(optionIndex) == true,
+                                         multiSelect: question.multiSelect) {
+                                pick(optionIndex, in: index, multiSelect: question.multiSelect)
+                            }
+                            .popIn(.rise, delay: Double(min(optionIndex, 6)) * 0.035)
+                        } else {
+                            HStack(alignment: .top, spacing: 5) {
+                                Circle()
+                                    .fill(NotchPalette.ink.opacity(0.5))
+                                    .frame(width: 4, height: 4)
+                                    .padding(.top, 5)
+                                optionText(option)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(!canSend)
-                    }
-                    if let onGo, let goTitle {
-                        // 완료 드롭다운처럼 채우되, 보내기가 눌러야 할 버튼이면 그렇지 않다.
-                        DropdownButton(title: goTitle, tint: accentColor, filled: onSubmit == nil || answersOnTap,
-                                       scale: scale, action: onGo)
-                            .newHighlight(cornerRadius: 12 * scale, delay: 0.25)
-                            .help(L("질문한 에이전트가 실행 중인 터미널이나 앱으로 이동", "Go to the terminal or app running the agent that asked"))
-                            // 모서리의 크기 손잡이를 비켜서.
-                            .padding(.trailing, onSubmit != nil ? 18 : 0)
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+
+        private var footer: some View {
+            HStack(spacing: 8) {
+                if onSubmit != nil, step > 0 {
+                    Button { step -= 1 } label: {
+                        Label(L("이전", "Back"), systemImage: "chevron.left")
+                            .font(.system(size: 12 * scale, weight: .semibold))
+                            .foregroundColor(NotchPalette.ink.opacity(0.75))
+                            .padding(.horizontal, 10)
+                            .frame(height: 28 * scale)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(NotchPalette.ink.opacity(0.22)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } else if let onOpen {
+                    Button(action: onOpen) {
+                        Label(openTitle ?? L("\(sourceName)에서 응답", "Answer in \(sourceName)"),
+                              systemImage: "arrow.up.right.square")
+                            .font(.system(size: 11 * scale, weight: .semibold))
+                            .foregroundColor(accentColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(NotchPalette.ink.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } else if onGo != nil {
+                    // 옆의 이동 버튼이 이동을 하고, 이것은 어디서 답하는지만 말한다.
+                    Text(onSubmit == nil ? L("\(sourceName)에서 응답", "Answer in \(sourceName)")
+                                         : L("다른 답은 \(sourceName)에서", "Other answers in \(sourceName)"))
+                        .font(.system(size: 11.5 * scale))
+                        .foregroundColor(NotchPalette.ink.opacity(0.4))
+                } else {
+                    Label(onSubmit == nil ? L("\(sourceName)에서 응답", "Answer in \(sourceName)")
+                                          : L("다른 답은 \(sourceName)에서", "Other answers in \(sourceName)"),
+                          systemImage: "arrow.up.right.square")
+                        .font(.system(size: 10 * scale, weight: .medium))
+                        .foregroundColor(accentColor.opacity(0.8))
+                }
+                Spacer(minLength: 0)
+                // 복수 선택 질문은 버튼으로 넘어가고, 마지막 질문의 버튼이 전부 보낸다.
+                if onSubmit != nil, questions.indices.contains(step), questions[step].multiSelect {
+                    let last = step == questions.count - 1
+                    let ready = picks[step]?.isEmpty == false && (!last || canSend)
+                    Button { if last { submit() } else { step += 1 } } label: {
+                        Text(last ? L("보내기", "Send") : L("다음", "Next"))
+                            .font(.system(size: 12 * scale, weight: .semibold))
+                            .foregroundColor(ready ? .black : NotchPalette.ink.opacity(0.4))
+                            .padding(.horizontal, 14)
+                            .frame(height: 28 * scale)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(ready ? accentColor : NotchPalette.ink.opacity(0.08)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!ready)
+                }
+                if let onGo, let goTitle {
+                    PeekBarButton(title: goTitle, icon: goIcon, height: 28 * scale, action: onGo)
+                        .fixedSize()
+                        .newHighlight(cornerRadius: 10, delay: 0.25)
+                        .help(L("질문한 에이전트가 실행 중인 터미널이나 앱으로 이동", "Go to the terminal or app running the agent that asked"))
+                        // 모서리의 크기 손잡이를 비켜서.
+                        .padding(.trailing, onSubmit != nil ? 18 : 0)
+                }
+            }
         }
 
         private func optionText(_ option: AgentInputOption) -> some View {
@@ -2104,20 +2317,32 @@ struct ClangNotchContentView: View {
         private func optionButton(_ option: AgentInputOption, picked: Bool, multiSelect: Bool,
                                   action: @escaping () -> Void) -> some View {
             Button(action: action) {
-                HStack(alignment: .top, spacing: 7 * scale) {
+                HStack(alignment: .center, spacing: 8 * scale) {
                     Image(systemName: multiSelect ? (picked ? "checkmark.square.fill" : "square")
-                                                  : (picked ? "largecircle.fill.circle" : "circle"))
-                        .font(.system(size: 11 * scale))
-                        .foregroundColor(picked ? accentColor : NotchPalette.ink.opacity(0.45))
-                        .padding(.top, 1)
-                    optionText(option)
+                                                  : (picked ? "checkmark.circle.fill" : "circle"))
+                        .font(.system(size: 12 * scale, weight: .medium))
+                        .foregroundColor(picked ? accentColor : NotchPalette.ink.opacity(0.4))
+                    VStack(alignment: .leading, spacing: 2 * scale) {
+                        Text(option.label)
+                            .font(.system(size: 13 * scale, weight: .medium))
+                            .foregroundColor(NotchPalette.ink)
+                        if !option.description.isEmpty {
+                            Text(option.description)
+                                .font(.system(size: 12 * scale))
+                                .foregroundColor(NotchPalette.ink.opacity(0.5))
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 8 * scale)
-                .padding(.vertical, 6 * scale)
-                .background(RoundedRectangle(cornerRadius: 7 * scale, style: .continuous)
-                    .fill(picked ? accentColor.opacity(0.16) : NotchPalette.ink.opacity(0.05)))
-                .contentShape(Rectangle())
+                .padding(.horizontal, 12 * scale)
+                .padding(.vertical, 8 * scale)
+                .notchPiece(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous),
+                            fill: picked ? accentColor.opacity(0.2) : NotchPalette.ink.opacity(0.06),
+                            tint: picked ? accentColor.opacity(0.3) : nil, slab: true)
+                .overlay(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous)
+                    .stroke(picked ? accentColor.opacity(0.7) : .clear, lineWidth: 1.2))
+                .contentShape(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous))
             }
             .buttonStyle(.plain)
         }
@@ -2125,10 +2350,21 @@ struct ClangNotchContentView: View {
         private func pick(_ option: Int, in question: Int, multiSelect: Bool) {
             if multiSelect {
                 picks[question, default: []].formSymmetricDifference([option])
-            } else {
-                picks[question] = [option]
+                return
             }
-            if answersOnTap { submit() }
+            // 첫 선택이 보이는 동안의 두 번째 탭은 아무것도 하지 않는다.
+            guard !advancing else { return }
+            picks[question] = [option]
+            advancing = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                advancing = false
+                if question < questions.count - 1 {
+                    step = question + 1
+                } else {
+                    submit()
+                }
+            }
         }
 
         private func submit() {
@@ -2180,6 +2416,10 @@ struct ClangNotchContentView: View {
                     // 남게 된다.
                     if notchVM.notchState == .open || notchVM.notchState == .peeking {
                         dismissQuestionNotice()
+                        // 커서를 치우면 테더링 드롭다운도 닫는다: 남겨 두면 뒤에서 기다리던 Done 보다
+                        // 먼저 다시 내려올 차례를 가져갔다.
+                        tetherNoticeTask?.cancel()
+                        tetherPlaceName = nil
                         notchVM.close()
                         updateInteractiveRegion()
                     }
@@ -2351,13 +2591,13 @@ struct ClangNotchContentView: View {
 
     private func showInputNotice(questions: [AgentInputQuestion], sourceName: String, accentColor: Color) {
 
-        let content = VStack(spacing: 8) {
+        let content = VStack(spacing: 6) {
             questionHeader
             QuestionOptionsView(questions: questions, sourceName: sourceName, accentColor: accentColor,
                                 onSubmit: sourceName == "Claude" ? claudeQuestionAnswer : codexQuestionAnswer,
                                 goTitle: askingSessionOpenTitle, onGo: {})
         }
-        .padding(.top, 10)
+        .padding(.top, 4)
         .frame(width: openNotchSize.width - expandedNotchInset * 2)
         .fixedSize(horizontal: false, vertical: true)
         let additionalHeight = ceil(NSHostingView(rootView: content).fittingSize.height) + 12
@@ -2375,19 +2615,28 @@ struct ClangNotchContentView: View {
 
     /// 질문 드롭다운의 이동 버튼은 세션의 것처럼 읽힌다: 터미널 열기 또는 GUI 열기.
     private var askingSessionOpenTitle: String {
+        askingSession.map { openTitle($0.source, $0.id) } ?? L("이동", "Go")
+    }
+
+    private var askingSessionOpenIcon: String {
+        askingSession.map { openIcon($0.source, $0.id) } ?? "terminal"
+    }
+
+    /// 지금 드롭다운에 보이는 질문을 한 세션.
+    private var askingSession: (source: DoneFlash.Source, id: String)? {
         if let request = codexInputRequest,
            let session = codexManager.availableSessions.first(where: {
                codexManager.sessionStates[$0.id]?.pendingInputRequest?.id == request.id
            }) {
-            return openTitle(.codex, session.id)
+            return (.codex, session.id)
         }
         if let request = claudeInputRequest,
            let session = claudeCodeManager.sessionsAwaitingInput.first(where: {
                claudeCodeManager.sessionStates[$0.id]?.pendingInputRequests.contains { $0.id == request.id } == true
            }) {
-            return openTitle(.claude, session.id)
+            return (.claude, session.id)
         }
-        return L("이동", "Go")
+        return nil
     }
 
     /// 질문한 세션의 앱이나 터미널을 앞으로 가져온다 — 답을 거기서 입력해야 하므로 세션 화면의
@@ -2426,7 +2675,7 @@ struct ClangNotchContentView: View {
     private func dismissQuestionNotice() {
         showQuestionNotice = false
         questionExpanded = false
-        if notchVM.notchState == .peeking {
+        if notchVM.notchState != .open {
             restorePeek()
         }
     }
@@ -2476,10 +2725,16 @@ struct ClangNotchContentView: View {
         agent == .codex ? codexGlowColor : claudeGlowColor
     }
 
-    private func permissionDropdown(_ item: PermissionRequestItem) -> some View {
+    private func permissionDropdown(_ item: PermissionRequestItem, expanded: Bool? = nil) -> some View {
         PermissionDropdownView(
             item: item, position: 1, total: permissionCenter.queue.count, accent: agentAccent(item.agent),
-            inTerminal: item.sessionId.flatMap { sessionDestination(item.agent == .codex ? .codex : .claude, $0) }?.isTerminal ?? true
+            inTerminal: item.sessionId.flatMap { sessionDestination(item.agent == .codex ? .codex : .claude, $0) }?.isTerminal ?? true,
+            expanded: expanded ?? (expandedPermission == item.id),
+            onExpand: {
+                expandedPermission = item.id
+                notchVM.peek(duration: nil, additionalHeight: peekHeight(for: permissionDropdown(item, expanded: true), width: permissionNotchWidth),
+                             width: permissionNotchWidth)
+            }
         ) { decision in
             permissionCenter.decide(item.id, decision)
             // "In terminal"은 프롬프트가 있을 터미널도 앞으로 가져온다.
@@ -2487,13 +2742,35 @@ struct ClangNotchContentView: View {
                 focusSession(item.agent == .codex ? .codex : .claude, sessionId)
             }
         }
+        // 요청마다 읽지 않은 상태로 시작한다: 큐의 다음 요청이 같은 자리에 그려지면 앞 요청의
+        // `seenEnd`·`shownAt` 을 물려받았다(업스트림 1042ffb).
+        .id(item.id)
     }
 
+    @ViewBuilder
     private func doneDropdown(_ notice: DoneNotice) -> some View {
+        if let item = notice.question {
+            ChatQuestionDropdownView(item: item, projectName: notice.projectName, accent: chatAccent(item.agent),
+                                     openTitle: openTitle(notice.source, notice.turn.sessionId),
+                                     openIcon: openIcon(notice.source, notice.turn.sessionId)) {
+                // 완료처럼 먼저 접고, 그다음 세션으로 간다.
+                dismissDoneNotice()
+                Task {
+                    try? await Task.sleep(for: .seconds(dropdownFoldDuration))
+                    await MainActor.run { goToChatQuestionSession(item) }
+                }
+            }
+        } else {
+            plainDoneDropdown(notice)
+        }
+    }
+
+    private func plainDoneDropdown(_ notice: DoneNotice) -> some View {
         DoneDropdownView(
             agent: notice.source == .codex ? .codex : .claude,
             projectName: notice.projectName, turn: notice.turn, accent: doneBlue,
-            openTitle: openTitle(notice.source, notice.turn.sessionId)
+            openTitle: openTitle(notice.source, notice.turn.sessionId),
+            openIcon: openIcon(notice.source, notice.turn.sessionId)
         ) {
             // 먼저 접고, 그다음 앱을 전환한다: 둘을 한꺼번에 하면 접힘이 중간에 끊겼다.
             dismissDoneNotice()
@@ -2543,7 +2820,8 @@ struct ClangNotchContentView: View {
             }
             showPermissionNotice = false
             shownPermission = nil
-            if notchVM.notchState == .peeking { restorePeek() }
+            // 닫혀 있어도: 그 뒤에 온 질문은 내려올 다른 길이 없다.
+            if notchVM.notchState != .open { restorePeek() }
         }
     }
 
@@ -2555,11 +2833,18 @@ struct ClangNotchContentView: View {
 
     /// 내용이 담긴 채로 드롭다운을 접고, 접혀 들어간 뒤에 그 내용을 지운다.
     /// 먼저 지우면 닫히는 내내 드롭다운이 비어 있게 된다.
+    /// 지운 다음 `restorePeek()`: 접히는 동안 온 알림(또는 접히는 알림에 가려 있던 것)이 내려오지 못하고,
+    /// 지워지는 알림을 위해 다시 내려온 드롭다운이 빈 채로 남는 일을 막는다(업스트림 b074543 모델로 발견).
     private func foldPeek(then clear: @escaping () -> Void) {
+        foldingPeek = true
         notchVM.fold()
         Task {
             try? await Task.sleep(for: .seconds(dropdownFoldDuration))
-            await MainActor.run { clear() }
+            await MainActor.run {
+                clear()
+                foldingPeek = false
+                restorePeek()
+            }
         }
     }
 
@@ -2567,7 +2852,8 @@ struct ClangNotchContentView: View {
     /// 닫는다. 사라지는 모든 알림이 여기를 지나므로, 어느 것도 다른 알림 아래의
     /// 노치를 닫아 버리거나(빈 채로 열려 멈추게) 하지 못한다.
     private func restorePeek() {
-        if showPermissionNotice, !permissionCenter.queue.isEmpty {
+        // showPermissionNotice 가 아니라 큐: 패널이 열려 있는 동안 온 요청은 보인 적이 없다.
+        if !permissionCenter.queue.isEmpty {
             handlePermissionQueue(permissionCenter.queue)
         } else if showQuestionNotice, let request = claudeInputRequest {
             triggerClaudeInputNotice(request)
@@ -2580,7 +2866,9 @@ struct ClangNotchContentView: View {
                          width: permissionNotchWidth)
         } else if let pending = pendingDoneNotice {
             pendingDoneNotice = nil
-            if Date().timeIntervalSince(pending.at) < 60 {
+            // 확인 필요는 아직 답을 기다리면 몇 분 뒤에도 내려온다.
+            if Date().timeIntervalSince(pending.at) < 60
+                || pending.question.map({ q in chatQuestionCenter.items.contains { $0.id == q.id } }) == true {
                 showDoneNotice(pending)
             } else {
                 notchVM.fold()
@@ -2593,8 +2881,18 @@ struct ClangNotchContentView: View {
     /// 종료가 완료 드롭다운을 내린다. 단, 자기 앱이 앞에 있으면(거기서는 윙의 Done으로
     /// 충분하다) 또는 다른 드롭다운이 노치를 쥐고 있으면(차례를 기다린다) 내리지 않는다.
     private func handleCompletedTurn(_ turn: CompletedTurn, _ source: DoneFlash.Source) {
+        // 훅 질문이나 다음 단계 상자가 있는 턴은 질문 드롭다운이 맡는다. 노치가 열려 있어도 센터에는 남긴다
+        // (NEEDS YOU 카드, 날개).
+        let hasHookQuestion: Bool = switch source {
+        case .claude:
+            claudeCodeManager.sessionStates[turn.sessionId].map { !$0.pendingInputRequests.isEmpty || $0.stagedWrapUp != nil } ?? false
+        case .codex:
+            codexManager.sessionStates[turn.sessionId]?.pendingInputRequest != nil
+        }
+        let question = chatQuestionCenter.evaluate(turn: turn, agent: source == .codex ? .codex : .claude,
+                                                   hasExistingHookQuestion: hasHookQuestion)
         guard notchVM.notchState != .open else { return }
-        NotchSounds.playDone(for: turn.sessionId)
+        if question != nil { NotchSounds.playAttention(for: turn.sessionId) } else { NotchSounds.playDone(for: turn.sessionId) }
         if settings.doneHapticsEnabled, !NotchSounds.isMuted(turn.sessionId) {
             TrackpadHaptics.tap(strength: settings.notchHapticStrength)
         }
@@ -2602,23 +2900,33 @@ struct ClangNotchContentView: View {
             showDoneFlash(source, turn: turn)
             return
         }
-        let notice = DoneNotice(source: source, turn: turn, projectName: sessionLabel(source, turn.sessionId))
-        if showPermissionNotice || showQuestionNotice || tetherPlaceName != nil {
-            pendingDoneNotice = notice
+        var notice = DoneNotice(source: source, turn: turn, projectName: sessionLabel(source, turn.sessionId))
+        notice.question = question
+        // 확인 필요가 떠 있으면 새 완료는 그 뒤에서 기다린다. 기다리는 자리의 확인 필요는 평범한 완료에 밀리지 않는다.
+        if showPermissionNotice || showQuestionNotice || tetherPlaceName != nil || doneNotice?.question != nil {
+            if pendingDoneNotice?.question == nil || question != nil { pendingDoneNotice = notice }
         } else {
             showDoneNotice(notice)
         }
     }
 
     private func showDoneNotice(_ notice: DoneNotice) {
+        // 노치가 열린 동안 차례가 온 확인 필요는 내리지 않는다: NEEDS YOU 카드와 날개가 이미 보여 준다.
+        // 내렸다면 보이지 않는 알림으로 남아 뒤의 완료를 막는다(드롭다운 모델이 찾음).
+        if notice.question != nil, notchVM.notchState == .open { return }
+        if notice.question?.id != doneNotice?.question?.id { chatQuestionDismissOpen = false }
         doneFlashTask?.cancel()
         doneFlash = nil
         doneNotice = notice
         resetClosedJellyReveal()
         notchVM.peek(duration: nil, additionalHeight: peekHeight(for: doneDropdown(notice), width: permissionNotchWidth),
                      width: permissionNotchWidth)
-        // 설정 › 노치 › 드롭다운 머무는 시간, 완전히 내려온 때부터.
-        scheduleDoneNoticeDismiss(after: Double(settings.foldSecondsDone) + Self.peekSettleTime)
+        // 설정 › 노치 › 드롭다운 머무는 시간, 완전히 내려온 때부터. 확인 필요는 답이나 X 를 기다린다.
+        if notice.question == nil {
+            scheduleDoneNoticeDismiss(after: Double(settings.foldSecondsDone) + Self.peekSettleTime)
+        } else {
+            doneNoticeTask?.cancel()
+        }
     }
 
     /// 드롭다운이 완전히 내려오는 데 걸리는 시간(`notchOpenSpring`). 머무는 시간은 AirPods 카드처럼
@@ -2642,17 +2950,16 @@ struct ClangNotchContentView: View {
             return
         }
         doneNotice = nil
-        if notchVM.notchState == .peeking { restorePeek() }
+        if notchVM.notchState != .open { restorePeek() }
     }
 
-    /// "세션 이름 · 폴더", 세션에 이름이 없으면 폴더만.
-    private func sessionLabel(_ source: DoneFlash.Source, _ sessionId: String) -> String {
+    /// 세션 이름과 폴더. 이름이 없으면 폴더만 그린다.
+    private func sessionLabel(_ source: DoneFlash.Source, _ sessionId: String) -> SessionLabel {
         let title: String? = switch source {
         case .claude: claudeCodeManager.sessionStates[sessionId]?.title
         case .codex: codexManager.threadNames[sessionId]
         }
-        return [title, projectName(source, sessionId)].compactMap { $0 }.filter { !$0.isEmpty }
-            .joined(separator: " · ")
+        return SessionLabel(title: title, folder: projectName(source, sessionId))
     }
 
     private func projectName(_ source: DoneFlash.Source, _ sessionId: String) -> String {
@@ -2669,9 +2976,7 @@ struct ClangNotchContentView: View {
         switch source {
         case .claude:
             guard let session = claudeCodeManager.availableSessions.first(where: { $0.id == sessionId }) else { return nil }
-            return SessionAppDestination.claude(
-                entrypoint: claudeCodeManager.sessionStates[sessionId]?.entrypoint ?? .unknown,
-                ideName: session.ideName)
+            return claudeCodeManager.appDestination(for: session)
         case .codex:
             guard let session = codexManager.availableSessions.first(where: { $0.id == sessionId }) else { return nil }
             return codexManager.appDestination(for: session)
@@ -2691,6 +2996,10 @@ struct ClangNotchContentView: View {
     /// 세션이 도는 곳에 따라 "터미널 열기" 또는 "GUI 열기", SSH 호스트의 것은 "확인".
     private func openTitle(_ source: DoneFlash.Source, _ sessionId: String) -> String {
         (sessionDestination(source, sessionId) ?? .terminal).openTitle
+    }
+
+    private func openIcon(_ source: DoneFlash.Source, _ sessionId: String) -> String {
+        (sessionDestination(source, sessionId) ?? .terminal).openIcon
     }
 
     /// SSH 호스트의 질문에 대한 확인: 질문이 사라지고, Claude Code가 함께 띄우는 승인 마크
@@ -2793,7 +3102,12 @@ struct ClangNotchContentView: View {
             notchVM.notchSize,
             shape: isExpanded ? NotchShape(topCornerRadius: topCornerRadius,
                                           bottomCornerRadius: bottomCornerRadius) : nil,
-            wingsBeyond: hasWings && settings.wingStepAside ? notchVM.closedNotchSize.width : nil
+            wingsBeyond: hasWings && settings.wingStepAside ? notchVM.closedNotchSize.width : nil,
+            // 독과 노치 사이 틈까지 넣어, 둘 사이를 누른 클릭이 바깥 클릭으로 노치를 닫지 않게 한다.
+            beside: dockDetached
+                ? [CGRect(x: (notchVM.notchSize.width - detachedDockSize.width) / 2, y: notchVM.notchSize.height,
+                          width: detachedDockSize.width, height: Self.detachedDockGap + detachedDockSize.height)]
+                : []
         )
     }
 
@@ -2827,6 +3141,8 @@ struct ClangNotchContentView: View {
     }
 
     private func openSettings() {
+        // 열린 노치가 화면 가운데 뜨는 설정 창 위를 덮지 않게 먼저 접는다.
+        notchVM.close()
         NSApp.sendAction(Selector(("showSettingsWindow")), to: NSApp.delegate, from: nil)
     }
 

@@ -3,9 +3,11 @@ import SwiftUI
 
 /// 노치를 그리는 테두리 없는 투명 창. 보이는 노치보다 훨씬 크며, `UICoordinator`가
 /// `notchInteractiveSize` / `notchInteractiveShape` 밖의 모든 곳에서 클릭을 통과시킨다.
-final class NotchPanel: NSPanel {
+final class NotchPanel: ActiveLookingPanel {
     var notchInteractiveSize = CGSize(width: 250, height: 40)
     var notchInteractiveShape: NotchShape?
+    /// 노치 밖이지만 노치로 치는 자리(탭 독). 노치 상자 좌표: 원점은 왼쪽 위, y 는 아래로.
+    var notchInteractiveBeside: [CGRect] = []
 
     init(contentRect: NSRect) {
         super.init(contentRect: contentRect,

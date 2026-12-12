@@ -587,8 +587,11 @@ enum ClaudeOAuthToken {
     /// 갖고 있으면 CLI는 죽은 것을 쥐게 된다. CLI와 같은 `security add-generic-password -U` 경로로
     /// 쓰면 두 클라이언트가 같은 자격 증명을 유지한다. 원본 blob은 첫 쓰기 전에 한 번 우리 Keychain
     /// 항목에 백업한다.
+    /// 그사이 Claude Code 가 같은 항목을 갱신했을 수 있다: 요청 전과 쓰기 전에 그 토큰을 찾아보고, 더 새 것이면
+    /// 덮어쓰지 않고 그것을 쓴다(업스트림 61bf29a·47a4382).
     fileprivate static func refresh(_ creds: Creds) async -> Creds? {
         guard !creds.refreshToken.isEmpty, !creds.rawJSON.isEmpty else { return nil }
+        if let newer = await newerInKeychain(than: creds) { return newer }
 
         var request = URLRequest(url: tokenURL)
         request.httpMethod = "POST"
@@ -606,7 +609,8 @@ enum ClaudeOAuthToken {
               (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let accessToken = json["access_token"] as? String, !accessToken.isEmpty else {
-            return nil
+            // Claude Code 가 refresh token 을 먼저 썼을 수 있다: 그러면 우리 요청도 실패한다.
+            return await newerInKeychain(than: creds)
         }
 
         let nowMillis = Date().timeIntervalSince1970 * 1000
@@ -623,6 +627,10 @@ enum ClaudeOAuthToken {
             refreshTokenExpiresAt: refreshExpiresAt
         ) else { return nil }
 
+        if let newer = await newerInKeychain(than: creds) {
+            logger.info("Claude Code refreshed the token meanwhile; keeping its token, not writing ours")
+            return newer
+        }
         let original = creds.rawJSON
         let wroteBack = await Task.detached(priority: .utility) { () -> Bool in
             if !KeychainHelper.exists(key: backupKey) {
@@ -645,6 +653,13 @@ enum ClaudeOAuthToken {
             rateLimitTier: creds.rateLimitTier,
             rawJSON: updated
         )
+    }
+
+    /// Claude Code 가 지금 쥔 것: `creds` 와 다른 토큰이고 만료되지 않았을 때만.
+    private static func newerInKeychain(than creds: Creds) async -> Creds? {
+        let current = await Task.detached(priority: .utility) { readFromKeychain() }.value
+        guard let current, current.token != creds.token, !current.isExpired else { return nil }
+        return current
     }
 
     private static func seconds(_ value: Any?) -> Double? {

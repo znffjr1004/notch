@@ -32,6 +32,7 @@ struct ClosedWingPlan {
         var thinkingModel: String?
         /// 날개 레이블이 바뀌는 도중이면 지금 보이는 레이블.
         var displayedLabel = ""
+        /// 날개의 Claude 아이콘 수: 작업 중인 세션과 그 서브에이전트(업스트림 d72352e).
         var claudeWorking = 0
         var codexWorking = 0
         var tetherPlace: String?

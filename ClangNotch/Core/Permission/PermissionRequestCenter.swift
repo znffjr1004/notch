@@ -11,8 +11,10 @@ struct PermissionRequestItem: Identifiable, Equatable {
     let sessionId: String?
     let projectName: String
     let toolName: String
-    /// 묻고 있는 명령, 파일 또는 URL.
-    let detail: String
+    /// 묻고 있는 명령, 파일 또는 URL. 권한 드롭다운이 보여 주는 모양 그대로.
+    let text: PermissionText
+    /// 위험 신호. 하나라도 있으면 노치에서 허용할 수 없다(설정 › 보안 스위치가 켜져 있지 않으면).
+    let risks: [PermissionRisk]
     let receivedAt: Date
     /// Claude가 저장하라고 제안한 규칙, "항상 허용"이 그것을 제시할 수 있도록.
     var canAlwaysAllow = false
@@ -81,6 +83,8 @@ final class PermissionRequestCenter: ObservableObject {
         }
         let transcript = json["transcript_path"] as? String ?? ""
         let agent: PermissionRequestItem.Agent = transcript.contains("/.codex/") ? .codex : .claude
+        // 훅보다 먼저 쓰인 줄을 먼저 적용한다: 세션 상태(활성 도구)가 한 박자 늦지 않게(업스트림 a3d51a4).
+        if agent == .claude { ClaudeCodeManager.shared.catchUp(transcript: transcript) }
         if toolName == Self.questionTool {
             // SSH 호스트의 질문, 그곳 훅 스크립트가 붙들고 있다 (`RemoteClaudeManager`).
             // 그 세션은 PreToolUse 이벤트로 만들어지는데, 이 이벤트는 백그라운드로 전송되므로
@@ -117,12 +121,14 @@ final class PermissionRequestCenter: ObservableObject {
         }
         let cwd = json["cwd"] as? String ?? ""
         let rules = PermissionHooks.alwaysAllowRules(in: json, fromClaude: agent == .claude)
+        let detail = Self.detail(of: json["tool_input"] as? [String: Any] ?? [:], toolName: toolName)
         let item = PermissionRequestItem(
             agent: agent,
             sessionId: sessionId,
             projectName: cwd.isEmpty ? "" : URL(fileURLWithPath: cwd).lastPathComponent,
             toolName: toolName,
-            detail: Self.detail(of: json["tool_input"] as? [String: Any] ?? [:]),
+            text: PermissionText(detail),
+            risks: PermissionRisk.found(in: detail, toolName: toolName),
             receivedAt: Date(),
             canAlwaysAllow: !rules.isEmpty
         )
@@ -229,6 +235,7 @@ final class PermissionRequestCenter: ObservableObject {
             // 상자는 턴의 마지막 메시지보다 먼저 쓰이지만, 트랜스크립트 감시자는
             // 훅보다 한 박자 늦을 수 있다. 상자는 이 훅이 표시해 주기를 기다리고 있었다.
             for _ in 0..<10 {
+                ClaudeCodeManager.shared.catchUp(transcript: transcript)
                 ClaudeCodeManager.shared.showStagedWrapUp(for: sessionId)
                 if Self.nextStepBox(in: sessionId) != nil {
                     self?.holdNextStep(sessionId: sessionId, reply: reply)
@@ -341,22 +348,37 @@ final class PermissionRequestCenter: ObservableObject {
         }
     }
 
-    private static func detail(of input: [String: Any]) -> String {
-        if let command = input["command"] as? String {
+    private static func detail(of input: [String: Any], toolName: String) -> String {
+        // MCP 도구의 필드는 그 서버가 정한 뜻이다: 전부 보여 준다(아래).
+        let builtIn = !toolName.hasPrefix("mcp__")
+        if builtIn, let command = input["command"] as? String {
             // Codex는 apply_patch를 패치 자체로 보낸다; 그 파일 줄이 무엇이 바뀌는지 알려 준다.
-            let files = command.split(separator: "\n").compactMap { line -> String? in
-                for prefix in ["*** Add File: ", "*** Update File: ", "*** Delete File: "] where line.hasPrefix(prefix) {
-                    return URL(fileURLWithPath: String(line.dropFirst(prefix.count))).lastPathComponent
+            // apply_patch 일 때만: 같은 줄을 heredoc 에 담은 Bash 명령이 파일 이름으로 보여 실제로 돌아갈
+            // 것을 숨기지 않게. 전체 경로와 옮길 곳까지 적어 짧은 파일 이름이 다른 경로를 가리지 못하게 한다.
+            var files: [String] = []
+            if toolName == "apply_patch" {
+                for line in command.split(separator: "\n") {
+                    if line.hasPrefix("*** Move to: "), let last = files.popLast() {
+                        files.append("\(last) -> \(line.dropFirst("*** Move to: ".count))")
+                    }
+                    for prefix in ["*** Add File: ", "*** Update File: ", "*** Delete File: "] where line.hasPrefix(prefix) {
+                        files.append(String(line.dropFirst(prefix.count)))
+                    }
                 }
-                return nil
             }
-            if !files.isEmpty { return files.joined(separator: ", ") }
-            return command.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !files.isEmpty { return files.joined(separator: "\n") }
+            return command
         }
-        for key in ["file_path", "notebook_path", "path", "url", "query", "pattern"] {
-            if let value = input[key] as? String { return value }
+        if builtIn {
+            for key in ["file_path", "notebook_path", "path", "url", "query", "pattern"] {
+                if let value = input[key] as? String { return value }
+            }
         }
-        return input.values.compactMap { $0 as? String }.first ?? ""
+        // 그 밖의 도구: 문자열 하나뿐이면 그것, 아니면 입력 전체. 어떤 필드도 안 보인 채 지나가지 않게.
+        if input.count == 1, let only = input.values.first as? String { return only }
+        guard !input.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys, .withoutEscapingSlashes]) else { return "" }
+        return String(decoding: data, as: UTF8.self)
     }
 }
 

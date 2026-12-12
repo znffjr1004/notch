@@ -423,11 +423,15 @@ private struct UnifiedWorkspaceSessionRow: View {
                                 .help(L("끝난 결과를 아직 안 봤습니다", "You haven't looked at this result yet"))
                                 .accessibilityLabel(L("확인 필요", "Not seen yet"))
                         }
-                        if !group.claude.isEmpty {
-                            SourceBadge(label: "Claude", color: .orange, active: claudeActive)
+                        // 출처 배지는 세션이 쓰는 모델 이름("Opus 5.5"): 에이전트는 아이콘과 색이 이미 말한다.
+                        // 응답이 모델을 밝히기 전까지는 에이전트 이름(업스트림 b76fb09).
+                        if let session = group.claude.first {
+                            SourceBadge(label: manager.sessionStates[session.id].flatMap { ModelName.short($0.model) } ?? "Claude",
+                                        color: .orange, active: claudeActive)
                         }
-                        if !group.codex.isEmpty {
-                            SourceBadge(label: "Codex", color: .blue, active: codexActive)
+                        if let session = group.codex.first {
+                            SourceBadge(label: codexManager.sessionStates[session.id].flatMap { ModelName.short($0.model) } ?? "Codex",
+                                        color: .blue, active: codexActive)
                         }
                         if subagentCount > 0 {
                             // 서브에이전트 배지: 이 세션이 서브에이전트를 시작했고 그것들이 작업 중이다.
@@ -563,7 +567,7 @@ private struct UnifiedWorkspaceSessionRow: View {
             return codexManager.appDestination(for: session)
         }
         if let session = group.claude.first {
-            return SessionAppDestination.claude(entrypoint: manager.sessionStates[session.id]?.entrypoint ?? .unknown, ideName: session.ideName)
+            return manager.appDestination(for: session)
         }
         return nil
     }
@@ -618,6 +622,7 @@ private struct UnifiedWorkspaceSessionRow: View {
 /// 어디로 가는 것은 세션의 행이 맡는다.
 private struct SubagentRows: View {
     let subagents: [ClaudeSubagent]
+    @ObservedObject private var settings = AppSettings.shared
     /// Current Tasks 카드가 "+N개 더" 앞에 나열하는 만큼.
     private let limit = 4
 
@@ -637,6 +642,12 @@ private struct SubagentRows: View {
                             .foregroundColor(NotchPalette.ink)
                             .frame(width: 10, height: 10)
                             .shadow(color: Color.orange.opacity(0.8), radius: 3)
+                            // 아이콘 모자: 서브에이전트는 날개의 복사본처럼 프로펠러를 쓴다(업스트림 d72352e).
+                            .overlay {
+                                if settings.experimentalClaudeIconHats {
+                                    ClaudeIconHatView(hat: .propeller, iconSize: 10)
+                                }
+                            }
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 5) {
                                 Text(subagent.description.isEmpty ? subagent.agentType : subagent.description)

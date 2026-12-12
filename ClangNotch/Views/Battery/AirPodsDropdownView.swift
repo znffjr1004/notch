@@ -35,8 +35,11 @@ final class AirPodsDropdownContainer: NSView {
     /// 노치 자체 패널과 같다: 이게 없으면 카드가 떨어지는 동안 Stage Manager나 데스크톱을 전환할 때
     /// 드롭이 잠시 멈추고 카드가 분리됐다(사용자, 2026-11-12).
     private let keepalive = StageSwitchKeepalive(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+    private var keepalivePresented = false
     private var geometry: AirPodsBlobGeometry?
     private var settled = false
+    /// 리퀴드 글래스: SwiftUI 가 카드를 유리로 그리고(`DropGlassBackground`) 셰이프는 비운다.
+    private var glass = false
 
     private static let corner: CGFloat = 26
     private static let samples = 48
@@ -45,6 +48,9 @@ final class AirPodsDropdownContainer: NSView {
         hosting = FirstClickHostingView(rootView: AirPodsDropdownContent(model: model))
         super.init(frame: .zero)
         wantsLayer = true
+        // 유리 방울은 내려오는 동안 카드 자기 프레임 위(노치 뒤)에서 시작한다.
+        hosting.wantsLayer = true
+        hosting.layer?.masksToBounds = false
         blobLayer.addSublayer(neckLayer)
         blobLayer.addSublayer(cardLayer)
         blobLayer.mask = blobMask
@@ -55,16 +61,31 @@ final class AirPodsDropdownContainer: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// 패널이 방금 전체 프레임 크기가 됐다.
-    func drop(_ geometry: AirPodsBlobGeometry, color: CGColor) {
-        keepalive.presentClearFrame()
+    /// 패널이 방금 전체 프레임 크기가 됐다. keepalive 는 드롭마다가 아니라 패널의 첫 드롭에서만 present 한다:
+    /// present 마다 Metal 이 GPU 메모리 약 68MB 를 드롭하는 1초 동안 잡았다(업스트림 9f6c851, 곡 바뀔 때마다 튀던 메모리).
+    func drop(_ geometry: AirPodsBlobGeometry, color: CGColor, glass: Bool) {
+        if !keepalivePresented {
+            keepalive.presentClearFrame()
+            keepalivePresented = true
+        }
         self.geometry = geometry
+        self.glass = glass
         settled = false
         cardLayer.fillColor = color
         neckLayer.fillColor = color
-        animate(from: 0, to: 1, duration: AirPodsDropdown.dropDuration, easeOut: false)
+        if glass { clearShapes() } else { animate(from: 0, to: 1, duration: AirPodsDropdown.dropDuration, easeOut: false) }
         needsLayout = true
         layoutSubtreeIfNeeded()
+    }
+
+    private func clearShapes() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for shape in [cardLayer, neckLayer] {
+            shape.removeAllAnimations()
+            shape.path = nil
+        }
+        CATransaction.commit()
     }
 
     /// 패널이 방금 카드 크기로 줄었다.
@@ -78,7 +99,7 @@ final class AirPodsDropdownContainer: NSView {
             shape.removeAllAnimations()
             shape.frame = bounds
         }
-        cardLayer.path = CGPath(roundedRect: bounds, cornerWidth: Self.corner, cornerHeight: Self.corner, transform: nil)
+        cardLayer.path = glass ? nil : CGPath(roundedRect: bounds, cornerWidth: Self.corner, cornerHeight: Self.corner, transform: nil)
         neckLayer.path = nil
         CATransaction.commit()
         needsLayout = true
@@ -89,7 +110,7 @@ final class AirPodsDropdownContainer: NSView {
     func rise(_ geometry: AirPodsBlobGeometry, from: Double) {
         self.geometry = geometry
         settled = false
-        animate(from: from, to: 0, duration: AirPodsDropdown.riseDuration * from, easeOut: true)
+        if !glass { animate(from: from, to: 0, duration: AirPodsDropdown.riseDuration * from, easeOut: true) }
         needsLayout = true
         layoutSubtreeIfNeeded()
     }
@@ -97,7 +118,9 @@ final class AirPodsDropdownContainer: NSView {
     override func layout() {
         super.layout()
         if settled || geometry == nil {
-            hosting.frame = bounds
+            // 유리 카드의 패널은 그림자 자리만큼 옆·아래로 넓다(`AirPodsDropdown.cardFrame`).
+            let m = settled ? AirPodsDropdown.shadowRoom(glass: glass) : 0
+            hosting.frame = NSRect(x: m, y: m, width: bounds.width - m * 2, height: bounds.height - m)
         } else if let g = geometry {
             // AppKit의 원점은 좌하단이다.
             hosting.frame = NSRect(x: (bounds.width - g.card.width) / 2, y: bounds.height - g.cardTop - g.card.height,
@@ -287,7 +310,12 @@ struct AirPodsDropdownContent: View {
             }
             .onEnded { _ in model.drag(ended: true) })
         .onHover { model.setHovering($0) }
-        .environment(\.colorScheme, appearance.theme(settings).scheme)
+        .background(alignment: .topLeading) {
+            if let glass = model.glass {
+                DropGlassBackground(glass: glass, open: model.glassOpen, size: model.cardSize)
+            }
+        }
+        .environment(\.colorScheme, model.glass?.scheme ?? appearance.theme(settings).scheme)
     }
 
     private static let artBox: CGFloat = 100
@@ -370,6 +398,30 @@ private struct AirPodsBatteryGlyph: View {
             }
             .animation(.spring(response: 0.3, dampingFraction: 0.6), value: charging)
             RoundedRectangle(cornerRadius: 1).fill(.secondary).frame(width: 1.5, height: 4)
+        }
+    }
+}
+
+/// 리퀴드 글래스 카드: 노치 아래의 유리 방울이 카드로 부푼다(업스트림 3b5ab48, 닫기 구슬 없이).
+private struct DropGlassBackground: View {
+    let glass: NotchDropGlass
+    let open: Bool
+    let size: CGSize
+
+    private static let seed: CGFloat = 22
+
+    var body: some View {
+        if #available(macOS 26, *) {
+            let side = open ? size : CGSize(width: Self.seed, height: Self.seed)
+            GlassEffectContainer {
+                Color.clear
+                    .frame(width: side.width, height: side.height)
+                    .notchDropGlass(glass, in: RoundedRectangle(cornerRadius: min(26, side.height / 2), style: .continuous))
+                    // 접힌 방울은 노치 뒤, 카드 자리 위에서 기다린다.
+                    .offset(y: open ? 0 : -(AirPodsDropdown.gapBelowMenuBar + Self.seed))
+                    .frame(width: size.width, height: size.height, alignment: .top)
+            }
+            .allowsHitTesting(false)
         }
     }
 }

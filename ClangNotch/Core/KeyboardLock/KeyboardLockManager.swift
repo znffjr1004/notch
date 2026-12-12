@@ -79,6 +79,11 @@ final class KeyboardLockManager: ObservableObject {
         debugLog("[KeyboardLock] locked")
     }
 
+    /// 잠금 탭보다 앞에 놓인 탭용(업스트림 437e0d7).
+    func blocksMediaKey(_ event: CGEvent) -> Bool {
+        isLocked && isBlockedMediaKeyEvent(event)
+    }
+
     func unlock() {
         guard isLocked else { return }
         stopTap()
@@ -97,6 +102,10 @@ final class KeyboardLockManager: ObservableObject {
     func refreshPermissionStatus() {
         let trusted = AXIsProcessTrusted()
         guard trusted != hasAccessibilityPermission else { return }
+        guard trusted else {
+            accessibilityLost()
+            return
+        }
         hasAccessibilityPermission = trusted
         // 실행 후(또는 서명 변경 후 다시) 허용되었다. 그때는 HUD의 AX 옵저버와 볼륨 키 탭이
         // 실패했고 시작할 때만 설정되므로, 지금 설정한다.
@@ -104,6 +113,17 @@ final class KeyboardLockManager: ObservableObject {
             SystemBannerCenterer.shared.syncWithSettings()
             SoftwareVolume.shared.syncWithSettings()
         }
+    }
+
+    /// 손쉬운 사용 권한을 잃었다: 입력을 붙잡는 탭을 모두 바로 내린다. 아니면 맥의 키보드와 마우스가
+    /// 먹통이 된다(`EventTapRecovery`). 볼륨 키 탭은 다시 허용되면 저절로 돌아오고(`refreshPermissionStatus`),
+    /// 탭 단축키는 다음에 노치를 열 때 돌아온다. 키보드 잠금과 키 테스트는 다시 시작해야 한다.
+    func accessibilityLost() {
+        hasAccessibilityPermission = false
+        unlock()
+        NotchTabShortcuts.shared.setActive(false)
+        if KeyTester.shared.isTesting { KeyTester.shared.stop() }
+        SoftwareVolume.shared.dropKeyTap()
     }
 
     func openAccessibilitySettings() {
@@ -132,9 +152,7 @@ final class KeyboardLockManager: ObservableObject {
                 if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                     if let refcon {
                         let manager = Unmanaged<KeyboardLockManager>.fromOpaque(refcon).takeUnretainedValue()
-                        if let tap = manager.eventTap {
-                            CGEvent.tapEnable(tap: tap, enable: true)
-                        }
+                        EventTapRecovery.tapWasDisabled(manager.eventTap)
                     }
                     return Unmanaged.passUnretained(event)
                 }

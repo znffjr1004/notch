@@ -17,13 +17,24 @@ enum NotchPalette {
 }
 
 extension View {
-    /// 열린 노치의 유일한 카드 스타일로, 대부분의 노치 앱이 그리는 방식이다: 흐린 흰색 채움과
-    /// 헤어라인, 색조는 없다. `rail`은 왼쪽 가장자리에 3pt 막대를 더하며 — 유일한
-    /// 강조(NEEDS YOU)이고 — 기다리는 에이전트의 색이다.
+    /// 섹션(기본값)은 상자 없이 위쪽 헤어라인만 두고 글자를 노치의 글자와 줄 맞춘다: 섹션마다 상자를
+    /// 두르면 어지러웠다(업스트림 4be8b20). `rail`(NEEDS YOU, 왼쪽 3pt 막대 — 기다리는 에이전트의 색)이
+    /// 있는 것과 목록 행(`cornerRadius` 12 미만)은 상자를 유지한다.
+    @ViewBuilder
     func notchCard(cornerRadius: CGFloat = 14, rail: Color? = nil) -> some View {
+        if rail == nil && cornerRadius >= 12 {
+            overlay(alignment: .top) {
+                Rectangle().fill(NotchPalette.ink.opacity(0.1)).frame(height: 1)
+            }
+        } else {
+            notchBox(cornerRadius: cornerRadius, rail: rail)
+        }
+    }
+
+    private func notchBox(cornerRadius: CGFloat, rail: Color?) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        return background(NotchPalette.ink.opacity(0.05), in: shape)
-            .overlay(shape.strokeBorder(NotchPalette.ink.opacity(0.08), lineWidth: 1))
+        return modifier(NotchCardEdge(shape: shape))
+            .notchPiece(shape, fill: NotchPalette.ink.opacity(0.05), slab: true)
             .overlay(alignment: .leading) {
                 if let rail {
                     Capsule()
@@ -33,6 +44,16 @@ extension View {
                         .padding(.leading, 4)
                 }
             }
+    }
+}
+
+/// 카드의 헤어라인: 유리는 자기 가장자리를 그린다.
+private struct NotchCardEdge: ViewModifier {
+    let shape: RoundedRectangle
+    @Environment(\.notchGlass) private var glass
+
+    func body(content: Content) -> some View {
+        content.overlay { if !glass { shape.strokeBorder(NotchPalette.ink.opacity(0.08), lineWidth: 1) } }
     }
 }
 
@@ -114,40 +135,34 @@ struct NotchNavigationButton: View {
     let action: () -> Void
     @State private var hovering = false
 
+    /// 매달린 독의 탭 하나: 아이콘 아래 이름, 고른 탭은 잉크로 채운 캡슐(업스트림 cbce1e1).
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            VStack(spacing: 3) {
                 Image(systemName: mode.icon)
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 18)
-                    .scaleEffect(selected && !reduceMotion ? 1.08 : 1)
-                if selected {
-                    Text(mode.label)
-                        .font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .transition(.opacity.combined(with: .move(edge: .leading)))
-                }
-                if needsAttention {
-                    Circle().fill(.red).frame(width: 5, height: 5)
-                }
+                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                    .frame(height: 15)
+                    .overlay(alignment: .topTrailing) {
+                        if needsAttention {
+                            Circle().fill(.red).frame(width: 5, height: 5).offset(x: 5, y: -1)
+                        }
+                    }
+                Text(mode.label)
+                    .font(.system(size: 8.5, weight: selected ? .semibold : .medium))
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            .foregroundStyle(selected ? NotchPalette.ink : NotchPalette.ink.opacity(hovering ? 0.85 : 0.5))
-            .padding(.horizontal, 10)
-            .frame(height: 37)
+            .foregroundStyle(selected ? NotchPalette.inkInverse : NotchPalette.ink.opacity(hovering ? 0.85 : 0.5))
+            .frame(width: 56, height: 40)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(NotchPalette.ink.opacity(0.12))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(NotchPalette.ink.opacity(0.08), lineWidth: 1))
+                    Capsule().fill(NotchPalette.ink.opacity(0.92))
                         .matchedGeometryEffect(id: matchID, in: namespace)
                 } else if hovering {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(NotchPalette.ink.opacity(0.06))
+                    Capsule().fill(NotchPalette.ink.opacity(0.08))
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 10))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -201,7 +216,8 @@ struct NotchSection<Content: View>: View {
 
             content
         }
-        .padding(14)
+        .padding(.horizontal, rail == nil ? 0 : 14)
+        .padding(.vertical, rail == nil ? 12 : 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .notchCard(rail: rail)
     }

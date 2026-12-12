@@ -39,7 +39,8 @@ final class StageSwitchKeepalive: NSView {
         presentClearFrame()
     }
 
-    /// order out됐다가 돌아오는 창을 위해 다시 한다(에어팟 드롭다운의 패널).
+    /// present 할 때마다 Metal 이 GPU 메모리 약 68MB 를 1초쯤 잡는다: 창이 처음 보일 때 부르고, 애니메이션마다
+    /// 부르지 않는다(에어팟·미디어 드롭다운 패널은 첫 드롭에서 한 번).
     func presentClearFrame() {
         guard window != nil, let queue, let drawable = metalLayer.nextDrawable(),
               let buffer = queue.makeCommandBuffer() else { return }

@@ -46,6 +46,11 @@ struct AgentsSettingsTab: View {
                 // Codex 승인도 포함하므로, Claude Code 아래에 있지 않다.
                 Toggle(L("권한 대기 표시 (날개의 Needs OK)", "Show permission indicator (Needs OK on the wing)"), isOn: $settings.showPermissionIndicator)
                     .disabled(!claudeEnabled.wrappedValue && !codexEnabled.wrappedValue)
+                SettingToggle(L("채팅 질문 감지", "Detect questions in chat"),
+                              L("마지막 답이 질문으로 끝나면 확인 필요 드롭다운과 NEEDS YOU 카드에 표시.",
+                                "Show a Needs reply dropdown and NEEDS YOU card when a reply ends with a question."),
+                              isOn: $settings.detectChatQuestions)
+                    .disabled(!claudeEnabled.wrappedValue && !codexEnabled.wrappedValue)
                 SettingToggle(L("⌃⌥⌘J로 기다리는 세션 열기", "Open the waiting session with ⌃⌥⌘J"),
                               L("권한·질문을 기다리는 세션의 터미널로 이동. 누를 때마다 다음 세션",
                                 "Brings up the terminal of a session waiting for permission or an answer; press again for the next"),
@@ -59,6 +64,13 @@ struct AgentsSettingsTab: View {
                 Toggle(L("사용", "Enabled"), isOn: claudeEnabled)
                 Toggle(L("할 일 목록 표시 (Current Tasks 카드)", "Show todo list (Current Tasks card)"), isOn: $settings.showTodoList)
                     .disabled(!claudeEnabled.wrappedValue)
+                SettingToggle(L("백그라운드 셸 기다리기", "Wait on background shells"),
+                              L("Claude가 백그라운드에서 돌리는 셸, Monitor가 끝날 때까지 완료를 미루고 날개에 Shell로 표시",
+                                "Done waits for the shells and Monitors Claude runs in the background; the wing shows Shell meanwhile"),
+                              isOn: $settings.showClaudeBackgroundShells)
+                    .disabled(!claudeEnabled.wrappedValue)
+                ShellWaitTimeRow(settings: settings)
+                    .disabled(!claudeEnabled.wrappedValue || !settings.showClaudeBackgroundShells)
                 SettingToggle(L("사용량 한도 추적", "Enable usage quota tracking"),
                               L("Claude Code 로그인 정보로 5시간, 주간 한도 확인. 키체인 확인 창이 한 번 뜰 수 있음",
                                 "Checks the 5-hour and weekly limits with Claude Code's sign-in. Keychain may ask once"),
@@ -129,6 +141,24 @@ struct AgentsSettingsTab: View {
                 }
             } header: {
                 Text("Codex")
+            }
+
+            Section {
+                SettingToggle(L("위험 표시가 떠도 허용", "Allow despite a danger sign"),
+                              L("받은 스크립트 실행, 관리자 권한(sudo), 비밀 정보 접근 같은 위험 표시가 떠도 노치에서 허용할 수 있음. 항상 허용은 여전히 막힘.",
+                                "Allow from the notch even when it flags a downloaded script, administrator rights (sudo) or secrets. Always allow stays blocked."),
+                              isOn: $settings.permissionAllowFlagged)
+                SettingToggle(L("긴 명령도 펼치지 않고 허용", "Allow long commands without opening them"),
+                              L("3줄이나 180자를 넘는 명령을 전체 보기로 끝까지 보지 않아도 허용할 수 있음.",
+                                "Allow a command longer than 3 lines or 180 characters without reading it to the end in Show all."),
+                              isOn: $settings.permissionAllowUnread)
+            } header: {
+                Text(L("보안: 노치에서 허용", "Security: allowing from the notch"))
+            } footer: {
+                Text(L("기본 노치 동작은 위험해 보이거나 다 보이지 않는 명령은 다 읽은 뒤에 허용, 또는 터미널에서 허용하게 됩니다. 설정을 허용한 뒤 발생하는 명령의 결과는 사용자 책임입니다.",
+                       "By default the notch allows a command that looks dangerous or doesn't show in full only once it has been read, or in the terminal. What a command does after you turn these on is your own responsibility."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -250,6 +280,45 @@ private struct CodexAccountStatus: View {
             Text(L("Codex가 이 Mac에 남긴 로그인 확인. 감지 안 되면 Codex에서 로그인", "Checks the sign-in Codex left on this Mac. Sign in with Codex if not detected"))
                 .font(.caption2)
                 .foregroundColor(.secondary.opacity(0.7))
+        }
+    }
+}
+
+/// 셸 기다리는 시간: 끝난 턴이 백그라운드 셸을 얼마나 기다리는지(`ShellWaitTime`). 직접 지정이면 분 입력칸이 나온다.
+private struct ShellWaitTimeRow: View {
+    @ObservedObject var settings: AppSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker(L("셸 기다리는 시간", "Wait on shells"), selection: $settings.shellWaitMode) {
+                Text(L("기본", "Default")).tag(ShellWaitTime.Mode.standard.rawValue)
+                Text(L("직접 지정", "Custom")).tag(ShellWaitTime.Mode.custom.rawValue)
+                Text(L("끝날 때까지", "Until they end")).tag(ShellWaitTime.Mode.untilEnd.rawValue)
+            }
+            if settings.shellWaitMode == ShellWaitTime.Mode.custom.rawValue {
+                LabeledContent(L("기다리는 시간", "Wait")) {
+                    HStack(alignment: .center, spacing: 6) {
+                        let range = ShellWaitTime.minutesRange
+                        TextField("", value: Binding(get: { settings.shellWaitMinutes },
+                                                     set: { settings.shellWaitMinutes = min(range.upperBound, max(range.lowerBound, $0)) }),
+                                  format: .number)
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing)
+                            .monospacedDigit()
+                            .frame(width: 46)
+                        Text(L("분", "min"))
+                            .foregroundColor(.secondary)
+                        Stepper("", value: $settings.shellWaitMinutes, in: range)
+                            .labelsHidden()
+                    }
+                }
+            }
+            Text(L("턴이 끝난 뒤 셸이 도는 동안 날개 표시, 완료 보류. 기본은 출력 없이 10분 또는 총 30분. 끝날 때까지는 상한 없음.",
+                   "After a turn ends, the wing stays and Done waits while its shells run. Default: 10 min without output or 30 min in all. Until they end has no limit."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

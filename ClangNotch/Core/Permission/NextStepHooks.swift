@@ -18,6 +18,19 @@ enum NextStepHooks {
     /// 훅을 추가하거나, `enabled`가 false면 뺀다. 파일의 나머지는
     /// 그대로 둔다.
     static func sync(in file: URL, port: UInt16, maxTime: Int, enabled: Bool) throws {
+        try HookSettingsFile.sync(file, event: "Stop", marker: marker, backupSuffix: "clangnotch-nextstep-bak",
+                                  group: enabled ? ["hooks": [[
+                                      "type": "command", "command": command(port: port, maxTime: maxTime),
+                                      "asyncRewake": true, "timeout": maxTime + 5,
+                                  ] as [String: Any]]] : nil)
+    }
+}
+
+/// 훅 설정 파일(`~/.claude/settings.json`, `~/.codex/hooks.json`)에서 우리 것만 바꾸기(업스트림 2673724).
+enum HookSettingsFile {
+    /// `event` 의 핸들러 중 `marker` 로 끝나는 것(그리고 그 때문에 비는 그룹)을 빼고, `group` 이 있으면 더한다.
+    /// 바뀔 것이 없으면 쓰지 않는다. 처음 바꿀 때 파일 옆에 사본을 남긴다.
+    static func sync(_ file: URL, event: String, marker: String, backupSuffix: String, group: [String: Any]?) throws {
         let existing = FileManager.default.fileExists(atPath: file.path) ? try Data(contentsOf: file) : nil
         var settings: [String: Any] = [:]
         if let existing {
@@ -28,7 +41,7 @@ enum NextStepHooks {
         }
 
         var hooks = settings["hooks"] as? [String: Any] ?? [:]
-        let before = hooks["Stop"] as? [[String: Any]] ?? []
+        let before = hooks[event] as? [[String: Any]] ?? []
         // 우리 것을 뺀 나머지, 그리고 우리 것이 비워 두는 그룹도 뺀다.
         var groups = before.compactMap { group -> [String: Any]? in
             let handlers = group["hooks"] as? [[String: Any]] ?? []
@@ -38,18 +51,13 @@ enum NextStepHooks {
             group["hooks"] = others
             return others.isEmpty ? nil : group
         }
-        if enabled {
-            groups.append(["hooks": [[
-                "type": "command", "command": command(port: port, maxTime: maxTime),
-                "asyncRewake": true, "timeout": maxTime + 5,
-            ] as [String: Any]]])
-        }
+        if let group { groups.append(group) }
         guard !NSArray(array: groups).isEqual(to: before) else { return }
-        hooks["Stop"] = groups.isEmpty ? nil : groups
+        hooks[event] = groups.isEmpty ? nil : groups
         settings["hooks"] = hooks.isEmpty ? nil : hooks
         let data = try JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let backup = file.appendingPathExtension("clangnotch-nextstep-bak")
+        let backup = file.appendingPathExtension(backupSuffix)
         if let existing, !FileManager.default.fileExists(atPath: backup.path) {
             try existing.write(to: backup, options: .atomic)
         }

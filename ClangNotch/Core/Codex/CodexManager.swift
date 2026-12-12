@@ -32,6 +32,8 @@ final class CodexManager: ObservableObject {
         return resetsAt
     }
     @Published private(set) var isRefreshingRateLimits = false
+    /// 마지막 앱 서버 읽기가 한도 없이 끝난 때. 어디서든 더 새 값이 오면 지운다(업스트림 83daa44).
+    @Published private(set) var rateLimitReadFailedAt: Date?
     @Published private(set) var nextRateLimitRefreshAt: Date?
     private var primaryRateLimitUpdatedAt = Date.distantPast
     private var secondaryRateLimitUpdatedAt = Date.distantPast
@@ -119,7 +121,15 @@ final class CodexManager: ObservableObject {
         Task.detached(priority: .userInitiated) {
             let outcome = send()
             debugLog("[Codex] Question \(request.id.prefix(13)) answered from the notch: \(outcome)")
-            guard case .refused = outcome else { return }
+            var stillWaiting = true
+            if case .unknown = outcome {
+                // 앱의 응답이 없다: 기록에 답 줄이 들어와 질문이 사라지는 것만이 도착의 증거다(업스트림 3e61744).
+                try? await Task.sleep(for: .seconds(15))
+                stillWaiting = await MainActor.run {
+                    CodexManager.shared.pendingInputRequests.contains { $0.id == request.id }
+                }
+            }
+            guard Self.opensApp(after: outcome, questionStillWaiting: stillWaiting) else { return }
             await MainActor.run {
                 let manager = CodexManager.shared
                 manager.answeringInputRequestIDs.remove(request.id)
@@ -127,6 +137,15 @@ final class CodexManager: ObservableObject {
                     manager.focusApp(for: session)
                 }
             }
+        }
+    }
+
+    /// 노치에서 보낸 답 뒤에 Codex 앱을 앞으로 가져올지: 거절이면 늘, 응답이 없었으면 15초 뒤에도 질문이 남았을 때만.
+    nonisolated static func opensApp(after outcome: CodexAppIPC.Outcome, questionStillWaiting: Bool) -> Bool {
+        switch outcome {
+        case .accepted: false
+        case .refused: true
+        case .unknown: questionStillWaiting
         }
     }
 
@@ -180,6 +199,12 @@ final class CodexManager: ObservableObject {
     private var sessionScanTimer: Timer?
     private var rateLimitRefreshTimer: Timer?
     private var rateLimitProcess: Process?
+    private var rateLimitAnswered = false
+    /// 답하지 않는 앱 서버는 이만큼 뒤에 멈춰, 다음 갱신이 시작될 수 있게 한다.
+    private static let rateLimitReadLimit: TimeInterval = 20
+    /// SIGTERM 뒤 SIGKILL 까지: npm 설치본은 node 래퍼라 SIGTERM 만 네이티브 app-server 에 넘기고,
+    /// 바로 SIGKILL 하면 래퍼만 죽어 app-server 가 고아로 남는다.
+    private static let rateLimitKillGrace: TimeInterval = 2
     private var rateLimitOutputBuffer = Data()
     private var sessionWatchers: [String: DispatchSourceFileSystemObject] = [:]
     private var sessionFileHandles: [String: FileHandle] = [:]
@@ -217,6 +242,18 @@ final class CodexManager: ObservableObject {
         if AppSettings.shared.showSourceCodex {
             startSessionScanning()
             startRateLimitRefreshing()
+        } else {
+            removePermissionHook()
+        }
+    }
+
+    /// Codex 를 끄면 우리 권한 훅을 `~/.codex/hooks.json` 에서 뺀다(업스트림 2673724).
+    private func removePermissionHook() {
+        guard !DemoMode.isActive else { return }
+        do {
+            try PermissionHooks.remove(from: codexDir.appendingPathComponent("hooks.json"))
+        } catch {
+            debugLog("[Codex] Could not remove permission hook: \(error.localizedDescription)")
         }
     }
 
@@ -492,7 +529,8 @@ final class CodexManager: ObservableObject {
         Task {
             let (destination, terminal) = await Task.detached(priority: .userInitiated) { () -> (SessionAppDestination, TerminalLocation?) in
                 if let terminal = SessionAppResolver.codexTerminal(file: session.jsonlFile, sessionId: session.id, cwd: session.cwd) {
-                    return (.terminal, terminal)
+                    // 에디터 자체 터미널이면 그 에디터(업스트림 aa4d901).
+                    return SessionAppDestination.codexTerminal(terminal)
                 }
                 return (SessionAppResolver.codexOwner(of: session.jsonlFile)
                     ?? .codex(originator: session.originator, source: session.source), nil)
@@ -521,6 +559,7 @@ final class CodexManager: ObservableObject {
             startRateLimitRefreshing()
         } else {
             stopWatching()
+            removePermissionHook()
             availableSessions = []
             selectedSession = nil
             state = CodexState()
@@ -591,6 +630,13 @@ final class CodexManager: ObservableObject {
         let process = Process()
         process.executableURL = executableURL
         process.arguments = ["app-server"]
+        // npm 설치본은 `#!/usr/bin/env node` 스크립트이고 Finder 에서 켠 앱은 시스템 PATH 만 갖는다:
+        // nvm·fnm 은 node 를 codex 와 같은 폴더에 둔다(업스트림 92ec105).
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = [executableURL.deletingLastPathComponent().path,
+                               environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin",
+                               "/opt/homebrew/bin", "/usr/local/bin"].joined(separator: ":")
+        process.environment = environment
 
         let input = Pipe()
         let output = Pipe()
@@ -599,20 +645,19 @@ final class CodexManager: ObservableObject {
         process.standardError = FileHandle.nullDevice
         rateLimitProcess = process
         isRefreshingRateLimits = true
+        rateLimitAnswered = false
         rateLimitOutputBuffer.removeAll()
 
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty else { return }
             Task { @MainActor in
-                self?.handleRateLimitOutput(data, input: input)
+                self?.handleRateLimitOutput(data, input: input, process: process)
             }
         }
         process.terminationHandler = { [weak self] _ in
-            Task { @MainActor in
-                self?.rateLimitProcess = nil
-                self?.isRefreshingRateLimits = false
-            }
+            output.fileHandleForReading.readabilityHandler = nil
+            Task { @MainActor in self?.rateLimitReadEnded(process) }
         }
 
         do {
@@ -628,22 +673,57 @@ final class CodexManager: ObservableObject {
                 ]
             ], to: input)
         } catch {
+            output.fileHandleForReading.readabilityHandler = nil
             rateLimitProcess = nil
             isRefreshingRateLimits = false
+            rateLimitReadFailedAt = Date()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.rateLimitReadLimit) { [weak self] in
+            guard let self, self.rateLimitProcess === process else { return }
+            debugLog("[Codex] app-server gave no limits in \(Int(Self.rateLimitReadLimit)) s; stopping it")
+            if process.isRunning { process.terminate() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.rateLimitKillGrace) {
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            }
+            self.rateLimitReadEnded(process)
         }
     }
 
-    private func codexExecutableURL() -> URL? {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let candidates = [
-            home.appendingPathComponent(".local/bin/codex"),
-            URL(fileURLWithPath: "/opt/homebrew/bin/codex"),
-            URL(fileURLWithPath: "/usr/local/bin/codex")
-        ]
-        return candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    /// 읽기 프로세스가 끝났거나 포기했다: 다음 갱신을 위해 자리를 비운다.
+    private func rateLimitReadEnded(_ process: Process) {
+        guard rateLimitProcess === process else { return }
+        rateLimitProcess = nil
+        isRefreshingRateLimits = false
+        if !rateLimitAnswered { rateLimitReadFailedAt = Date() }
     }
 
-    private func handleRateLimitOutput(_ data: Data, input: Pipe) {
+    /// 설치 프로그램이 두는 CLI, 그다음 Node 버전 관리자가 두는 곳(새 Node 먼저), 마지막으로 앱만 있는 Mac 을 위해
+    /// ChatGPT 앱 안의 것.
+    private func codexExecutableURL() -> URL? {
+        let files = FileManager.default
+        let home = files.homeDirectoryForCurrentUser
+        var candidates = [home.appendingPathComponent(".local/bin/codex"),
+                          URL(fileURLWithPath: "/opt/homebrew/bin/codex"),
+                          URL(fileURLWithPath: "/usr/local/bin/codex")]
+        candidates += [".volta/bin", ".npm-global/bin", ".bun/bin", "Library/pnpm", ".local/share/mise/shims"]
+            .map { home.appendingPathComponent($0).appendingPathComponent("codex") }
+        for (root, inside) in [(".nvm/versions/node", "bin"),
+                               ("Library/Application Support/fnm/node-versions", "installation/bin"),
+                               (".local/share/fnm/node-versions", "installation/bin")] {
+            let folder = home.appendingPathComponent(root)
+            let versions = (try? files.contentsOfDirectory(atPath: folder.path)) ?? []
+            candidates += versions.sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+                .map { folder.appendingPathComponent($0).appendingPathComponent(inside).appendingPathComponent("codex") }
+        }
+        candidates.append(URL(fileURLWithPath: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"))
+        return candidates.first { files.isExecutableFile(atPath: $0.path) }
+    }
+
+    private func handleRateLimitOutput(_ data: Data, input: Pipe, process: Process) {
+        // 시간 초과로 자리를 내준 프로세스는 SIGKILL 유예 동안 아직 말할 수 있다: 그사이 새 읽기가 자리를 잡았으면
+        // 그 버퍼·답 표시를 건드리거나 새 프로세스를 끄지 않게 버린다. 자리가 비어 있으면 늦은 답이라도 쓴다.
+        guard rateLimitProcess == nil || rateLimitProcess === process else { return }
         rateLimitOutputBuffer.append(data)
         let newline = Data([0x0A])
 
@@ -659,6 +739,7 @@ final class CodexManager: ObservableObject {
                 sendAppServerMessage(["method": "account/rateLimits/read", "id": 2, "params": [:]], to: input)
             } else if id == 2 {
                 if let result = message["result"] as? [String: Any] {
+                    rateLimitAnswered = true
                     applyDirectRateLimits(result)
                 }
                 input.fileHandleForWriting.closeFile()
@@ -698,6 +779,7 @@ final class CodexManager: ObservableObject {
 
         let now = Date()
         rateLimits = direct
+        rateLimitReadFailedAt = nil
         // 이 권위 있는 읽기에 없는 윈도우는 존재하지 않는다: 오래된 JSONL
         // 스냅샷이 그것을 되살리지 못하게 한다.
         primaryRateLimitUpdatedAt = now
@@ -719,8 +801,8 @@ final class CodexManager: ObservableObject {
         )
     }
 
-    /// 대화를 열거나 설정하거나 가져올 때의 파일 쓰기는 Codex 작업이 아니다.
-    /// 완성된 레코드를 거꾸로 훑어, 큰 꼬리 레코드가 최신 턴을 가리지 못하게 한다.
+    /// 대화를 열거나 설정하거나 가져올 때의 파일 쓰기는 Codex 작업이 아니다
+    /// (`CodexActivityScan`; 파일 크기와 수정 시각별로 캐시).
     private func latestCodexActivityDate(in file: URL, modifiedAt: Date) -> Date? {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
         defer { try? handle.close() }
@@ -728,29 +810,8 @@ final class CodexManager: ObservableObject {
         if let cached = sessionActivityCache[file], cached.modifiedAt == modifiedAt, cached.fileSize == fileSize {
             return cached.activity
         }
-        var activity: Date?
-        defer { sessionActivityCache[file] = (modifiedAt, fileSize, activity) }
-        let recentThreshold = Date().addingTimeInterval(-300)
-        // 최근 활동을 찾으면 멈춘다. 없으면 파일 처음까지 보고 가장 늦은 활동을 돌려준다.
-        _ = handle.lastLine(chunkSize: 64 * 1024) { line -> Bool? in
-            guard let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                  let payload = json["payload"] as? [String: Any],
-                  let type = json["type"] as? String,
-                  let eventType = payload["type"] as? String else { return nil }
-            let isTurn = type == "event_msg"
-                && ["task_started", "task_complete", "turn_aborted", "agent_reasoning"].contains(eventType)
-                && !(payload["turn_id"] as? String ?? "").hasPrefix("external-import-turn-")
-            let isToolOrReasoning = type == "response_item"
-                && ["function_call", "custom_tool_call", "function_call_output", "custom_tool_call_output", "reasoning"].contains(eventType)
-            let isResponse = type == "response_item" && eventType == "message"
-                && payload["role"] as? String == "assistant"
-                && ["commentary", "final_answer"].contains(payload["phase"] as? String ?? "")
-            guard isTurn || isToolOrReasoning || isResponse,
-                  let timestamp = json["timestamp"] as? String,
-                  let date = Self.iso8601Formatter.date(from: timestamp) ?? Self.plainISO8601Formatter.date(from: timestamp) else { return nil }
-            activity = max(activity ?? .distantPast, date)
-            return date > recentThreshold ? true : nil
-        }
+        let activity = CodexActivityScan.latestActivity(in: handle, fileSize: fileSize, recentAfter: Date().addingTimeInterval(-300))
+        sessionActivityCache[file] = (modifiedAt, fileSize, activity)
         return activity
     }
 
@@ -958,10 +1019,8 @@ final class CodexManager: ObservableObject {
     // MARK: - JSONL 파싱
 
     private func parseJSONLLine(_ line: String, sessionId: String) {
-        guard let data = line.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return
-        }
+        // 거대한 도구 출력(#3 의 46MB)은 앞부분만 본다: 통째로 파싱하면 노치가 멈췄다(`CodexActivityScan.record`).
+        guard let json = CodexActivityScan.record(line: line) else { return }
 
         guard var sessionState = sessionStates[sessionId] else { return }
 
@@ -1372,6 +1431,7 @@ final class CodexManager: ObservableObject {
         }
         merged.planType = incoming.planType ?? merged.planType
         rateLimits = merged
+        if let failed = rateLimitReadFailedAt, timestamp > failed { rateLimitReadFailedAt = nil }
     }
 
     private func loadLatestRateLimits(from file: URL) {
@@ -1417,6 +1477,7 @@ final class CodexManager: ObservableObject {
         rateLimitProcess?.terminate()
         rateLimitProcess = nil
         isRefreshingRateLimits = false
+        rateLimitReadFailedAt = nil
         idleCheckTimer?.invalidate()
         idleCheckTimer = nil
 

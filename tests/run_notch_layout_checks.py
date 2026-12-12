@@ -30,13 +30,15 @@ struct DismissPill: View {
     var showQuestionNotice = false
     var questionExpanded = false
     var questionDismissOpen = false
-    var askingSessionOrigin: (label: String, host: String?)? { nil }
+    var questionStep = 0
+    var askingSessionOrigin: (label: SessionLabel, host: String?)? { nil }
     func clearQuestionNotice() {}
     var questionScale: CGFloat { questionExpanded ? 1.4 : 1 }
     var showPermissionNotice = false
     var claudeQuestionAnswer: (([String: Any]) -> Void)? = nil
     var codexQuestionAnswer: (([String: Any]) -> Void)? = nil
     var askingSessionOpenTitle = "Go"
+    var askingSessionOpenIcon = "terminal"
     let codexGlowColor = Color.blue
     init(notchVM: NotchViewModel) { self.notchVM = notchVM }
     func goToAskingSession() {}
@@ -51,10 +53,18 @@ struct DismissPill: View {
 dropdowns = (root / "ClangNotch/Views/Notch/AgentDropdownViews.swift").read_text()
 button_start = dropdowns.index("struct DropdownButton: View {")
 questions = dropdowns[button_start:dropdowns.index("\n}\n", button_start) + 3] + "\n" + questions
+# 새 디자인(업스트림 1855f27) 뒤 질문의 이동 버튼: 이것도 실제 것을 쓴다.
+bar_start = dropdowns.index("struct PeekBarButton: View {")
+questions = dropdowns[bar_start:dropdowns.index("\n}\n", bar_start) + 3] + "\n" + questions
+# 질문 드롭다운 머리의 세션 이름(업스트림 0d3be00): 실제 것을 쓴다.
+for name in ["struct SessionLabel: Equatable {", "struct SessionLabelText: View {"]:
+    start = dropdowns.index(name)
+    questions = dropdowns[start:dropdowns.index("\n}\n", start) + 3] + "\n" + questions
 for signature in ["private var questionNoticeColor:",
                   "private var questionContent:", "private var plainQuestionContent:",
                   "private struct QuestionOptionsView:"]:
-    questions += block(signature).replace("{ goToAskingSession() }", "{ self.goToAskingSession() }") + "\n"
+    questions += (block(signature).replace("{ goToAskingSession() }", "{ self.goToAskingSession() }")
+                  .replace("{ questionStep = $0 }", "{ self.questionStep = $0 }")) + "\n"
 if "private var questionHeader:" in view:
     header = block("private var questionHeader:")
     questions += (header.replace("goToAskingSession()", "self.goToAskingSession()")
@@ -86,6 +96,7 @@ questions += '''
     var batteryManager = State()
     var settings = State()
     var doneFlash: Int?
+    var hasChatQuestions = false
     struct NowPlaying { var isShowing = false }
     var nowPlayingMonitor = NowPlaying()
     var showClosedJellyDismiss = false
@@ -98,6 +109,7 @@ questions += '''
 '''
 questions += block("private var baseNotchActive:").replace("private var", "var", 1) + "\n"
 questions += block("private var notchActive:").replace("private var", "var", 1) + "\n"
+questions += block("private var wingsOut:").replace("private var", "var", 1) + "\n"
 questions += (block("private var notchBackground:").replace("private var", "var", 1)
               .replace("notchVM.isSettlingClosed", "isSettlingClosed")
               .replace("notchVM.hasPhysicalNotch", "hasPhysicalNotch")) + "\n}\n"
@@ -133,6 +145,7 @@ struct FixtureSession { let id: String }
         var showSourceClaudeCode = true
         var showPermissionIndicator = true
         var nowPlayingMiniWhileWorking = true
+        var showClaudeBackgroundShells = true
     }
     struct Tether {
         var activePlaceName: String?
@@ -149,6 +162,8 @@ struct FixtureSession { let id: String }
     var closedDisplayedLabel = ""
     struct DoneFlash { enum Source { case claude, codex }; let id = UUID(); let source: Source }
     var doneFlash: DoneFlash?
+    var claudeHasChatQuestion = false
+    var codexHasChatQuestion = false
     var claudeHasRealActivity: Bool { claudeCodeManager.state.isActive }
     var codexHasRealActivity: Bool { settings.showSourceCodex && codexManager.state.isActive }
     func extractCodexModelName(_ value: String) -> String? { nil }
@@ -168,6 +183,28 @@ questions += '''
     }
 '''
 questions += block("private var closedWingMetrics:") + "\n}\n"
+# 드롭다운의 이동 버튼: 지금 보이는 질문을 한 세션을 찾는 실제 코드, 목적지 제목·아이콘은 스텁.
+questions += '''
+@MainActor final class AskingSessionFixture {
+    struct DoneFlash { enum Source { case claude, codex } }
+    struct Codex {
+        var availableSessions: [FixtureSession] = []
+        var sessionStates: [String: CodexState] = [:]
+    }
+    struct Claude {
+        var sessionsAwaitingInput: [FixtureSession] = []
+        var sessionStates: [String: ClaudeCodeState] = [:]
+    }
+    var codexManager = Codex()
+    var claudeCodeManager = Claude()
+    var codexInputRequest: CodexInputRequest?
+    var claudeInputRequest: ClaudeInputRequest?
+    func openTitle(_ source: DoneFlash.Source, _ id: String) -> String { "\\(source) \\(id)" }
+    func openIcon(_ source: DoneFlash.Source, _ id: String) -> String { source == .codex ? "macwindow" : "terminal-\\(id)" }
+'''
+for signature in ["private var askingSessionOpenTitle:", "private var askingSessionOpenIcon:", "private var askingSession:"]:
+    questions += block(signature).replace("private var", "var", 1) + "\n"
+questions += "}\n"
 with tempfile.TemporaryDirectory(prefix="clangnotch-layout-checks-") as folder:
     temp = Path(folder)
     enum_file = temp / "NotchMode.swift"
@@ -185,6 +222,7 @@ with tempfile.TemporaryDirectory(prefix="clangnotch-layout-checks-") as folder:
         str(root / "ClangNotch/Models/AgentInputModels.swift"),
         str(root / "ClangNotch/Models/ClaudeCodeModels.swift"),
         str(root / "ClangNotch/Views/Notch/NotchShape.swift"),
+        str(root / "ClangNotch/Views/Notch/NotchGlass.swift"),
         str(root / "ClangNotch/Views/Notch/DoneCheckmarkView.swift"),
         str(root / "ClangNotch/Views/Notch/NotchMotion.swift"),
         str(root / "ClangNotch/Views/Notch/ThinScrollers.swift"),

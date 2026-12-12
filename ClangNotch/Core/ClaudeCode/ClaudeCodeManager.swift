@@ -33,8 +33,9 @@ final class ClaudeCodeManager: ObservableObject {
         didSet {
             guard let id = lastCompletedTurn?.sessionId else { return }
             acknowledgedSessions.remove(id)
-            // 데모의 가짜 세션은 사용자의 확인 기록에 남기지 않는다.
-            if !DemoMode.isActive { unseenTurns.turnEnded(id) }
+            // 데모의 가짜 세션은 사용자의 확인 기록에 남기지 않는다. 헤드리스 실행도: 숨어 있어 확인할 길이 없는데
+            // 확인 안 한 턴은 목록에 영구히 붙잡힌다(`SessionRowRetention`).
+            if !DemoMode.isActive, sessionStates[id]?.entrypoint != .sdk { unseenTurns.turnEnded(id) }
         }
     }
 
@@ -171,12 +172,16 @@ final class ClaudeCodeManager: ObservableObject {
     /// CLI 세션 프로세스(`terminalPid`)별 터미널. tmux 조회는 프로세스를 띄우므로 메인 스레드 밖에서 찾는다: 스캔은 새 프로세스마다
     /// 한 번, 클릭은 매번(그 결과로 갱신한다).
     private var terminalsByPid: [Int: TerminalLocation] = [:]
+    /// 세션 프로세스를 품은 에디터(`SessionAppResolver.editor(hosting:)`). 터미널과 같이 백그라운드에서 한 번 찾는다.
+    @Published private(set) var editorsByPid: [Int: SessionAppDestination] = [:]
     private var terminalLookups: Set<Int> = []
     /// "다음 명령까지 숨기기"로 숨긴 세션과 그 시각: 목록, wing, 완료 드롭다운에서 빠지며 그 세션에
     /// 프롬프트가 다시 입력될 때까지 간다. 질문은 여전히 표시된다.
     @Published private(set) var hiddenSessions: [String: Date] = [:]
     /// 각 transcript 앞부분에서 읽은 실제 `cwd`(파일마다 바뀌지 않는다).
     private var cwdByFile: [String: String] = [:]
+    /// 앞부분에 아직 `cwd` 가 없던 transcript 와 그때의 수정 시각: 파일이 바뀐 뒤에만 다시 읽는다(매 스캔이 아니라).
+    private var cwdMissByFile: [String: Date] = [:]
     /// transcript별 가장 새로운 줄 타임스탬프. 파일의 mtime이 그대로인 동안 유효하다.
     private var lastEntryByFile: [String: (modified: Date, entry: Date)] = [:]
     /// 레지스트리 레코드가 없다고 해서 세션을 끝내려면 이만큼 조용해야 한다. 새 세션이나 /clear한 세션이
@@ -212,8 +217,11 @@ final class ClaudeCodeManager: ObservableObject {
 
     // MARK: - 공개 메서드
 
-    /// 활성 Claude Code 세션을 스캔한다
-    func scanForSessions() {
+    /// 활성 Claude Code 세션을 스캔한다.
+    /// `listing`: 메인 밖에서 미리 읽은 프로젝트 폴더와 transcript(`scanInBackground`). 없으면(폴더 감시자, 모르는
+    /// transcript 의 훅) 여기서 읽어 새 파일을 바로 잡는다(업스트림 227b1dd).
+    func scanForSessions(listing: [ProjectFolder]? = nil) {
+        scanGeneration += 1
         let fm = FileManager.default
         var sessions: [ClaudeSession] = []
 
@@ -264,11 +272,8 @@ final class ClaudeCodeManager: ObservableObject {
             debugLog("[ClaudeCode] Scanning projects dir for active terminal sessions...")
 
             do {
-                let projectDirs = try fm.contentsOfDirectory(at: projectsDir, includingPropertiesForKeys: [.contentModificationDateKey])
-                    .filter { url in
-                        var isDir: ObjCBool = false
-                        return fm.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
-                    }
+                let folders = listing ?? Self.projectFolders(in: projectsDir)
+                var listed: Set<String> = []
 
                 // IDE lock 세션이 이미 나타내는 프로젝트(같은 JSONL). 한 세션이 IDE 행과 터미널 행으로 두 번
                 // 보이지 않게 여기서는 건너뛴다.
@@ -277,7 +282,8 @@ final class ClaudeCodeManager: ObservableObject {
                 // 최근 JSONL마다 합성 세션 하나. 한 폴더에서 여러 Claude 세션이 도는 일이 흔한데, 가장 새 파일만
                 // 고르면 나머지가 가려졌다. 권한 프롬프트를 기다리느라 쓰기를 멈춘 세션도 그랬다. 조용해진 파일은
                 // 세션이 아직 working이나 waiting일 때만 유지한다.
-                for projectDir in projectDirs {
+                for folder in folders {
+                    let projectDir = folder.dir
                     if ideProjectKeys.contains(projectDir.lastPathComponent) {
                         debugLog("[ClaudeCode] Skipping terminal scan for \(projectDir.lastPathComponent) (covered by IDE session)")
                         continue
@@ -288,14 +294,15 @@ final class ClaudeCodeManager: ObservableObject {
                     let workspacePath = projectDir.lastPathComponent
                         .replacingOccurrences(of: "-", with: "/")
 
-                    for jsonlFile in findActiveSessionFiles(in: projectDir) {
-                        let sessionId = jsonlFile.deletingPathExtension().lastPathComponent
+                    for transcript in folder.transcripts {
+                        let jsonlFile = transcript.url
+                        let sessionId = transcript.id
                         var session = ClaudeSession(
                             pid: 0,  // 터미널 세션에는 단일 PID가 없다
                             workspaceFolders: ["\(workspacePath)#\(sessionId)"],
                             ideName: "Terminal"
                         )
-                        let modified = (try? jsonlFile.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                        let modified = transcript.modified
                         // 다른 곳에서 이어졌다: 그 행은 이어진 세션이다. 그 뒤 다시 쓰였다면 예외다.
                         if let ended = continuedTranscripts[jsonlFile.path] {
                             if modified <= ended { continue }
@@ -303,7 +310,7 @@ final class ClaudeCodeManager: ObservableObject {
                         }
                         // 방금 만들어진 파일은 아직 날짜가 있는 줄이 없을 수 있다: 처음부터 감시해서 첫 프롬프트를
                         // 실시간으로 읽는다.
-                        let born = (try? jsonlFile.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+                        let born = transcript.born
                         switch SessionRowRetention.decide(alive: live.map { $0[sessionId] != nil },
                                                           seenLive: seenLiveConversationIds.contains(sessionId),
                                                           acknowledged: acknowledgedSessions.contains(session.id),
@@ -321,16 +328,14 @@ final class ClaudeCodeManager: ObservableObject {
 
                         // JSONL `cwd` 필드의 실제 경로(디렉터리 이름 인코딩은 손실이 있다: 예컨대 "-Users-clang-error"는
                         // "_"와 "/"를 구분하지 못한다). 새 파일에는 첫 `cwd` 줄이 아직 없을 수 있으므로 찾은 것만 캐시한다.
-                        if let cwd = cwdByFile[jsonlFile.path] ?? extractCwd(from: jsonlFile) {
-                            cwdByFile[jsonlFile.path] = cwd
-                            session.cwd = cwd
-                        }
+                        if let cwd = cachedCwd(of: jsonlFile, modified: modified) { session.cwd = cwd }
+                        listed.insert(jsonlFile.path)
                         debugLog("[ClaudeCode] Terminal session: \(session.displayName) [id: \(sessionId.prefix(8))...]")
                         sessions.append(session)
                     }
                 }
-            } catch {
-                debugLog("[ClaudeCode] Error scanning projects: \(error)")
+                // 목록에서 빠진 파일의 미스는 잊는다: 다시 보이면 한 번 더 읽는다.
+                cwdMissByFile = cwdMissByFile.filter { listed.contains($0.key) }
             }
         }
 
@@ -395,6 +400,7 @@ final class ClaudeCodeManager: ObservableObject {
         }
 
         if let live { markMissedTurnEnds(sessions, live: live) }
+        refreshBackgroundShells()
         refreshSubagents()
         followActiveSession()
     }
@@ -417,6 +423,7 @@ final class ClaudeCodeManager: ObservableObject {
             checkedIdleAt[session.id] = idleAt
             // 서브에이전트를 기다리며 보류한 턴은 `refreshSubagents`가 끝을 알린다.
             guard !unseenTurns.contains(session.id), heldCompletions[session.id] == nil,
+                  sessionStates[session.id]?.entrypoint != .sdk,
                   let path = sessionJSONLPaths[session.id],
                   let ended = latestTurnEnd(in: URL(fileURLWithPath: path)),
                   ended > max(launchedAt, acknowledgedAt[session.id] ?? .distantPast) else { continue }
@@ -454,6 +461,7 @@ final class ClaudeCodeManager: ObservableObject {
     /// 오래 산다: transcript는 end_turn이라 하지만 프로세스는 레지스트리 레코드에서 `busy`로 남는다(2026-11-10 측정).
     /// 그래서 그 레코드가 실행 중인 서브에이전트와 중단된 서브에이전트를 가른다.
     private func refreshSubagents() {
+        catchUpAll()
         var live: [String: LiveSessionRecord]?
         var changed = false
         for (sessionId, path) in sessionJSONLPaths {
@@ -468,8 +476,9 @@ final class ClaudeCodeManager: ObservableObject {
                 let conversation = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
                 if live[conversation].map({ !$0.isIdle }) != true {
                     running = []
-                    // 프로세스가 결국 멈췄다: 보류했던 턴이 끝이었다.
-                    if let held {
+                    // 프로세스가 결국 멈췄다: 보류했던 턴이 끝이었다. 백그라운드 셸을 기다리는 중이면 아니다
+                    // (`shell`은 여기서 idle로 읽힌다).
+                    if let held, sessionStates[sessionId]?.shellWaitSince == nil {
                         heldCompletions[sessionId] = nil
                         lastCompletedTurn = held
                     }
@@ -477,6 +486,100 @@ final class ClaudeCodeManager: ObservableObject {
             }
             guard running != shown else { continue }
             sessionStates[sessionId]?.subagents = running
+            syncStateIfSelected(sessionId)
+            changed = true
+        }
+        if changed { objectWillChange.send() }
+    }
+
+    // MARK: - 백그라운드 셸
+
+    /// 줄 하나에서 셸을 시작하고 끝낸다: 셸을 남긴 Bash·Monitor 결과, TaskStop 결과, 셸을 가리키는 알림.
+    /// 기록 읽기도 목록을 만든다.
+    private func trackBackgroundShells(_ json: [String: Any], sessionId: String, lineDate: Date) {
+        guard AppSettings.shared.showClaudeBackgroundShells, var state = sessionStates[sessionId] else { return }
+        let before = state.backgroundShells
+        if let result = json["toolUseResult"] as? [String: Any],
+           let block = ((json["message"] as? [String: Any])?["content"] as? [[String: Any]])?
+               .first(where: { $0["type"] as? String == "tool_result" }),
+           let toolUseId = block["tool_use_id"] as? String {
+            let tool = state.recentTools.first { $0.id == toolUseId } ?? state.activeTools.first { $0.id == toolUseId }
+            let text = block["content"] as? String
+                ?? (block["content"] as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined(separator: "\n")
+            if let shell = ClaudeBackgroundShells.started(by: result, tool: tool, resultText: text, at: lineDate),
+               !state.backgroundShells.contains(where: { $0.id == shell.id }) {
+                state.backgroundShells.append(shell)
+            }
+            // Claude가 자기 턴에서 껐다: 알릴 것이 없다.
+            if let id = ClaudeBackgroundShells.stopped(by: result) { state.backgroundShells.removeAll { $0.id == id } }
+        }
+        if let text = ClaudeBackgroundShells.notificationText(in: json) {
+            let abandoned = Set(ClaudeBackgroundShells.abandoned(in: text))
+            state.backgroundShells.removeAll { abandoned.contains($0.id) }
+            // 한 블록이 최대 세 번 온다(큐에 넣을 때, 꺼낼 때, 턴의 프롬프트로): 첫 번째만 셸을 찾는다.
+            for notice in ClaudeBackgroundShells.notices(in: text) {
+                guard let index = state.backgroundShells.firstIndex(where: { $0.id == notice.taskId }) else { continue }
+                if notice.status != nil {
+                    state.backgroundShells.remove(at: index)
+                    // Claude가 이것으로 다음 턴을 시작한다: 레지스트리가 그렇다고 말할 틈을 기다림이 준다
+                    // (`refreshBackgroundShells`).
+                    if isLoadingHistoryBySession[sessionId] != true { state.lastUpdateTime = max(state.lastUpdateTime ?? lineDate, lineDate) }
+                } else if notice.event != nil {
+                    state.backgroundShells[index].lastOutput = lineDate
+                }
+            }
+        }
+        guard state.backgroundShells != before else { return }
+        sessionStates[sessionId] = state
+        syncStateIfSelected(sessionId)
+        objectWillChange.send()
+    }
+
+    /// 셸의 마지막 출력과 그것이 붙잡은 기다림, 스캔마다 `refreshSubagents` 앞에서. 아무것도 붙잡지 않으면
+    /// `refreshSubagents`가 보류한 턴을 발표한다. 끝난 프로세스는 셸도 데려간다.
+    private func refreshBackgroundShells() {
+        var live: [String: LiveSessionRecord]?
+        var changed = false
+        let now = Date()
+        for (sessionId, path) in sessionJSONLPaths {
+            guard var state = sessionStates[sessionId],
+                  !state.backgroundShells.isEmpty || state.shellWaitSince != nil else { continue }
+            let before = state
+            if !AppSettings.shared.showClaudeBackgroundShells {
+                state.backgroundShells.removeAll()
+            } else {
+                if live == nil { live = liveSessionRecords() }
+                // 지금은 레지스트리를 읽을 수 없다: 이 세션은 그대로 둔다.
+                guard let live else { continue }
+                let conversation = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+                if live[conversation] == nil,
+                   seenLiveConversationIds.contains(conversation) || state.entrypoint == .terminal {
+                    state.backgroundShells.removeAll()
+                    state.shellWaitSince = nil
+                }
+                for index in state.backgroundShells.indices {
+                    guard let file = state.backgroundShells[index].outputFile,
+                          let modified = (try? FileManager.default.attributesOfItem(atPath: file))?[.modificationDate] as? Date,
+                          modified > (state.backgroundShells[index].lastOutput ?? .distantPast) else { continue }
+                    state.backgroundShells[index].lastOutput = modified
+                }
+            }
+            if let since = state.shellWaitSince {
+                let holding = state.backgroundShells.filter(\.holdsDone)
+                // 마지막 셸이 끝났다: 그 알림이 시작한 Claude의 다음 턴이 Done을 말한다. 보류한 턴까지 발표하면 두 번
+                // 말하게 되므로, 유예 안에 턴이 오지 않았을 때만(또는 그 턴이 텍스트 없이 끝났을 때만) 발표한다.
+                // 턴이 도는 동안에는 놓지 않는다: 앞 기다림의 시계로 재면 이 턴이 새로 띄운 셸까지 놓아, 턴이 끝나자마자
+                // Done이 뜬다(앞 셸이 10분 넘게 돌았거나 직접 지정 시간이 지났을 때). 턴이 끝날 때 `waitOnShells`가 시계를 정한다.
+                let releases = state.turnStartTime == nil && (holding.isEmpty
+                    ? now.timeIntervalSince(state.lastUpdateTime ?? .distantPast) > idleStatusGrace
+                    : ClaudeBackgroundShells.releasesWait(since: since, holding: holding, now: now, limits: ShellWaitTime.limits))
+                if releases {
+                    state.shellWaitSince = nil
+                    for index in state.backgroundShells.indices { state.backgroundShells[index].holdsDone = false }
+                }
+            }
+            guard state != before else { continue }
+            sessionStates[sessionId] = state
             syncStateIfSelected(sessionId)
             changed = true
         }
@@ -536,7 +639,10 @@ final class ClaudeCodeManager: ObservableObject {
         // 대화를 쥐고 있는 프로세스가 그 줄보다 우선한다: 다른 앱에서 포크하거나 재개한 세션은 거기서의
         // 다음 턴까지 첫 앱의 줄로 끝난다.
         let entrypoint = live?.entrypoint ?? sessionStates[targetSession.id]?.entrypoint ?? .unknown
-        if var destination = SessionAppDestination.claude(entrypoint: entrypoint, ideName: targetSession.ideName) {
+        // 프로세스가 에디터 안에 있으면(확장, 에디터 터미널의 CLI) 그 에디터(업스트림 aa4d901). 백그라운드에서 이미 찾아 둔 것.
+        let editor = live.flatMap { editorsByPid[$0.terminalPid] }
+        if var destination = SessionAppDestination.claude(entrypoint: entrypoint, ideName: targetSession.ideName,
+                                                          editor: editor) {
             // 붙은 터미널이 없는 백그라운드 세션: 갈 탭이 없으니 Orca 새 터미널에서 붙는다. 정지한 세션도 attach 가 되살린다.
             if destination == .terminal, let job = conversation.flatMap({ unattachedJob($0, live: live) }),
                SessionAppLauncher.attach(job: job, folder: targetSession.workspacePath ?? "") { return }
@@ -573,17 +679,34 @@ final class ClaudeCodeManager: ObservableObject {
         return terminalsByPid[pid]
     }
 
-    /// 새로 보인 세션 프로세스의 터미널을 백그라운드에서 찾는다. 끝난 프로세스의 것은 잊는다(pid는 재사용된다).
+    /// 세션이 도는 앱: 줄의 entrypoint 로 정하되, 프로세스가 에디터 안에 있으면 그 에디터(업스트림 aa4d901).
+    func appDestination(for session: ClaudeSession) -> SessionAppDestination? {
+        let destination = SessionAppDestination.claude(entrypoint: sessionStates[session.id]?.entrypoint ?? .unknown,
+                                                       ideName: session.ideName)
+        guard destination != .claude, let conversation = conversationId(for: session),
+              let pid = lastLiveRecords?[conversation]?.terminalPid, let editor = editorsByPid[pid] else { return destination }
+        return editor
+    }
+
+    /// 새로 보인 세션 프로세스의 터미널과 그것을 품은 에디터를 백그라운드에서 찾는다. 끝난 프로세스의 것은 잊는다(pid는
+    /// 재사용된다).
     private func lookUpTerminals(for live: [String: LiveSessionRecord]) {
         let pids = Set(live.values.map(\.terminalPid))
         terminalLookups.formIntersection(pids)
         terminalsByPid = terminalsByPid.filter { pids.contains($0.key) }
+        // 바뀔 때만 발행한다: 스캔마다 같은 값을 넣으면 노치가 다시 그려진다.
+        let editors = editorsByPid.filter { pids.contains($0.key) }
+        if editors.count != editorsByPid.count { editorsByPid = editors }
         for pid in pids.subtracting(terminalLookups) {
             terminalLookups.insert(pid)
             Task {
-                let terminal = await Task.detached(priority: .utility) { SessionAppResolver.terminal(pid: pid_t(pid)) }.value
+                let (terminal, editor) = await Task.detached(priority: .utility) {
+                    (SessionAppResolver.terminal(pid: pid_t(pid)), SessionAppResolver.editor(hosting: pid_t(pid)))
+                }.value
                 // 찾는 사이에 프로세스가 끝났으면 버린다.
-                if terminalLookups.contains(pid) { terminalsByPid[pid] = terminal }
+                guard terminalLookups.contains(pid) else { return }
+                terminalsByPid[pid] = terminal
+                if let editor { editorsByPid[pid] = editor }
             }
         }
     }
@@ -623,34 +746,44 @@ final class ClaudeCodeManager: ObservableObject {
 
     // MARK: - 세션 스캔
 
+    /// Claude Code 의 노치 훅은 켜져 있는 동안 들어가고 끄면 빠진다(업스트림 2673724).
+    func syncHooks() {
+        // 데모는 ~/.claude/settings.json을 건드리지 않는다.
+        guard !DemoMode.isActive, let port = UInt16(exactly: AppSettings.shared.hookPort) else { return }
+        let on = AppSettings.shared.showSourceClaudeCode
+        let file = claudeDir.appendingPathComponent("settings.json")
+        do {
+            if on { try ClaudeQuestionHooks.install(in: claudeDir, port: port) } else { try ClaudeQuestionHooks.remove(in: claudeDir) }
+        } catch {
+            debugLog("[ClaudeCode] Could not update question hooks: \(error.localizedDescription)")
+        }
+        do {
+            if on { try PermissionHooks.install(in: file, port: port, maxTime: 600) } else { try PermissionHooks.remove(from: file) }
+        } catch {
+            debugLog("[ClaudeCode] Could not update permission hook: \(error.localizedDescription)")
+        }
+        do {
+            if on {
+                try ClaudeNotificationHooks.install(in: file, port: port, types: Self.attentionNotificationTypes.sorted())
+            } else {
+                try ClaudeNotificationHooks.remove(from: file)
+            }
+        } catch {
+            debugLog("[ClaudeCode] Could not update notification hook: \(error.localizedDescription)")
+        }
+        do {
+            if on { try StatuslineBridge.install(in: file, port: port) } else { try StatuslineBridge.remove(from: file) }
+        } catch {
+            debugLog("[ClaudeCode] Could not update the status line: \(error.localizedDescription)")
+        }
+        // 다음 단계 훅도 showSourceClaudeCode 를 따른다.
+        syncNextStepHook()
+    }
+
     private func startSessionScanning() {
         // 데모는 실제 transcript를 읽지도, ~/.claude/settings.json을 건드리지도 않는다.
         guard !DemoMode.isActive else { return }
-        if AppSettings.shared.showSourceClaudeCode,
-           let port = UInt16(exactly: AppSettings.shared.hookPort) {
-            do {
-                try ClaudeQuestionHooks.install(in: claudeDir, port: port)
-            } catch {
-                debugLog("[ClaudeCode] Could not install question hooks: \(error.localizedDescription)")
-            }
-            do {
-                try PermissionHooks.install(in: claudeDir.appendingPathComponent("settings.json"), port: port, maxTime: 600)
-            } catch {
-                debugLog("[ClaudeCode] Could not install permission hook: \(error.localizedDescription)")
-            }
-            do {
-                try ClaudeNotificationHooks.install(in: claudeDir.appendingPathComponent("settings.json"), port: port,
-                                                    types: Self.attentionNotificationTypes.sorted())
-            } catch {
-                debugLog("[ClaudeCode] Could not install notification hook: \(error.localizedDescription)")
-            }
-            do {
-                try StatuslineBridge.install(in: claudeDir.appendingPathComponent("settings.json"), port: port)
-            } catch {
-                debugLog("[ClaudeCode] Could not wrap the status line: \(error.localizedDescription)")
-            }
-        }
-        syncNextStepHook()
+        syncHooks()
         scanForSessions()
         startWatchingProjectsDirectory()
         startWatchingRegistryDirectory()
@@ -660,13 +793,26 @@ final class ClaudeCodeManager: ObservableObject {
         scheduleNextScan()
     }
 
+    /// 스캔마다 올린다: 백그라운드에서 읽은 목록이 그사이 돈 스캔(더 새 파일을 봤을 수 있는 폴더 감시자의 것) 위에
+    /// 덮이지 않게.
+    private var scanGeneration = 0
+
+    /// 타이머의 스캔: 폴더 목록은 메인 밖에서 읽고, 무엇을 보일지는 여기서 현재 상태로 정한다(업스트림 227b1dd).
+    private func scanInBackground() async {
+        let generation = scanGeneration
+        let dir = projectsDir
+        let listing = await Task.detached(priority: .utility) { Self.projectFolders(in: dir) }.value
+        guard generation == scanGeneration else { return }
+        scanForSessions(listing: listing)
+    }
+
     private func scheduleNextScan() {
         sessionScanTimer?.invalidate()
         let interval = hasAnySessionActivity || Date() < fastScanUntil ? Self.busyScanInterval : Self.quietScanInterval
         sessionScanTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.sessionScanTimer != nil else { return }
-                self.scanForSessions()
+                await self.scanInBackground()
                 self.scheduleNextScan()
             }
         }
@@ -795,7 +941,13 @@ final class ClaudeCodeManager: ObservableObject {
         }
     }
 
-    func isHidden(_ sessionId: String) -> Bool { hiddenSessions[sessionId] != nil }
+    /// 숨김: "다음 명령까지 숨기기"로 뺀 세션, 그리고 헤드리스 실행(`claude -p`·Agent SDK, 줄의 entrypoint 가 `sdk-*`).
+    /// 헤드리스 실행은 돌아갈 터미널이 없고, 스크립트·도구가 수십 개씩 띄워 목록과 완료 알림을 덮었다(사용자, 2026-12-12).
+    /// 질문·권한은 숨긴 세션도 여전히 날개를 켠다(`hasAnySessionActivity`).
+    /// ponytail: SDK 로 직접 만든 에이전트를 노치에서 보고 싶어지면 설정 스위치로 승격한다.
+    func isHidden(_ sessionId: String) -> Bool {
+        hiddenSessions[sessionId] != nil || sessionStates[sessionId]?.entrypoint == .sdk
+    }
 
     /// "다음 명령까지 숨기기": 세션에 프롬프트가 다시 입력될 때까지 notch에서 뺀다. 확인한 것으로도 친다.
     /// 숨겨진 동안 종료되면 계속 사라진 채로 둔다.
@@ -974,6 +1126,12 @@ final class ClaudeCodeManager: ObservableObject {
             } else if sessionState.turnStartTime != nil {
                 sessionState.turnStartTime = lastActivity
             }
+            // 다시 읽은 기다림은 프로세스가 도는 동안만 유효하다: 끝난 프로세스(또는 읽을 수 없는 레지스트리)의
+            // transcript는 끝낼 것 없이 계속 작업 중으로 남긴다.
+            if sessionState.shellWaitSince != nil,
+               liveSessionRecords()?[file.deletingPathExtension().lastPathComponent] == nil {
+                sessionState.shellWaitSince = nil
+            }
             sessionStates[sessionId] = sessionState
 
             // 선택된 세션이면 메인 state에도 동기화한다
@@ -1004,6 +1162,16 @@ final class ClaudeCodeManager: ObservableObject {
         resetIdleTimer()
     }
 
+    /// 훅이나 레지스트리 검사를 처리하기 전에: 그보다 먼저 쓰인 줄이 먼저 적용돼 있어야 한다. 감시자 이벤트가 메인 큐에서
+    /// 훅 뒤에 있을 수 있다 — 권한 훅이 켠 "승인 필요"를 늦게 처리된 직전 줄의 tool_result 가 다시 껐다(업스트림 a3d51a4).
+    func catchUp(transcript path: String) {
+        if let sessionId = sessionId(forTranscript: path) { readNewSessionDataForSession(sessionId: sessionId) }
+    }
+
+    private func catchUpAll() {
+        for sessionId in Array(sessionFileHandles.keys) { readNewSessionDataForSession(sessionId: sessionId) }
+    }
+
     /// `state`는 선택된 세션의 `sessionStates[id]`를 비춘다 — 항상 구조체 전체 복사이며 필드별 동기화가
     /// 아니므로 둘이 어긋날 수 없다.
     private func syncStateIfSelected(_ sessionId: String) {
@@ -1021,6 +1189,7 @@ final class ClaudeCodeManager: ObservableObject {
     }
 
     private func markAllSessionsIdle() {
+        catchUpAll()
         let now = Date()
         var nextCheck: TimeInterval?
         objectWillChange.send()
@@ -1188,6 +1357,8 @@ final class ClaudeCodeManager: ObservableObject {
             sessionState.entrypoint = ClaudeEntrypoint(raw: entrypoint)
             sessionStates[sessionId] = sessionState
             syncStateIfSelected(sessionId)
+            // 줄을 읽기 전에 끝났거나 이전 실행이 남긴 헤드리스 실행의 확인 안 한 턴은 지운다(숨어서 확인할 수 없다).
+            if sessionState.entrypoint == .sdk, unseenTurns.contains(sessionId) { unseenTurns.seen(sessionId) }
         }
 
         // 세션이 작업하는 브랜치(워크트리 자신의 것, 또는 세션 도중 전환한 것). 바뀔 때만 쓴다:
@@ -1231,6 +1402,7 @@ final class ClaudeCodeManager: ObservableObject {
             parseMessageForSession(message, sessionId: sessionId, lineDate: lineDate,
                                    isMeta: json["isMeta"] as? Bool == true, injected: Self.isInjected(json))
         }
+        trackBackgroundShells(json, sessionId: sessionId, lineDate: lineDate)
     }
 
     /// 대화 텍스트(사용자 프롬프트 + assistant 응답)를 세션 상태에 담는다. `injected`(Claude Code가 끼워 넣은 줄)는
@@ -1293,7 +1465,9 @@ final class ClaudeCodeManager: ObservableObject {
                                         isMeta: Bool = false, injected: Bool = false) {
         guard var sessionState = sessionStates[sessionId] else { return }
 
-        if let model = message["model"] as? String {
+        // "<synthetic>" 은 Claude Code 자신의 메시지(API 오류)다: 세션의 진짜 모델을 지킨다. 그 모델이 세션 줄에
+        // 이름을 보여 주고 컨텍스트 창을 찾는다(업스트림 b76fb09).
+        if let model = message["model"] as? String, !model.hasPrefix("<") {
             sessionState.model = model
         }
 
@@ -1464,12 +1638,18 @@ final class ClaudeCodeManager: ObservableObject {
                 // 보인다) 턴은 버리지 않고 보류하며, `refreshSubagents`가 정리한다.
                 sessionState.subagents = sessionJSONLPaths[sessionId]
                     .map { subagents(inTranscriptAt: $0, waitingOn: sessionState.activeTools) } ?? []
-                if sessionState.subagents.isEmpty {
+                // 백그라운드 셸도 정해진 시간 안에서 같은 식으로 붙잡는다(`refreshBackgroundShells`).
+                let shellsHold = sessionState.waitOnShells(at: Date())
+                if sessionState.subagents.isEmpty, !shellsHold {
                     heldCompletions[sessionId] = nil
                     lastCompletedTurn = turn
                 } else {
                     heldCompletions[sessionId] = turn
                 }
+            } else if stopReason == "end_turn", hasAnswerText, isLoadingHistoryBySession[sessionId] == true {
+                // 재시작 뒤 다시 읽었다: 기다림이 돌아오고 시계는 그 줄부터 잰다(다시 읽은 턴의 Done은 발표하지 않는다.
+                // 다음 턴이 말한다).
+                _ = sessionState.waitOnShells(at: lineDate ?? Date())
             }
         }
 
@@ -1570,6 +1750,7 @@ final class ClaudeCodeManager: ObservableObject {
         // 첫 질문이 새 세션의 디렉터리 watcher보다 앞설 수 있다.
         if !sessionJSONLPaths.values.contains(transcriptPath) { scanForSessions() }
         guard let sessionId = sessionJSONLPaths.first(where: { $0.value == transcriptPath })?.key else { return }
+        readNewSessionDataForSession(sessionId: sessionId)
 
         if event == "PreToolUse" {
             guard completedQuestionHookIDs[sessionId]?.contains(toolId) != true else { return }
@@ -1597,6 +1778,7 @@ final class ClaudeCodeManager: ObservableObject {
         // 이를 낸다("Claude is waiting for your input"). 그래서 사용자가 아직 답하지 않은 끝난 세션이 모두
         // 권한 요청처럼 잘못 켜지고 notch 드롭다운이 튀어나온다.
         guard Self.attentionNotificationTypes.contains(notificationType) else { return }
+        catchUp(transcript: transcriptPath)
         guard let sessionId = sessionJSONLPaths.first(where: { $0.value == transcriptPath })?.key,
               var sessionState = sessionStates[sessionId] else {
             debugLog("[ClaudeCode] Notification hook: no matching watched session for \(transcriptPath)")
@@ -1636,6 +1818,7 @@ final class ClaudeCodeManager: ObservableObject {
     /// 종료됐다(도구나 질문 도중에 닫힌 transcript는 tool_result를 받지 못한다). 도구와 질문은 침묵
     /// 타임아웃에서 제외되고, 일반 턴도 그러지 않으면 5분 내내 working으로 읽힌다.
     private func clearEndedSessions() {
+        catchUpAll()
         let now = Date()
         let candidates = sessionStates.compactMap { id, state -> (id: String, conversationId: String)? in
             guard state.isActive || state.needsPermission || state.isAwaitingInput,
@@ -1655,6 +1838,8 @@ final class ClaudeCodeManager: ObservableObject {
                 // 우리의 마지막 활동 이후에 들어간 idle 상태만 이를 끝낸다.
                 guard record.isIdle, let changedAt = record.statusChangedAt,
                       changedAt >= lastActivity.addingTimeInterval(-1) else { continue }
+                // 끝난 턴이 백그라운드 셸을 기다리는 동안의 `shell`: 그 기다림은 `refreshBackgroundShells`가 끝낸다.
+                if record.waitsOnShells, state.shellWaitSince != nil { continue }
                 // 메시지에 끝을 표시할 텍스트가 없었더라도 턴은 끝났다.
                 if state.stagedWrapUp != nil {
                     state.showStagedWrapUp()
@@ -1681,7 +1866,11 @@ final class ClaudeCodeManager: ObservableObject {
             // 다음 단계 상자는 idle보다 오래 살고, 종료만 이를 버린다.
             let exited = live[candidate.conversationId] == nil
             state.pendingInputRequests.removeAll { exited || !$0.isWrapUp }
-            if exited { state.stagedWrapUp = nil }
+            if exited {
+                state.stagedWrapUp = nil
+                state.backgroundShells.removeAll()
+                state.shellWaitSince = nil
+            }
             state.isThinking = false
             state.turnStartTime = nil
             state.needsPermission = false
@@ -1700,6 +1889,8 @@ final class ClaudeCodeManager: ObservableObject {
         state.turnStartTime = nil
         state.activeTools.removeAll()
         state.subagents.removeAll()
+        state.backgroundShells.removeAll()
+        state.shellWaitSince = nil
         state.pendingInputRequests.removeAll()
         state.stagedWrapUp = nil
         state.needsPermission = false
@@ -1733,6 +1924,8 @@ final class ClaudeCodeManager: ObservableObject {
         let hostSessionId: String?
         /// 백그라운드 세션(`claude --bg`)의 작업 id. 일반 세션에는 없다.
         let jobId: String?
+        /// 상태가 `shell`: 백그라운드 셸만 도는 동안도 이렇다. 끝난 턴이 셸을 기다리는 중이면 끝으로 읽지 않는다.
+        var waitsOnShells: Bool = false
     }
 
     /// 실행 중인 Claude Code 프로세스가 쥐고 있는 대화 id, Claude Code 자신의 레지스트리
@@ -1772,7 +1965,8 @@ final class ClaudeCodeManager: ObservableObject {
                 statusChangedAt: (record["statusUpdatedAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) },
                 entrypoint: entrypoint == .unknown ? nil : entrypoint,
                 hostSessionId: record["hostSessionId"] as? String,
-                jobId: record["jobId"] as? String
+                jobId: record["jobId"] as? String,
+                waitsOnShells: status == "shell"
             )
         }
         for (conversationId, job) in jobs {
@@ -1815,7 +2009,11 @@ final class ClaudeCodeManager: ObservableObject {
         // Claude Code 자신의 used_percentage가 쓰는 것과 같은, 입력만의 합.
         let used = usage.inputTokens + usage.cacheCreationInputTokens + usage.cacheReadInputTokens
         guard used > 0 else { return nil }
-        return (used, contextWindow(for: sessionId, used: used))
+        // 모델 창 전체가 아니라 자동 압축 창 기준이다(업스트림 7304741). 그것을 넘었으면 이 앱이 못 읽는 창으로 도는
+        // 세션이다(CLAUDE_CODE_AUTO_COMPACT_WINDOW, 프로젝트 설정): 그때는 모델 창 전체.
+        let window = contextWindow(for: sessionId, used: used)
+        let compact = ClaudeAutoCompact.window(model: sessionStates[sessionId]?.model, contextWindow: window)
+        return (used, used > compact ? window : compact)
     }
 
     private static let windowByModelKey = "claudeContextWindowByModel"
@@ -2116,6 +2314,20 @@ final class ClaudeCodeManager: ObservableObject {
         if needingPermission != sessionsNeedingPermission { sessionsNeedingPermission = needingPermission }
     }
 
+    /// transcript 의 실제 `cwd`. 찾은 것은 캐시하고, 앞부분에 아직 없으면 그때의 수정 시각을 적어 두어 파일이 바뀐
+    /// 뒤에만 다시 읽는다(매 스캔이 아니라. 업스트림 a416cc5).
+    private func cachedCwd(of file: URL, modified: Date) -> String? {
+        if let cwd = cwdByFile[file.path] { return cwd }
+        guard cwdMissByFile[file.path] != modified else { return nil }
+        guard let cwd = extractCwd(from: file) else {
+            cwdMissByFile[file.path] = modified
+            return nil
+        }
+        cwdByFile[file.path] = cwd
+        cwdMissByFile[file.path] = nil
+        return cwd
+    }
+
     /// 세션 JSONL의 최상위 `cwd` 필드에서 실제 작업 디렉터리를 읽는다. 제한된 앞부분만 읽는다 — `cwd`는
     /// 첫 메시지 줄에 나온다. 못 찾으면 nil(예: 파일이 summary만 있는 줄로 시작하고 짧을 때).
     private func extractCwd(from jsonlFile: URL) -> String? {
@@ -2173,34 +2385,58 @@ final class ClaudeCodeManager: ObservableObject {
         }
     }
 
-    private func findActiveSessionFiles(in projectDir: URL) -> [URL] {
+    /// 프로젝트 폴더와 그 transcript.
+    struct ProjectFolder: Sendable {
+        let dir: URL
+        let transcripts: [Transcript]
+    }
+
+    /// 모든 프로젝트 폴더와 transcript: 스캔의 파일 시스템 부분, 메인 밖에서 돌려도 된다. 폴더인지는 목록과 같이
+    /// 오고, 심볼릭 링크만 따로 본다(폴더마다 매 스캔 stat 하던 것이 낭비였다). 업스트림 227b1dd.
+    nonisolated static func projectFolders(in projectsDir: URL) -> [ProjectFolder] {
         let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: projectsDir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return [] }
+        return entries
+            .filter { url in
+                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if values?.isDirectory == true { return true }
+                guard values?.isSymbolicLink != false else { return false }
+                var isDir: ObjCBool = false
+                return fm.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+            }
+            .map { ProjectFolder(dir: $0, transcripts: transcripts(in: $0)) }
+    }
 
-        guard fm.fileExists(atPath: projectDir.path) else {
-            debugLog("[ClaudeCode] findActiveSessionFiles: directory does not exist: \(projectDir.path)")
-            return []
-        }
+    /// 스캔에 필요한 두 날짜를 가진 transcript.
+    struct Transcript: Sendable {
+        let url: URL
+        /// ".jsonl" 을 뗀 파일 이름: 대화 id.
+        let id: String
+        let modified: Date
+        let born: Date
+    }
 
-        do {
-            let allFiles = try fm.contentsOfDirectory(at: projectDir, includingPropertiesForKeys: [.contentModificationDateKey])
-            debugLog("[ClaudeCode] findActiveSessionFiles: \(allFiles.count) files in \(projectDir.lastPathComponent)")
+    /// 폴더의 transcript, 새것부터. 날짜는 목록과 같이 파일마다 한 번 읽는다: 정렬 비교 안에서 날짜를 읽고 파일마다
+    /// 생성일을 또 읽던 것이 스캔의 대부분이었다(업스트림 a416cc5).
+    nonisolated private static func transcripts(in projectDir: URL) -> [Transcript] {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .creationDateKey]
+        guard let allFiles = try? FileManager.default.contentsOfDirectory(
+            at: projectDir, includingPropertiesForKeys: Array(keys)) else { return [] }
+        return allFiles
+            .compactMap { url -> Transcript? in
+                // "<id>.jsonl", 서브에이전트의 "agent-…" 는 아니다.
+                let name = url.lastPathComponent
+                guard name.count > 6, name.hasSuffix(".jsonl"), !name.hasPrefix("agent-") else { return nil }
+                let values = try? url.resourceValues(forKeys: keys)
+                return Transcript(url: url, id: String(name.dropLast(6)),
+                                  modified: values?.contentModificationDate ?? .distantPast,
+                                  born: values?.creationDate ?? .distantPast)
+            }
+            .sorted { $0.modified > $1.modified }
+    }
 
-            let files = allFiles
-                .filter { $0.pathExtension == "jsonl" && !$0.lastPathComponent.hasPrefix("agent-") }
-                .sorted { url1, url2 in
-                    let date1 = (try? url1.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-                    let date2 = (try? url2.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-                    return date1 > date2
-                }
-
-            debugLog("[ClaudeCode] findActiveSessionFiles: \(files.count) JSONL files found")
-
-            // 첫 파일만이 아니라 최근 파일을 모두 돌려준다
-            return files
-        } catch {
-            debugLog("[ClaudeCode] findActiveSessionFiles: error: \(error)")
-            return []
-        }
+    private func findActiveSessionFiles(in projectDir: URL) -> [URL] {
+        Self.transcripts(in: projectDir).map(\.url)
     }
 }
 

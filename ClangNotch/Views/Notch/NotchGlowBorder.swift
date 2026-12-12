@@ -285,37 +285,328 @@ struct ClosedToolTransitionLabel: View {
 /// 날개 알약 아래의 선으로, 1.4s마다 세그먼트 하나가 그 위를 달린다. 동작 줄이기에서는 정지.
 /// 일시정지되면 세그먼트가 달리던 위치에서 멈춘다: 위상이 시계에서 나오므로 일시정지된 트랙
 /// (윙이 "Waiting"으로 바뀌면 새 뷰)도 같은 자리를 읽는다.
-private struct ClosedToolTrack: View {
+/// Core Animation 으로 그린다(업스트림 a416cc5): 25fps `TimelineView` 였을 때는 한 걸음마다 SwiftUI 가 닫힌 노치
+/// 전체를 메인 스레드에서 다시 배치하고 그렸다 — 에이전트가 일하는 동안 앱 CPU 의 가장 큰 몫. 이제 글로우처럼
+/// 렌더 서버가 세그먼트를 옮긴다.
+private struct ClosedToolTrack: NSViewRepresentable {
     let color: Color
     var isPaused = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// 숨겨진 노치(전체 화면 앱, Mission Control)는 알파 0일 뿐이다: 타임라인이 보는 사람도 없는
-    /// 윙을 초당 25번 계속 다시 그리게 된다.
+    @Environment(\.colorScheme) private var scheme
+    /// 숨겨진 노치(전체 화면 앱, Mission Control)는 알파 0일 뿐이다: 보는 사람이 없으면 아무것도 돌지 않는다.
+    /// 커서 아래 날개도 본다(페이드).
     @ObservedObject private var ui = UICoordinator.shared
-    /// 뷰가 만들어질 때 취하므로, 일시정지 상태로 시작하는 트랙도 첫 프레임부터 이 값을 갖는다.
-    @State private var frozenPhase = ClosedToolTrack.phase(at: Date())
+    @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var powerMonitor = PowerStateMonitor.shared
 
-    private static func phase(at date: Date) -> Double {
-        date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
+    func makeNSView(context: Context) -> ClosedToolTrackView { ClosedToolTrackView() }
+
+    func updateNSView(_ view: ClosedToolTrackView, context: Context) {
+        let ink: NSColor = scheme == .dark ? .white : .black
+        view.update(ClosedToolTrackView.Config(
+            color: NSColor(color), rail: ink.withAlphaComponent(0.1),
+            held: isPaused, still: reduceMotion || !ui.isVisible,
+            // 배터리 절약: 배터리로 돌 때는 글로우처럼 최대 30fps.
+            maxFrameRate: settings.batterySaverEnabled && !powerMonitor.isCharging ? 30 : 0,
+            fade: WingFade(notchWidth: getClosedNotchSize().width,
+                           left: ui.hoveredWing == .left ? 1 : 0, right: ui.hoveredWing == .right ? 1 : 0)))
+    }
+}
+
+/// `ClosedToolTrack` 의 레이어. 날개 알약을 채우고 아래 1.5pt 만 그려서, SwiftUI 의 clip 처럼 알약의 캡슐이 선의
+/// 양 끝을 자른다.
+final class ClosedToolTrackView: NSView {
+    struct Config: Equatable {
+        var color: NSColor
+        var rail: NSColor
+        /// 사용자를 기다린다: 세그먼트가 있던 자리에 멈춘다.
+        var held: Bool
+        /// 동작 줄이기나 숨겨진 노치: 아무것도 움직이지 않는다.
+        var still: Bool
+        var maxFrameRate: Float
+        var fade: WingFade
     }
 
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 25.0, paused: reduceMotion || isPaused || !ui.isVisible)) { timeline in
-            // 양 끝 근처에서는 세그먼트가 대부분 잘리고, 멈춘 세그먼트는 온전하게 남는다.
-            let phase = isPaused ? min(max(frozenPhase, 0.26), 0.74) : Self.phase(at: timeline.date)
-            GeometryReader { proxy in
-                let width = proxy.size.width
-                ZStack(alignment: .leading) {
-                    Capsule().fill(NotchPalette.ink.opacity(0.1))
-                    Capsule().fill(color)
-                        .frame(width: width * 0.35)
-                        .offset(x: -width * 0.35 + phase * width * 1.35)
-                }
-                .frame(height: 1.5)
-                .clipShape(Capsule())
-                .frame(maxHeight: .infinity, alignment: .bottom)
+    private static let period = 1.4
+    private static let lineHeight: CGFloat = 1.5
+    /// 세그먼트 길이(선 길이에 대한 비율).
+    private static let segment: CGFloat = 0.35
+
+    private let rail = CALayer()
+    private let runner = CALayer()
+    private let fadeMask = CAGradientLayer()
+    private var config: Config?
+    private var laidOutWidth: CGFloat = 0
+    /// 뷰가 만들어질 때 취하므로, 일시정지 상태로 시작하는 트랙도 첫 프레임부터 이 값을 갖는다.
+    private var frozenPhase = ClosedToolTrackView.phase()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        rail.masksToBounds = true
+        rail.cornerRadius = Self.lineHeight / 2
+        runner.cornerRadius = Self.lineHeight / 2
+        runner.anchorPoint = CGPoint(x: 0, y: 0.5)
+        rail.addSublayer(runner)
+        layer?.addSublayer(rail)
+        fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
+        fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 클릭은 노치의 것이다. 선은 받지 않는다.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private static func phase() -> Double {
+        Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
+    }
+
+    /// 세그먼트의 앞 끝: 0 에서는 선 앞에 다 나가 있고, 1 에서는 선을 다 지나 있다.
+    private static func leading(_ phase: Double, width: CGFloat) -> CGFloat {
+        -width * segment + CGFloat(phase) * width * (1 + segment)
+    }
+
+    func update(_ new: Config) {
+        let old = config
+        guard old != new else { return }
+        config = new
+        if new.held, let old, !old.held { frozenPhase = Self.phase() }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rail.backgroundColor = new.rail.cgColor
+        runner.backgroundColor = new.color.cgColor
+        CATransaction.commit()
+        if old?.held != new.held || old?.still != new.still || old?.maxFrameRate != new.maxFrameRate {
+            restart()
+        }
+        if old?.fade != new.fade { applyFade(animated: old != nil) }
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.cornerRadius = bounds.height / 2
+        // 뒤집히지 않은 뷰: y 0 이 알약의 아래 가장자리다.
+        rail.frame = CGRect(x: 0, y: 0, width: bounds.width, height: Self.lineHeight)
+        runner.bounds = CGRect(x: 0, y: 0, width: bounds.width * Self.segment, height: Self.lineHeight)
+        CATransaction.commit()
+        if bounds.width != laidOutWidth {
+            laidOutWidth = bounds.width
+            restart()
+        }
+        applyFade(animated: false)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyFade(animated: false)
+    }
+
+    /// 타임라인이 읽던 것처럼 벽시계에서 시작한다: 윙 내용이 바뀌어 새로 만든 트랙도 같은 자리에서 이어 간다.
+    private func restart() {
+        runner.removeAllAnimations()
+        guard let config, bounds.width > 0 else { return }
+        let width = bounds.width
+        let now = Self.phase()
+        // 양 끝 근처에서는 세그먼트가 대부분 잘리고, 멈춘 세그먼트는 온전하게 남는다.
+        let shown = config.held ? min(max(frozenPhase, 0.26), 0.74) : now
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        runner.position = CGPoint(x: Self.leading(shown, width: width), y: Self.lineHeight / 2)
+        CATransaction.commit()
+        guard !config.held, !config.still else { return }
+
+        let travel = CABasicAnimation(keyPath: "position.x")
+        travel.fromValue = Self.leading(0, width: width)
+        travel.toValue = Self.leading(1, width: width)
+        travel.duration = Self.period
+        travel.repeatCount = .infinity
+        travel.timeOffset = now * Self.period
+        travel.isRemovedOnCompletion = false
+        if config.maxFrameRate > 0 {
+            travel.preferredFrameRateRange = CAFrameRateRange(
+                minimum: 30, maximum: config.maxFrameRate, preferred: config.maxFrameRate)
+        }
+        runner.add(travel, forKey: "travel")
+    }
+
+    /// 윙의 SwiftUI 마스크는 NSView 에 닿지 않으므로 선이 같은 페이드를 직접 받는다: 패널 가운데(노치)를 중심으로 한
+    /// 폭에 `WingFade` 의 stop 을 깐다.
+    private func applyFade(animated: Bool) {
+        guard let fade = config?.fade, let layer, let host = window?.contentView else { return }
+        guard !fade.isSolid || layer.mask != nil else { return }
+        let centre = convert(CGPoint(x: host.bounds.midX, y: 0), from: host).x
+        let half = max(abs(centre - bounds.minX), abs(centre - bounds.maxX)) + 1
+        let frame = CGRect(x: centre - half, y: 0, width: half * 2, height: bounds.height)
+        let stops = fade.stops(width: frame.width)
+        let locations = stops.map { NSNumber(value: Double($0.location)) }
+        if layer.mask == nil {
+            // 불투명으로 먼저 씌워서, 비켜 주기가 거기서부터 움직이게 한다.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            fadeMask.frame = frame
+            fadeMask.locations = locations
+            fadeMask.colors = stops.map { _ in NSColor.white.cgColor }
+            layer.mask = fadeMask
+            CATransaction.commit()
+        }
+        CATransaction.begin()
+        if animated {
+            CATransaction.setAnimationDuration(0.2)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        } else {
+            CATransaction.setDisableActions(true)
+        }
+        if fade.isSolid {
+            // 불투명으로 돌아감: 되돌아오는 페이드가 끝나면 마스크를 뗀다.
+            CATransaction.setCompletionBlock { [weak self] in
+                guard let self, self.config?.fade.isSolid ?? true else { return }
+                self.layer?.mask = nil
             }
         }
-        .onChange(of: isPaused) { _, paused in if paused { frozenPhase = Self.phase(at: Date()) } }
+        fadeMask.frame = frame
+        fadeMask.locations = locations
+        fadeMask.colors = stops.map { NSColor(white: 1, alpha: $0.opacity).cgColor }
+        CATransaction.commit()
+    }
+}
+
+/// 작업 중인 세션 행: 노치의 움직이는 글로우가 희미하게 고정된 테두리 위로 행의 윤곽을 돈다. 동작 줄이기에서는
+/// 테두리만 남는다. (NotchMotion 이 아니라 여기 있는 것은, 레이아웃 체크가 NotchMotion 을 앱 싱글턴 없이 컴파일하기
+/// 때문이다.)
+/// Core Animation 으로 그린다(업스트림 a416cc5): 25fps `TimelineView` 안의 `AngularGradient` 선이었을 때는
+/// 행마다(스크롤로 안 보이는 행까지) 한 걸음마다 CoreGraphics 가 메인 스레드에서 그라디언트를 칠했다. 이제 원뿔
+/// 그라디언트 레이어가 렌더 서버에서 행 테두리 밑으로 돈다.
+struct TracingGlowOutline: NSViewRepresentable {
+    var cornerRadius: CGFloat
+    var color: Color
+    /// 행의 작업이 시작된 때: 한 바퀴를 거기서부터 세서 행들이 같은 박자로 돌지 않는다.
+    var since: Date? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 숨겨진 노치는 알파 0일 뿐이다: 보는 사람이 없으면 돌지 않는다.
+    @ObservedObject private var ui = UICoordinator.shared
+    @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var powerMonitor = PowerStateMonitor.shared
+
+    func makeNSView(context: Context) -> TracingGlowOutlineView { TracingGlowOutlineView() }
+
+    func updateNSView(_ view: TracingGlowOutlineView, context: Context) {
+        view.update(TracingGlowOutlineView.Config(
+            cornerRadius: cornerRadius, color: NSColor(color), since: since,
+            reduceMotion: reduceMotion, hidden: !ui.isVisible,
+            // 배터리 절약: 배터리로 돌 때는 글로우처럼 최대 30fps.
+            maxFrameRate: settings.batterySaverEnabled && !powerMonitor.isCharging ? 30 : 0))
+    }
+}
+
+/// `TracingGlowOutline` 의 레이어: 테두리, 그리고 행 가운데를 축으로 도는 정사각형 원뿔 그라디언트(행의 테두리를
+/// 통해서만 보인다).
+final class TracingGlowOutlineView: NSView {
+    struct Config: Equatable {
+        var cornerRadius: CGFloat
+        var color: NSColor
+        var since: Date?
+        var reduceMotion: Bool
+        var hidden: Bool
+        var maxFrameRate: Float
+    }
+
+    private static let period = 3.0
+    private static let rimWidth: CGFloat = 1.5
+    private static let traceWidth: CGFloat = 2.2
+
+    private let rim = CALayer()
+    /// SwiftUI 좌표처럼 뒤집혀 있다(y 아래로): 그래서 `AngularGradient` 처럼 시계 방향으로 돈다.
+    private let trace = CALayer()
+    private let border = CALayer()
+    private let spinner = CAGradientLayer()
+    private var config: Config?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        rim.cornerCurve = .continuous
+        rim.borderWidth = Self.rimWidth
+        border.cornerCurve = .continuous
+        border.borderWidth = Self.traceWidth
+        border.borderColor = NSColor.white.cgColor
+        trace.isGeometryFlipped = true
+        trace.mask = border
+        spinner.type = .conic
+        spinner.startPoint = CGPoint(x: 0.5, y: 0.5)
+        spinner.endPoint = CGPoint(x: 1, y: 0.5)
+        // 원뿔 레이어의 stop 은 회전과 반대로 놓이므로 그라디언트를 거울로 뒤집는다: 0 → 0.1 → 0.25 가
+        // 1 → 0.9 → 0.75 가 되고, 긴 페이드가 여전히 바퀴를 앞서 간다(뒤집지 않으면 뒤따랐다).
+        spinner.locations = [0, 0.75, 0.9, 1]
+        trace.addSublayer(spinner)
+        layer?.addSublayer(rim)
+        layer?.addSublayer(trace)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 클릭과 호버는 아래 행의 것이다.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(_ new: Config) {
+        let old = config
+        guard old != new else { return }
+        config = new
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rim.cornerRadius = new.cornerRadius
+        border.cornerRadius = new.cornerRadius
+        rim.borderColor = new.color.withAlphaComponent(0.22).cgColor
+        let clear = new.color.withAlphaComponent(0).cgColor
+        spinner.colors = [clear, clear, new.color.withAlphaComponent(0.55).cgColor, clear]
+        trace.isHidden = new.reduceMotion
+        CATransaction.commit()
+        if old?.since != new.since || old?.reduceMotion != new.reduceMotion || old?.hidden != new.hidden
+            || old?.maxFrameRate != new.maxFrameRate {
+            restart()
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rim.frame = bounds
+        trace.frame = bounds
+        border.frame = bounds
+        // 어느 쪽으로 돌아도 행을 덮을 만큼 크게.
+        let side = (bounds.width * bounds.width + bounds.height * bounds.height).squareRoot() + 2
+        spinner.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        spinner.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        CATransaction.commit()
+    }
+
+    /// 한 바퀴의 위상은 타임라인이 읽던 것처럼 시계와 `since` 에서 나온다.
+    private func restart() {
+        spinner.removeAllAnimations()
+        guard let config else { return }
+        let elapsed = Date().timeIntervalSince(config.since ?? Date(timeIntervalSinceReferenceDate: 0))
+        let phase = elapsed.truncatingRemainder(dividingBy: Self.period) / Self.period
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        spinner.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(phase * 2 * .pi)))
+        CATransaction.commit()
+        guard !config.reduceMotion, !config.hidden else { return }
+
+        let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+        turn.fromValue = 0
+        turn.toValue = 2 * Double.pi
+        turn.duration = Self.period
+        turn.repeatCount = .infinity
+        turn.timeOffset = phase * Self.period
+        turn.isRemovedOnCompletion = false
+        if config.maxFrameRate > 0 {
+            turn.preferredFrameRateRange = CAFrameRateRange(
+                minimum: 30, maximum: config.maxFrameRate, preferred: config.maxFrameRate)
+        }
+        spinner.add(turn, forKey: "turn")
     }
 }

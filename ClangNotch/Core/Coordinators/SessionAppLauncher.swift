@@ -18,7 +18,7 @@ struct TerminalLocation: Equatable, Sendable {
 
 /// 입력 호스트가 에이전트의 전송 방식보다 우선한다(Desktop 은 vscode 도 보고한다).
 enum SessionAppDestination: Equatable, Sendable {
-    case codex, claude, terminal, ssh, vscode, antigravity, cursor, windsurf, zed
+    case codex, claude, terminal, ssh, vscode, antigravity, cursor, windsurf, zed, intelliJ, air
 
     var label: String {
         switch self {
@@ -31,6 +31,8 @@ enum SessionAppDestination: Equatable, Sendable {
         case .cursor: return "Cursor"
         case .windsurf: return "Windsurf"
         case .zed: return "Zed"
+        case .intelliJ: return "IntelliJ IDEA"
+        case .air: return "JetBrains Air"
         }
     }
 
@@ -39,7 +41,7 @@ enum SessionAppDestination: Equatable, Sendable {
         case .terminal: return "terminal"
         case .ssh: return "network"
         case .codex, .claude: return "macwindow"
-        case .vscode, .zed: return "chevron.left.forwardslash.chevron.right"
+        case .vscode, .zed, .intelliJ, .air: return "chevron.left.forwardslash.chevron.right"
         case .antigravity: return "atom"
         case .cursor: return "cursorarrow"
         case .windsurf: return "water.waves"
@@ -56,10 +58,36 @@ enum SessionAppDestination: Equatable, Sendable {
         case .cursor: return ["com.todesktop.230313mzl4w4u92"]
         case .windsurf: return ["com.codeium.windsurf"]
         case .zed: return ["dev.zed.Zed"]
+        // Air 는 IntelliJ IDEA 안에서 돈다(업스트림 53d4ab5).
+        case .intelliJ, .air: return ["com.jetbrains.intellij", "com.jetbrains.intellij.ce", "com.jetbrains.intellij-EAP", "com.jetbrains.intellij.ce-EAP"]
         }
     }
 
     var isTerminal: Bool { self == .terminal || self == .ssh }
+
+    var isEditor: Bool { [.vscode, .antigravity, .cursor, .windsurf, .zed, .intelliJ, .air].contains(self) }
+
+    init?(bundleIdentifier: String) {
+        let found = [Self.codex, .claude, .vscode, .antigravity, .cursor, .windsurf, .zed, .intelliJ, .terminal]
+            .first { $0.bundleIdentifiers.contains(bundleIdentifier) }
+        guard let found else { return nil }
+        self = found
+    }
+
+    /// Claude 세션을 클릭하면 갈 곳: 데스크톱 앱의 세션은 그 앱, 그 밖엔 프로세스를 품은 에디터, 없으면 entrypoint 가
+    /// 정한 곳(업스트림 aa4d901).
+    static func claude(entrypoint: ClaudeEntrypoint, ideName: String, editor: SessionAppDestination?) -> Self? {
+        entrypoint == .desktop ? .claude : editor ?? claude(entrypoint: entrypoint, ideName: ideName)
+    }
+
+    /// Codex CLI 가 도는 터미널에서 열 곳: 에디터 자체 터미널이면 그 에디터(터미널 탭으로는 찾을 수 없으니 위치는
+    /// 버린다), 아니면 그 터미널.
+    static func codexTerminal(_ terminal: TerminalLocation) -> (Self, TerminalLocation?) {
+        guard let editor = terminal.bundleIdentifier.flatMap(Self.init(bundleIdentifier:)), editor.isEditor else {
+            return (.terminal, terminal)
+        }
+        return (editor, nil)
+    }
 
     /// 노치의 세션으로 이동 버튼: 터미널 또는 GUI 앱(데스크톱 앱이나 에디터). SSH 호스트의 세션은 갈 곳이 없다: 이 Mac 의
     /// 어느 터미널이 그 연결을 쥐고 있는지, 있다면, 알 수 없다. 그 버튼은 확인 이라고 쓰여 있고 알림만 지운다
@@ -69,12 +97,15 @@ enum SessionAppDestination: Equatable, Sendable {
         return isTerminal ? L("터미널 열기", "Open terminal") : L("GUI 열기", "Open app")
     }
 
+    var openIcon: String { isTerminal ? "terminal" : "macwindow" }
+
     var acknowledgesOnly: Bool { self == .ssh }
 
     static func editor(named name: String) -> Self? {
         let name = name.lowercased()
         if name.contains("antigravity") { return .antigravity }
-        if name.contains("cursor") { return .cursor }
+        // Cursor 의 새 이름은 Grok Build 다. 번들 id 는 그대로다(업스트림 aa4d901).
+        if name.contains("cursor") || name.contains("grok build") { return .cursor }
         if name.contains("windsurf") { return .windsurf }
         if name.contains("zed") { return .zed }
         if name.contains("vscode") || name.contains("visual studio code") || name == "code" { return .vscode }
@@ -83,6 +114,7 @@ enum SessionAppDestination: Equatable, Sendable {
 
     static func codex(originator: String, source: String) -> Self {
         let origin = originator.lowercased()
+        if origin == "air-plugin:idea" { return .air }
         if origin.contains("codex desktop") || origin.contains("codex_chatgpt") { return .codex }
         if let editor = editor(named: origin) { return editor }
         if let editor = editor(named: source) { return editor }

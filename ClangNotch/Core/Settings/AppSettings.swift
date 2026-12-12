@@ -119,6 +119,11 @@ public final class AppSettings: ObservableObject {
     // "플랜 표시 (사용량 카드)" Claude Code와 Codex 항목 아래: 각 사용량 카드 제목 옆의
     // 플랜 배지.
     @AppStorage("showClaudePlan") public var showClaudePlan: Bool = true
+    /// Claude가 백그라운드에서 돌리는 셸·Monitor를 추적해 끝날 때까지 Done을 미룬다.
+    @AppStorage("showClaudeBackgroundShells") public var showClaudeBackgroundShells: Bool = true
+    /// 셸 기다리는 시간: `ShellWaitTime.Mode` raw value, 직접 지정의 분.
+    @AppStorage(ShellWaitTime.modeKey) public var shellWaitMode: String = ShellWaitTime.Mode.standard.rawValue
+    @AppStorage(ShellWaitTime.minutesKey) public var shellWaitMinutes: Int = ShellWaitTime.defaultMinutes
     @AppStorage("showCodexPlan") public var showCodexPlan: Bool = true
     // "사용량 한도 표시" Codex 항목 아래: Codex 사용량 카드 (노치와 메뉴 막대 팝오버). 한도는
     // 세션 로그로 들어오고, 이 옵션이 켜져 있는 동안은 5분마다 로컬
@@ -132,6 +137,13 @@ public final class AppSettings: ObservableObject {
     // 선택으로 세션을 깨우는 Stop 훅 (NextStepHooks). 기본은 꺼짐; 훅은
     // 이 옵션이 켜져 있는 동안에만 ~/.claude/settings.json에 있다.
     @AppStorage("experimentalClaudeNextStepAnswers") public var experimentalClaudeNextStepAnswers: Bool = false
+    // 설정 › 에이전트 › 보안: 권한 드롭다운은 위험 표시가 뜬 요청과, 다 보이지 않아 끝까지 읽지 않은 명령의
+    // 허용을 막는다(업스트림 b6782ea·35c1b27). 위험을 아는 사람이 그래도 허용하게 하는 스위치. 기본 꺼짐.
+    // 위험 표시가 뜬 요청의 "항상 허용"(규칙 저장)은 스위치와 상관없이 막는다.
+    @AppStorage("permissionAllowFlagged") public var permissionAllowFlagged: Bool = false
+    @AppStorage("permissionAllowUnread") public var permissionAllowUnread: Bool = false
+    /// 마지막 답이 채팅으로 묻는 질문으로 끝나면 완료 대신 "확인 필요" 드롭다운과 NEEDS YOU 카드(업스트림 5526678).
+    @AppStorage("detectChatQuestions") public var detectChatQuestions: Bool = true
     // 설정 › 실험 기능 › "Claude 아이콘에 모자 씌우기": 닫힌 날개의 Claude 아이콘이 세션이 하는 일에 맞는
     // 모자를 쓴다 (ClaudeIconHat). 기본은 꺼짐.
     @AppStorage("experimentalClaudeIconHats") public var experimentalClaudeIconHats: Bool = false
@@ -146,6 +158,14 @@ public final class AppSettings: ObservableObject {
     @AppStorage("notchAppearance") public var notchAppearance: String = "dark"
     /// 배경 따라의 색: "wallpaper"(배경화면 파일에서 읽음) 또는 "custom"(`notchCustomColor`).
     @AppStorage("notchWallpaperSource") public var notchWallpaperSource: String = "wallpaper"
+    /// 열린 노치·드롭다운 바탕: true 면 리퀴드 글래스(macOS 26 이상), false 면 틴트(단색). 닫힌 노치는 언제나 단색.
+    @AppStorage("notchLiquidGlass") public var notchLiquidGlass: Bool = true
+    /// 리퀴드 글래스의 투명도, 0…1 (`NotchGlassSurface.clarity`). 키 이름은 업스트림과 같다.
+    @AppStorage("notchGlassClarity") public var notchGlassClarity: Double = NotchGlass.defaultClarity
+    /// 리퀴드 글래스의 위쪽 띠 (`NotchGlassSurface.topBand`).
+    @AppStorage("notchGlassTopBand") public var notchGlassTopBand: Bool = true
+    /// 리퀴드 글래스의 재질: `NotchGlassMaterial` 의 raw value.
+    @AppStorage("notchGlassMaterial") public var notchGlassMaterial: String = NotchGlassMaterial.frosted.rawValue
     /// 배경 따라 › 직접 지정에서 스포이트로 고른 "#RRGGBB".
     @AppStorage("notchCustomColor") public var notchCustomColor: String = ""
     /// 호버로 노치가 열릴 때의 가벼운 트랙패드 탭.
