@@ -1,4 +1,4 @@
-"""Run the real keyboard-lock media key filter, the dropdown keepalive guard and the tether permission guard cut out of
+"""Run the real now-playing handler (3d25365 behind, 13af952 hold), the keyboard-lock media key filter, the dropdown keepalive guard and the tether permission guard cut out of
 their sources, and check the shape of the volume tap teardown and Bluetooth event hand-off (HAL taps and IOBluetooth
 devices can't be made in a test). Upstream 437e0d7, 9f6c851, 5291291, fb15cbf, 4fa63c0.
 """
@@ -26,12 +26,12 @@ def fail(message):
     sys.exit(1)
 
 
-def run_swift(name, code):
+def run_swift(name, code, sources=()):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / 'main.swift').write_text(code)
-        subprocess.run(['xcrun', 'swiftc', '-swift-version', '5', '-parse-as-library', str(tmp / 'main.swift'),
-                        '-o', str(tmp / name)], check=True)
+        subprocess.run(['xcrun', 'swiftc', '-swift-version', '5', '-parse-as-library', *[str(root / s) for s in sources],
+                        str(tmp / 'main.swift'), '-o', str(tmp / name)], check=True)
         result = subprocess.run([str(tmp / name)], capture_output=True, text=True)
         if result.returncode != 0:
             fail(f'{name}: {result.stdout.strip()} {result.stderr.strip()}')
@@ -168,4 +168,52 @@ for name in ['connected', 'disconnected']:
 if 'private let onChange: @MainActor (Device?, Event) -> Void' not in events:
     fail('BluetoothEvents.onChange runs on the main actor')
 
-print('PASS: locked media keys, first-drop keepalive, lost tether permission asked once, volume tap teardown, Bluetooth events on main')
+# 6. Now Playing(3d25365·13af952): 뒤에서 돌아온 음악은 카드 없이, 번갈아 오는 탭은 기다린다.
+monitor = read('ClangNotch/Core/Media/NowPlayingMonitor.swift')
+run_swift('nowplaying', f'''import AppKit
+final class AppSettings {{ static let shared = AppSettings(); var enableNowPlayingDropdown = true }}
+final class MediaDropdown {{ var canDropMedia = true; func refreshMedia(_ playing: NowPlaying) {{}} }}
+enum AirPodsDropdown {{ static let media = MediaDropdown() }}
+final class Monitor {{
+    var nowPlaying: NowPlaying?
+    var policy = NowPlayingCardPolicy()
+    var hold = NowPlayingHold()
+    var artworkStore = NowPlayingArtworkStore()
+    var cardIsComing = false
+    var scheduled: [String] = []
+    func scheduleCard(for key: String) {{ scheduled.append(key) }}
+{method(monitor, '    private func handle(')}
+}}
+func line(_ title: String, _ bundle: String, playing: Bool, behind: Bool? = nil) -> [String: Any] {{
+    var json: [String: Any] = ["title": title, "bundle": bundle, "playing": playing]
+    if let behind {{ json["behind"] = behind }}
+    return json
+}}
+@main struct Main {{
+    static func main() {{
+        for behind in [true, false] {{
+            let m = Monitor()
+            m.policy.readNothing()
+            m.handle(line("Clip", "com.apple.Safari", playing: true))
+            m.handle(line("Clip", "com.apple.Safari", playing: false))
+            m.cardIsComing = false
+            m.handle(line("Song", "com.apple.Music", playing: true, behind: behind ? true : nil))
+            guard m.nowPlaying?.title == "Song" else {{ print("music behind a paused video shows at once"); exit(1) }}
+            let cards = m.scheduled.count
+            if behind, cards != 1 || m.cardIsComing {{ print("music that kept playing behind a video drops no card, got \\(cards)"); exit(1) }}
+            if !behind, cards != 2 {{ print("a newly started track still schedules its card, got \\(cards)"); exit(1) }}
+        }}
+        let tabs = Monitor()
+        tabs.policy.readNothing()
+        tabs.handle(line("BGM", "com.apple.Safari", playing: true))
+        tabs.handle(line("Song", "com.apple.Safari", playing: true))
+        tabs.handle(line("BGM", "com.apple.Safari", playing: true))
+        guard tabs.nowPlaying?.title == "Song" else {{ print("the other tab taking its turn switched the notch back"); exit(1) }}
+        tabs.handle(line("Song", "com.apple.Safari", playing: false))
+        tabs.handle(line("BGM", "com.apple.Safari", playing: true))
+        guard tabs.nowPlaying?.title == "BGM" else {{ print("the waiting tab shows once the shown one pauses"); exit(1) }}
+    }}
+}}
+''', sources=['ClangNotch/Models/NowPlayingModels.swift'])
+
+print('PASS: now playing behind/hold, locked media keys, first-drop keepalive, lost tether permission asked once, volume tap teardown, Bluetooth events on main')

@@ -89,6 +89,7 @@ final class NowPlayingMonitor: ObservableObject {
     private var quickExits = 0
     private var retryWork: DispatchWorkItem?
     private var policy = NowPlayingCardPolicy()
+    private var hold = NowPlayingHold()
     private var artworkStore = NowPlayingArtworkStore()
     private var dropWork: DispatchWorkItem?
 
@@ -160,6 +161,7 @@ final class NowPlayingMonitor: ObservableObject {
         startedAt = Date()
         buffer = Data()
         policy.restart()
+        hold = NowPlayingHold()
     }
 
     private func stop() {
@@ -223,9 +225,12 @@ final class NowPlayingMonitor: ObservableObject {
             new.accent = NowPlaying.accent(of: image)
         }
         new = artworkStore.filling(new.keepingArtwork(of: old))
-        guard new != old else { return }
+        guard hold.shows(new, over: old, now: Date()), new != old else { return }
         let change = policy.change(from: old, to: new)
-        if case .started(let key) = change, AppSettings.shared.enableNowPlayingDropdown,
+        // 일시정지된 영상 아래에서 계속 재생되던 음악이 돌아온 것이다(브리지의 `behind`): 멈춘 적이 없으니
+        // 카드를 내리지 않는다(업스트림 3d25365).
+        let behind = json["behind"] as? Bool ?? false
+        if case .started(let key) = change, !behind, AppSettings.shared.enableNowPlayingDropdown,
            AirPodsDropdown.media.canDropMedia,
            policy.wouldAllowCard(for: new, key: key,
                                  frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, now: Date()) {
@@ -236,7 +241,7 @@ final class NowPlayingMonitor: ObservableObject {
         case .started(let key):
             // 올라와 있는 카드는 새 트랙을 즉시 보여 준다 (다음 버튼, 플레이리스트).
             AirPodsDropdown.media.refreshMedia(new)
-            scheduleCard(for: key)
+            if !behind { scheduleCard(for: key) }
         // 올라와 있거나 일시정지된 카드의 새 아트워크.
         case .sameTrack: AirPodsDropdown.media.refreshMedia(new)
         case .nothing: break

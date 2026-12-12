@@ -112,6 +112,25 @@ struct NowPlayingArtworkStore {
     }
 }
 
+/// 한 브라우저의 두 탭이 함께 재생하면 시스템의 "now playing"을 번갈아 차지한다: 각 탭이 약 5초마다 위치를
+/// 보고하며 브라우저의 유일한 플레이어가 되므로 읽은 값이 몇 초마다 뒤집힌다(2026-12-09 녹화). 보여 주는 트랙이
+/// 아직 재생 중일 때 `window` 안에 돌아온 트랙은 다른 탭의 차례이며, 보여 주는 것이 멈출 때까지 기다린다
+/// (업스트림 13af952).
+struct NowPlayingHold {
+    static let window: TimeInterval = 8
+    private var lastPlaying: [String: Date] = [:]
+
+    /// `reading` 이 `shown` 을 대신하는지.
+    mutating func shows(_ reading: NowPlaying, over shown: NowPlaying?, now: Date) -> Bool {
+        lastPlaying = lastPlaying.filter { now.timeIntervalSince($0.value) < Self.window }
+        let returning = lastPlaying[reading.key] != nil
+        lastPlaying[reading.key] = reading.isPlaying ? now : nil
+        guard let shown, shown.key != reading.key, lastPlaying[shown.key] != nil else { return true }
+        // 일시정지된 트랙은 재생 중인 트랙을 밀어내지 않는다: 그 트랙의 일시정지가 오거나 조용해질 때까지.
+        return reading.isPlaying && !returning
+    }
+}
+
 /// 미디어 드롭다운이 내려오는 시점. 재생 중인 것을 보여 주려던 첫 시도는 카드가 계속 내려와서 버려졌다:
 /// 소리가 여러 곳에서 나면 Now Playing 앱이 계속 주인이 바뀌고,
 /// 바뀔 때마다 카드가 내려왔다. 그래서 재생 중인 것이 다른 앱으로 옮겨 가면 카드는
