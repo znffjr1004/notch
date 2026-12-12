@@ -34,6 +34,7 @@ checks = [
                                 "ClangNotch/Core/Permission/NextStepHooks.swift"], ""),
     ("NextStepHookChecks", ["ClangNotch/Core/Permission/NextStepHooks.swift"], ""),
     ("NotchDropdownModelChecks", [], ""),
+    ("ModelNameChecks", ["ClangNotch/Models/ModelName.swift"], ""),
     ("WingFadeChecks", ["ClangNotch/Views/Notch/WingFade.swift"], ""),
     ("NotchPointerChecks", ["ClangNotch/Views/Notch/NotchPointer.swift"], ""),
     # Rust 코어의 바인딩을 스스로 대신한다(tests/ShelfStoreChecks.swift).

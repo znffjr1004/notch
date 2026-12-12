@@ -82,6 +82,9 @@ struct SessionDetailView: View {
                 contextRow(used: context.used, limit: context.limit,
                            nearCompaction: ContextCompaction.isNear(target.agent == .claude ? .claude : .codex,
                                                                     used: context.used, limit: context.limit))
+            } else if let modelName {
+                // 컨텍스트 막대가 꺼졌거나 아직 값이 없다: 그 줄에 모델 이름만.
+                modelLabel(modelName).padding(.leading, 32)
             }
             HStack(alignment: .top, spacing: 12) {
                 stepList
@@ -164,11 +167,27 @@ struct SessionDetailView: View {
         }
     }
 
-    /// 헤더 아래의 얇은 선 하나.
+    /// 세션이 쓰는 모델의 짧은 이름("Opus 5.5", `ModelName`). 응답이 모델을 밝히기 전에는 nil.
+    private var modelName: String? {
+        let model = target.agent == .claude ? manager.sessionStates[target.sessionId]?.model
+            : codexManager.sessionStates[target.sessionId]?.model
+        return model.flatMap(ModelName.short)
+    }
+
+    private func modelLabel(_ name: String) -> some View {
+        Text(name)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundColor(accent)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    /// 헤더 아래의 얇은 선 하나. 모델 이름이 먼저 온다(업스트림 b76fb09).
     private func contextRow(used: Int, limit: Int, nearCompaction: Bool) -> some View {
         let progress = limit > 0 ? min(1, Double(used) / Double(limit)) : 0
         let color: Color = progress > 0.9 ? .red : progress > 0.7 ? .orange : progress > 0.5 ? .yellow : .green
         return HStack(spacing: 8) {
+            if let modelName { modelLabel(modelName) }
             Text("Context")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundColor(NotchPalette.ink.opacity(0.5))

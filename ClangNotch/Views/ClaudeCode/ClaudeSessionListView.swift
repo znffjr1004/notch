@@ -423,11 +423,15 @@ private struct UnifiedWorkspaceSessionRow: View {
                                 .help(L("끝난 결과를 아직 안 봤습니다", "You haven't looked at this result yet"))
                                 .accessibilityLabel(L("확인 필요", "Not seen yet"))
                         }
-                        if !group.claude.isEmpty {
-                            SourceBadge(label: "Claude", color: .orange, active: claudeActive)
+                        // 출처 배지는 세션이 쓰는 모델 이름("Opus 5.5"): 에이전트는 아이콘과 색이 이미 말한다.
+                        // 응답이 모델을 밝히기 전까지는 에이전트 이름(업스트림 b76fb09).
+                        if let session = group.claude.first {
+                            SourceBadge(label: manager.sessionStates[session.id].flatMap { ModelName.short($0.model) } ?? "Claude",
+                                        color: .orange, active: claudeActive)
                         }
-                        if !group.codex.isEmpty {
-                            SourceBadge(label: "Codex", color: .blue, active: codexActive)
+                        if let session = group.codex.first {
+                            SourceBadge(label: codexManager.sessionStates[session.id].flatMap { ModelName.short($0.model) } ?? "Codex",
+                                        color: .blue, active: codexActive)
                         }
                         if subagentCount > 0 {
                             // 서브에이전트 배지: 이 세션이 서브에이전트를 시작했고 그것들이 작업 중이다.

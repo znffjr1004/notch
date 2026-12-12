@@ -1303,7 +1303,9 @@ final class ClaudeCodeManager: ObservableObject {
                                         isMeta: Bool = false, injected: Bool = false) {
         guard var sessionState = sessionStates[sessionId] else { return }
 
-        if let model = message["model"] as? String {
+        // "<synthetic>" 은 Claude Code 자신의 메시지(API 오류)다: 세션의 진짜 모델을 지킨다. 그 모델이 세션 줄에
+        // 이름을 보여 주고 컨텍스트 창을 찾는다(업스트림 b76fb09).
+        if let model = message["model"] as? String, !model.hasPrefix("<") {
             sessionState.model = model
         }
 
@@ -1825,7 +1827,11 @@ final class ClaudeCodeManager: ObservableObject {
         // Claude Code 자신의 used_percentage가 쓰는 것과 같은, 입력만의 합.
         let used = usage.inputTokens + usage.cacheCreationInputTokens + usage.cacheReadInputTokens
         guard used > 0 else { return nil }
-        return (used, contextWindow(for: sessionId, used: used))
+        // 모델 창 전체가 아니라 자동 압축 창 기준이다(업스트림 7304741). 그것을 넘었으면 이 앱이 못 읽는 창으로 도는
+        // 세션이다(CLAUDE_CODE_AUTO_COMPACT_WINDOW, 프로젝트 설정): 그때는 모델 창 전체.
+        let window = contextWindow(for: sessionId, used: used)
+        let compact = ClaudeAutoCompact.window(model: sessionStates[sessionId]?.model, contextWindow: window)
+        return (used, used > compact ? window : compact)
     }
 
     private static let windowByModelKey = "claudeContextWindowByModel"
