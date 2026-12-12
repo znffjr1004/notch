@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 root = Path(__file__).resolve().parents[1]
 
@@ -127,6 +128,42 @@ func check(_ ok: Bool, _ message: String) {{ if !ok {{ print(message); exit(1) }
         check(f.rateLimitReadFailedAt == nil, "a good app-server read left the failure up")
         check(f.rateLimitProcess == nil && !f.isRefreshingRateLimits, "answered read still holds the slot")
 
+        // A timed-out app-server still talks during the SIGKILL grace: its late answer must not land in the new read,
+        // nor stop it.
+        f.rateLimits = CodexRateLimits()
+        f.executable = folder.appendingPathComponent("late")
+        f.refreshRateLimitsDirectly()
+        spin(0.65)
+        check(f.rateLimitProcess == nil, "late read didn't time out")
+        f.executable = folder.appendingPathComponent("slowanswers")
+        f.refreshRateLimitsDirectly()
+        spin(1.5)
+        let used = f.rateLimits.primary?.usedPercent
+        check(used != 77, "a timed-out app-server's late answer reached the new read")
+        check(used == 40, "the new read gave no answer within its own limit (\\(String(describing: used))) — test timing")
+        check(f.rateLimitReadFailedAt == nil && f.rateLimitProcess == nil,
+              "the new read didn't finish on its own answer (failed \\(String(describing: f.rateLimitReadFailedAt)), holder \\(String(describing: f.rateLimitProcess)))")
+        // With no newer read in its place, a late answer still counts (and clears the timeout's failure).
+        f.rateLimits = CodexRateLimits()
+        f.executable = folder.appendingPathComponent("late")
+        f.refreshRateLimitsDirectly()
+        spin(0.65)
+        check(f.rateLimitReadFailedAt != nil, "late read wasn't marked failed at its limit")
+        spin(0.6)
+        check(f.rateLimits.primary?.usedPercent == 77 && f.rateLimitReadFailedAt == nil,
+              "a late answer with no newer read was dropped (\\(String(describing: f.rateLimits.primary)))")
+        spin(0.6)
+
+        // ...nor count as the new read's answer when the new read then fails.
+        f.executable = folder.appendingPathComponent("late")
+        f.refreshRateLimitsDirectly()
+        spin(0.65)
+        let lateFailed = f.rateLimitReadFailedAt ?? .distantFuture
+        f.executable = folder.appendingPathComponent("slowfail")
+        f.refreshRateLimitsDirectly()
+        spin(1.5)
+        check((f.rateLimitReadFailedAt ?? .distantPast) > lateFailed, "a timed-out app-server's late answer hid the new read's failure")
+
         // The next read starts unanswered: a silent one after a good one is a failure again.
         f.executable = folder.appendingPathComponent("silent")
         f.refreshRateLimitsDirectly()
@@ -151,6 +188,14 @@ scripts = {
     'silent': '#!/bin/sh\nexit 1\n',
     'stubborn': "#!/bin/sh\ntrap '' TERM\nexec sleep 30\n",
     # Reads initialize, answers id 1, reads initialized + the limits read, answers id 2.
+    # Ignores SIGTERM, answers id 1, then the limits only after the 0.6 s limit (77 %).
+    'late': "#!/bin/sh\ntrap '' TERM\nread a\necho '{\"id\":1,\"result\":{}}'\nread b\nread c\nsleep 0.8\n"
+            "echo '{\"id\":2,\"result\":{\"rateLimits\":{\"limitId\":\"codex\",\"primary\":{\"usedPercent\":77,\"windowDurationMins\":300}}}}'\nsleep 5\n",
+    # Answers id 1, then gives up 0.3 s in without the limits.
+    'slowfail': '#!/bin/sh\nread a\necho \'{"id":1,"result":{}}\'\nread b\nread c\nsleep 0.3\nexit 1\n',
+    # Answers the limits 0.3 s in (40 %), inside the limit.
+    'slowanswers': '#!/bin/sh\nread a\necho \'{"id":1,"result":{}}\'\nread b\nread c\nsleep 0.3\n'
+                   'echo \'{"id":2,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":40,"windowDurationMins":300}}}}\'\nread d\n',
     'answers': '#!/bin/sh\nread a\necho \'{"id":1,"result":{}}\'\nread b\nread c\n'
                'echo \'{"id":2,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":40,"windowDurationMins":300}}}}\'\nread d\n',
 }
@@ -163,6 +208,14 @@ with tempfile.TemporaryDirectory() as tmp:
     (tmp / 'main.swift').write_text(fixture)
     subprocess.run(['xcrun', 'swiftc', '-swift-version', '5', '-parse-as-library',
                     str(tmp / 'main.swift'), '-o', str(tmp / 'codex')], check=True)
+    # A freshly written executable's first launch costs up to ~0.3 s (measured): run each fake once so the timed
+    # scenarios measure the app-server, not that.
+    warm = [subprocess.Popen([str(tmp / name)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL) for name in scripts]
+    time.sleep(0.5)
+    for p in warm:
+        p.kill()
+        p.wait()
     result = subprocess.run([str(tmp / 'codex'), str(tmp)], capture_output=True, text=True, timeout=60)
     if result.returncode != 0 or result.stdout.strip() != 'ok':
         fail(f'codex limit read: {result.stdout.strip()} {result.stderr.strip()}')

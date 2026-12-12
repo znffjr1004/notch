@@ -652,7 +652,7 @@ final class CodexManager: ObservableObject {
             let data = handle.availableData
             guard !data.isEmpty else { return }
             Task { @MainActor in
-                self?.handleRateLimitOutput(data, input: input)
+                self?.handleRateLimitOutput(data, input: input, process: process)
             }
         }
         process.terminationHandler = { [weak self] _ in
@@ -720,7 +720,10 @@ final class CodexManager: ObservableObject {
         return candidates.first { files.isExecutableFile(atPath: $0.path) }
     }
 
-    private func handleRateLimitOutput(_ data: Data, input: Pipe) {
+    private func handleRateLimitOutput(_ data: Data, input: Pipe, process: Process) {
+        // 시간 초과로 자리를 내준 프로세스는 SIGKILL 유예 동안 아직 말할 수 있다: 그사이 새 읽기가 자리를 잡았으면
+        // 그 버퍼·답 표시를 건드리거나 새 프로세스를 끄지 않게 버린다. 자리가 비어 있으면 늦은 답이라도 쓴다.
+        guard rateLimitProcess == nil || rateLimitProcess === process else { return }
         rateLimitOutputBuffer.append(data)
         let newline = Data([0x0A])
 
