@@ -3,7 +3,7 @@ import SwiftUI
 /// 닫힌 노치 윙의 에이전트 아이콘으로, 그 에이전트의 작업 중인 세션이 하나 늘 때마다 복사본
 /// 하나가 뒤에서 지그재그로 따라온다(아이콘 지그재그). 바깥쪽으로 한 열마다 위쪽과 아래쪽 복사본이
 /// 하나씩 있고, 남는 홀수 하나는 가장 바깥 열의 가운데에 놓여 위아래 모양이 대칭으로 유지된다.
-/// 받침 원반은 없다: 모든 아이콘이 검은 테두리로 둘러싸여 뒤쪽 복사본에서 도려내진다.
+/// 받침 원반은 없다: 모든 아이콘의 테두리가 뒤쪽 복사본을 도려내 노치 자기 바탕(검정·흰색·직접 지정 색)이 비친다.
 struct ClosedAgentIconStack: View {
     enum Agent { case claude, codex }
 
@@ -51,10 +51,16 @@ struct ClosedAgentIconStack: View {
     var body: some View {
         let width = Self.width(for: count)
         ZStack(alignment: spreadsLeading ? .trailing : .leading) {
-            // 바깥쪽부터 그려서 더 가까운 아이콘이 뒤쪽 아이콘들 위에 놓인다.
+            // 바깥쪽부터 그려서 더 가까운 아이콘이 뒤쪽 아이콘들 위에 놓인다. 각 아이콘은 먼저 자기 테두리로
+            // 뒤쪽 아이콘들을 도려낸다.
             ForEach(copies.reversed()) { copy in
                 let column = CGFloat(copy.column)
-                icon(outlined: true)
+                ring
+                    .scaleEffect(max(0.6, 1 - 0.1 * column))
+                    .offset(x: (spreadsLeading ? -1 : 1) * Self.columnStep * column,
+                            y: copy.row * Self.rowOffset)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.1).combined(with: .opacity))
+                icon
                     .scaleEffect(max(0.6, 1 - 0.1 * column))
                     .opacity(max(0.45, 1 - 0.15 * column))
                     .offset(x: (spreadsLeading ? -1 : 1) * Self.columnStep * column,
@@ -70,7 +76,7 @@ struct ClosedAgentIconStack: View {
             ForEach(copies.reversed()) { copy in
                 if let hat = hat(at: copy.id) {
                     let column = CGFloat(copy.column)
-                    ClaudeIconHatView(hat: hat, iconSize: Self.iconSize)
+                    ClaudeIconHatView(hat: hat, iconSize: Self.iconSize, cutsOut: true)
                         .scaleEffect(max(0.6, 1 - 0.1 * column))
                         .opacity(max(0.75, 1 - 0.15 * column))
                         .offset(x: (spreadsLeading ? -1 : 1) * Self.columnStep * column,
@@ -78,15 +84,18 @@ struct ClosedAgentIconStack: View {
                         .transition(hatTransition)
                 }
             }
-            // 단독 아이콘은 부드러운 글로우를 유지한다. 스택에서는 글로우가 검은 테두리까지 감싸서
-            // 맨 앞 아이콘 뒤에서 주황색 덩어리로 부풀어 오른다.
-            icon(outlined: count > 1)
+            if count > 1 { ring }
+            // 단독 아이콘은 부드러운 글로우를 유지한다. 스택에서는 맨 앞 아이콘 뒤에서 주황색 덩어리로
+            // 부풀어 오른다.
+            icon
                 .shadow(color: glowColor.opacity(count > 1 ? 0 : 0.6), radius: 3)
             if let hat = hat(at: 0) {
-                ClaudeIconHatView(hat: hat, iconSize: Self.iconSize)
+                ClaudeIconHatView(hat: hat, iconSize: Self.iconSize, cutsOut: true)
                     .transition(hatTransition)
             }
         }
+        // 테두리의 도려내기를 스택 안에 가둔다.
+        .compositingGroup()
         .frame(width: width, height: Self.iconSize + Self.rowOffset * 2,
                alignment: spreadsLeading ? .trailing : .leading)
         // 세션이 들어오거나 나갈 때 탄성 있게 튄다. 줄이 바뀌는 복사본(가운데 홀수 하나가
@@ -105,27 +114,30 @@ struct ClosedAgentIconStack: View {
         reduceMotion ? .opacity : .scale(scale: 0.3).combined(with: .opacity)
     }
 
-    @ViewBuilder
-    private func icon(outlined: Bool) -> some View {
+    /// 실루엣 둘레의 틈으로, 뒤쪽 아이콘들을 도려내 노치 자기 바탕(검정이든 직접 지정 색이든)이 보이게 한다:
+    /// 오프셋 복사본 여덟 개, 텍스트 스트로크처럼.
+    private var ring: some View {
         ZStack {
-            if outlined {
-                // 노치 자체의 어두운/밝은 색으로 실루엣 둘레에 테두리를 둔다: 오프셋 복사본 여덟 개, 텍스트 스트로크처럼.
-                ForEach(0..<8, id: \.self) { step in
-                    let angle = Double(step) * .pi / 4
-                    base.renderingMode(.template)
-                        .foregroundColor(NotchPalette.inkInverse)
-                        .frame(width: Self.iconSize, height: Self.iconSize)
-                        .offset(x: cos(angle) * 1.2, y: sin(angle) * 1.2)
-                }
-            }
-            switch agent {
-            case .claude:
-                base.frame(width: Self.iconSize, height: Self.iconSize)
-            case .codex:
+            ForEach(0..<8, id: \.self) { step in
+                let angle = Double(step) * .pi / 4
                 base.renderingMode(.template)
-                    .foregroundColor(NotchPalette.ink)
+                    .foregroundColor(.black)
                     .frame(width: Self.iconSize, height: Self.iconSize)
+                    .offset(x: cos(angle) * 1.2, y: sin(angle) * 1.2)
             }
+        }
+        .blendMode(.destinationOut)
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        switch agent {
+        case .claude:
+            base.frame(width: Self.iconSize, height: Self.iconSize)
+        case .codex:
+            base.renderingMode(.template)
+                .foregroundColor(NotchPalette.ink)
+                .frame(width: Self.iconSize, height: Self.iconSize)
         }
     }
 

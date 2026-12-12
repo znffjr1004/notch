@@ -33,32 +33,53 @@ enum ClaudeIconHat: Equatable {
 struct ClaudeIconHatView: View {
     let hat: ClaudeIconHat
     var iconSize: CGFloat = 12
+    /// 테두리가 노치 색을 칠하지 않고 아래를 도려낸다(직접 지정 노치 색에서 검은 외곽선이 안 생긴다).
+    /// 합성 그룹 안(닫힌 날개 아이콘 스택·Done 아이콘)에서만 쓴다.
+    var cutsOut = false
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        Canvas { context, size in
-            // 모양은 아이콘 포인트 단위(12pt 아이콘)이고 모자 밑면의 가운데에서 시작한다.
-            // 밑면은 가운데에서 약간 오른쪽의 윗 광선 위에 기울어져 놓인다.
-            let unit = iconSize / 12
-            let transform = CGAffineTransform(translationX: size.width / 2 + unit, y: size.height / 2 - 3.5 * unit)
-                .rotated(by: 13 * .pi / 180)
-                .scaledBy(x: unit, y: unit)
-            let pieces = Self.pieces(hat).map { (path: $0.path.applying(transform), color: $0.color) }
-            let ring = GraphicsContext.Shading.color(colorScheme == .dark ? .black : .white)
-            for piece in pieces {
-                context.stroke(piece.path, with: ring, style: StrokeStyle(lineWidth: 1.5 * unit, lineJoin: .round))
+        ZStack {
+            if cutsOut {
+                Canvas { context, size in
+                    for piece in pieces(in: size) {
+                        context.stroke(piece.path, with: .color(.black),
+                                       style: StrokeStyle(lineWidth: 1.5 * iconSize / 12, lineJoin: .round))
+                    }
+                }
+                .blendMode(.destinationOut)
             }
-            for piece in pieces { context.fill(piece.path, with: .color(piece.color)) }
-            if hat == .crown, let points = pieces.first {
-                // 왕관의 뾰족한 끝을 둥글린다.
-                context.stroke(points.path, with: .color(points.color),
-                               style: StrokeStyle(lineWidth: 0.45 * unit, lineJoin: .round))
+            Canvas { context, size in
+                let unit = iconSize / 12
+                let pieces = pieces(in: size)
+                if !cutsOut {
+                    let ring = GraphicsContext.Shading.color(colorScheme == .dark ? .black : .white)
+                    for piece in pieces {
+                        context.stroke(piece.path, with: ring, style: StrokeStyle(lineWidth: 1.5 * unit, lineJoin: .round))
+                    }
+                }
+                for piece in pieces { context.fill(piece.path, with: .color(piece.color)) }
+                if hat == .crown, let points = pieces.first {
+                    // 왕관의 뾰족한 끝을 둥글린다.
+                    context.stroke(points.path, with: .color(points.color),
+                                   style: StrokeStyle(lineWidth: 0.45 * unit, lineJoin: .round))
+                }
             }
         }
         .frame(width: iconSize * 2, height: iconSize * 2)
         .frame(width: iconSize, height: iconSize)
         .allowsHitTesting(false)
+    }
+
+    /// 모양은 아이콘 포인트 단위(12pt 아이콘)이고 모자 밑면의 가운데에서 시작한다.
+    /// 밑면은 가운데에서 약간 오른쪽의 윗 광선 위에 기울어져 놓인다.
+    private func pieces(in size: CGSize) -> [(path: Path, color: Color)] {
+        let unit = iconSize / 12
+        let transform = CGAffineTransform(translationX: size.width / 2 + unit, y: size.height / 2 - 3.5 * unit)
+            .rotated(by: 13 * .pi / 180)
+            .scaledBy(x: unit, y: unit)
+        return Self.pieces(hat).map { (path: $0.path.applying(transform), color: $0.color) }
     }
 
     private static func pieces(_ hat: ClaudeIconHat) -> [(path: Path, color: Color)] {

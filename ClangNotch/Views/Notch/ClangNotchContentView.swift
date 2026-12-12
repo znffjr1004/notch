@@ -1133,8 +1133,9 @@ struct ClangNotchContentView: View {
                                     .resizable()
                                     .frame(width: 12, height: 12)
                                     .overlay {
-                                        if settings.experimentalClaudeIconHats { ClaudeIconHatView(hat: .crown) }
+                                        if settings.experimentalClaudeIconHats { ClaudeIconHatView(hat: .crown, cutsOut: true) }
                                     }
+                                    .compositingGroup()
                             } else {
                                 Image("ChatGPTIcon")
                                     .resizable()
