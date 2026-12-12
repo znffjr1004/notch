@@ -6,15 +6,25 @@ import SwiftUI
 /// BetterDisplay의 GlassOSD를 따른다(바이너리에서 읽어냄, 2026-10-14): 24pt 연속 둥근
 /// 사각형 위에 40% 검정 틴트를 입힌 투명 Liquid Glass, 블러 인/아웃 등장, 굴러가는 숫자와
 /// 탄성 있는 바, 한계에서 키를 다시 누르면 튕기는 끝 아이콘. 유리는 `ActiveLookingPanel`이
-/// 활성 상태처럼 그리는 덕에만 투명하게 유지된다.
+/// 활성 상태처럼 그리는 덕에만 투명하게 유지된다. 바탕이 리퀴드 글래스면 노치의 유리(재질·색·투명도)이고,
+/// 틴트면 고정된 어두운 유리다(업스트림 f9fa93f).
 struct SystemControlOSDView: View {
     @ObservedObject var osd: SystemControlOSD
+    @ObservedObject private var appearance = NotchAppearance.shared
+    @ObservedObject private var settings = AppSettings.shared
+
+    private var notchGlass: NotchDropGlass? {
+        guard NotchGlass.available, settings.notchLiquidGlass else { return nil }
+        let theme = appearance.theme(settings)
+        return NotchDropGlass(color: theme.surface ?? .black, clarity: settings.notchGlassClarity, scheme: theme.scheme,
+                              material: NotchGlassMaterial(rawValue: settings.notchGlassMaterial) ?? .frosted)
+    }
 
     var body: some View {
         content
             .frame(width: SystemControlOSD.pillSize.width + SystemControlOSD.shadowPadding * 2,
                    height: SystemControlOSD.pillSize.height + SystemControlOSD.shadowPadding * 2)
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, notchGlass?.scheme ?? .dark)
     }
 
     @ViewBuilder
@@ -22,10 +32,16 @@ struct SystemControlOSDView: View {
         if #available(macOS 26, *) {
             if osd.shown, let reading = osd.reading {
                 // 콘텐츠 뒤의 유리. GlassEffectContainer를 쓰면 콘텐츠가 유리에 접혀 들어가 흐려진다.
-                pill(reading)
-                    .background {
-                        Self.shape.fill(.clear).glassEffect(.clear.tint(.black.opacity(0.4)), in: Self.shape)
+                Group {
+                    if let notchGlass {
+                        pill(reading).notchDropGlass(notchGlass, in: Self.shape)
+                    } else {
+                        pill(reading)
+                            .background {
+                                Self.shape.fill(.clear).glassEffect(.clear.tint(.black.opacity(0.4)), in: Self.shape)
+                            }
                     }
+                }
                     .transition(.modifier(active: Materialize(progress: 0), identity: Materialize(progress: 1)))
             }
         } else if osd.shown, let reading = osd.reading {
@@ -55,7 +71,7 @@ struct SystemControlOSDView: View {
                 if let symbol = reading.device {
                     Image(systemName: symbol)
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(NotchPalette.ink.opacity(0.9))
                         .frame(width: 24)
                 }
             }
@@ -78,7 +94,7 @@ struct SystemControlOSDView: View {
             .frame(height: 15)
             .padding(.top, 8)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(NotchPalette.ink)
         .padding(.top, 9)
         .padding(.leading, 9)
         .padding(.trailing, 15)
@@ -94,10 +110,10 @@ struct SystemControlOSDView: View {
         }
         .font(.system(size: 9, weight: .semibold))
         .monospacedDigit()
-        .foregroundStyle(.black.opacity(0.75))
+        .foregroundStyle(NotchPalette.inkInverse.opacity(0.75))
         .padding(.horizontal, 7)
         .frame(height: 16)
-        .background(Capsule().fill(.white.opacity(0.85)))
+        .background(Capsule().fill(NotchPalette.ink.opacity(0.85)))
         .fixedSize()
     }
 
@@ -110,7 +126,7 @@ struct SystemControlOSDView: View {
                 .font(.system(size: 9, weight: .semibold))
                 .monospacedDigit()
         }
-        .foregroundStyle(.white.opacity(0.9))
+        .foregroundStyle(NotchPalette.ink.opacity(0.9))
     }
 
     private static func batterySymbol(_ level: Int) -> String {
@@ -135,9 +151,9 @@ struct SystemControlOSDView: View {
     private func bar(_ reading: SystemControlReading) -> some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.18))
+                Capsule().fill(NotchPalette.ink.opacity(0.18))
                 Capsule()
-                    .fill(.white.opacity(reading.kind == .mute ? 0.35 : 1))
+                    .fill(NotchPalette.ink.opacity(reading.kind == .mute ? 0.35 : 1))
                     .frame(width: geometry.size.width * reading.fraction)
             }
         }
@@ -146,7 +162,7 @@ struct SystemControlOSDView: View {
         .overlay(alignment: .top) {
             HStack(spacing: 0) {
                 ForEach(0..<17, id: \.self) { index in
-                    Circle().fill(.white.opacity(0.35)).frame(width: 2, height: 2)
+                    Circle().fill(NotchPalette.ink.opacity(0.35)).frame(width: 2, height: 2)
                     if index < 16 { Spacer(minLength: 0) }
                 }
             }

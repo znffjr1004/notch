@@ -52,12 +52,14 @@ struct AudioMixerView: View {
     }
 }
 
+/// 앱 한 줄: 아이콘과 이름, 왼쪽부터 채워지는 넓은 막대, 그 뒤의 값(업스트림 b6f79ae). 게인은 손을 뗄 때
+/// 적용된다. 막대 왼쪽 끝 스피커를 누르면 0 이 되고, 다음 누름에 원래 값으로 돌아온다.
 private struct AppVolumeRow: View {
     let app: AudioApp
     let manager: AudioMixerManager
     @State private var gain: Float
-
-    private let accent = Color(red: 0.3, green: 0.85, blue: 0.55)
+    /// 스피커 누름이 0 으로 만든 값. 다음 누름이 되돌린다.
+    @State private var beforeMute: Float?
 
     init(app: AudioApp, manager: AudioMixerManager) {
         self.app = app
@@ -66,65 +68,36 @@ private struct AppVolumeRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 9) {
-            if let icon = app.icon {
-                Image(nsImage: icon).resizable().frame(width: 22, height: 22)
-            } else {
-                Image(systemName: "app.dashed").resizable().frame(width: 22, height: 22)
-                    .foregroundColor(NotchPalette.ink.opacity(0.4))
+        HStack(spacing: 12) {
+            icon
+            Text(app.name)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(NotchPalette.ink)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(width: 112, alignment: .leading)
+            track
+            HStack(alignment: .firstTextBaseline, spacing: 1) {
+                Text("\(Int((gain * 100).rounded()))")
+                    .font(.system(size: 17, weight: .bold))
+                Text("%")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(NotchPalette.ink.opacity(0.68))
             }
-            VolumePill(name: app.name, gain: $gain, accent: accent) {
-                manager.setGain(gain, for: app)
-            }
+            .monospacedDigit()
+            .foregroundColor(NotchPalette.ink)
+            .frame(width: 48, alignment: .trailing)
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
         .notchCard(cornerRadius: 8)
         .padding(.horizontal, 4)
         // 외부 갱신을 반영한다(앱 목록을 다시 조회해도 모델 게인이 우선한다).
         .onChange(of: app.gain) { _, newValue in
             if abs(newValue - gain) > 0.001 { gain = newValue }
         }
-    }
-}
-
-/// Sapphire의 알약 슬라이더: 앱 이름과 %가 트랙 안에 있고, 채움 아래 부분은 어둡게 다시 그려
-/// 글자 색이 채움이 끝나는 정확한 지점에서 뒤집힌다. 어디든 드래그하거나 클릭한다. 게인은
-/// 예전 Slider처럼 손가락을 뗄 때 적용된다.
-private struct VolumePill: View {
-    let name: String
-    @Binding var gain: Float
-    let accent: Color
-    let commit: () -> Void
-
-    private let height: CGFloat = 26
-
-    var body: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            let fillWidth = width * CGFloat(gain)
-            ZStack(alignment: .leading) {
-                Capsule().fill(NotchPalette.ink.opacity(0.1))
-                labels(color: NotchPalette.ink.opacity(0.85), percentColor: gain < 0.99 ? accent : NotchPalette.ink.opacity(0.5))
-                Capsule()
-                    .fill(accent)
-                    .frame(width: max(height, fillWidth))
-                    .opacity(gain > 0.005 ? 1 : 0)
-                labels(color: .black.opacity(0.8), percentColor: .black.opacity(0.8))
-                    .mask(alignment: .leading) {
-                        Rectangle().frame(width: max(height, fillWidth))
-                    }
-                    .opacity(gain > 0.005 ? 1 : 0)
-            }
-            .contentShape(Capsule())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in gain = Float(min(max(value.location.x / width, 0), 1)) }
-                    .onEnded { _ in commit() }
-            )
-        }
-        .frame(height: height)
         .accessibilityElement()
-        .accessibilityLabel(name)
+        .accessibilityLabel(app.name)
         .accessibilityValue("\(Int(gain * 100))%")
         .accessibilityAdjustableAction { direction in
             switch direction {
@@ -132,22 +105,81 @@ private struct VolumePill: View {
             case .decrement: gain = max(0, gain - 0.05)
             @unknown default: return
             }
-            commit()
+            beforeMute = nil
+            manager.setGain(gain, for: app)
         }
     }
 
-    private func labels(color: Color, percentColor: Color) -> some View {
-        HStack {
-            Text(name)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(color)
-                .lineLimit(1)
-            Spacer(minLength: 6)
-            Text("\(Int(gain * 100))%")
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundColor(percentColor)
+    @ViewBuilder
+    private var icon: some View {
+        let size: CGFloat = 26
+        if let image = app.icon {
+            Image(nsImage: image).resizable().interpolation(.high).frame(width: size, height: size)
+        } else {
+            Image(systemName: "waveform")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(NotchPalette.ink)
+                .frame(width: size, height: size)
+                .background(NotchPalette.ink.opacity(0.11), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
-        .padding(.horizontal, 10)
-        .allowsHitTesting(false)
+    }
+
+    private var track: some View {
+        GeometryReader { geometry in
+            let fill = max(40, (geometry.size.width - 6) * CGFloat(gain))
+            ZStack(alignment: .leading) {
+                Capsule().fill(NotchPalette.inkInverse.opacity(0.45))
+                    .overlay(Capsule().strokeBorder(NotchPalette.ink.opacity(0.14), lineWidth: 0.5))
+                HStack(spacing: 0) {
+                    Image(systemName: gain < 0.01 ? "speaker.slash.fill" : gain < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(NotchPalette.inkInverse.opacity(0.9))
+                    Spacer(minLength: 0)
+                    Capsule().fill(NotchPalette.inkInverse.opacity(0.25)).frame(width: 3, height: 12)
+                }
+                .padding(.leading, 10)
+                .padding(.trailing, 7)
+                .frame(width: fill)
+                .frame(maxHeight: .infinity)
+                .background(NotchPalette.ink.opacity(0.94), in: Capsule())
+                .padding(3)
+            }
+            .contentShape(Capsule())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard !VolumeRowMath.pressesSpeaker(startX: value.startLocation.x, movedX: value.translation.width)
+                        else { return }
+                        gain = VolumeRowMath.gain(atX: value.location.x, width: geometry.size.width)
+                    }
+                    .onEnded { value in
+                        if VolumeRowMath.pressesSpeaker(startX: value.startLocation.x, movedX: value.translation.width) {
+                            (gain, beforeMute) = VolumeRowMath.muteToggled(gain: gain, before: beforeMute)
+                        } else {
+                            beforeMute = nil
+                        }
+                        manager.setGain(gain, for: app)
+                    }
+            )
+        }
+        .frame(height: 28)
+    }
+}
+
+/// 볼륨 줄 막대의 계산(업스트림 b6f79ae 의 `AppFader` 와 같은 규칙). 뷰 밖에 두어 `tests/run_volume_row_checks.py` 가 검사한다.
+enum VolumeRowMath {
+    /// 막대 안 x 위치의 게인: 3pt 안쪽 여백을 뺀 폭에서 0…1.
+    static func gain(atX x: CGFloat, width: CGFloat) -> Float {
+        Float(min(max((x - 3) / (width - 6), 0), 1))
+    }
+
+    /// 스피커 위에서 시작해 거의 움직이지 않은 누름. 거기서 시작한 끌기는 그대로 값을 바꾼다.
+    static func pressesSpeaker(startX: CGFloat, movedX: CGFloat) -> Bool {
+        startX < 34 && abs(movedX) < 4
+    }
+
+    /// 스피커 누름: 소리가 나면 0 으로(그 값을 기억), 0 이면 기억한 값(없으면 100%)으로.
+    static func muteToggled(gain: Float, before: Float?) -> (gain: Float, before: Float?) {
+        gain < 0.01 ? (before ?? 1, nil) : (0, gain)
     }
 }

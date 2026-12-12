@@ -90,6 +90,33 @@ extension View {
     }
 }
 
+/// 노치 밖에 따로 뜨는 판(조절창)의 노치 유리: 노치 색을 투명도만큼 깔고 그 위에 노치 재질의 유리(업스트림
+/// 3b5ab48·f9fa93f).
+struct NotchDropGlass: Equatable {
+    let color: Color
+    let clarity: Double
+    /// 노치 색의 scheme: 유리는 그려지는 scheme 을 따른다(검은 글자 아래에는 밝은 유리).
+    let scheme: ColorScheme
+    var material = NotchGlassMaterial.frosted
+
+    var shade: Double {
+        let denser = max(0, 0.5 - clarity) * 2, clearer = max(0, clarity - 0.5) * 2
+        return (0.55 + 0.35 * denser) * (1 - clearer)
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func notchDropGlass<S: Shape>(_ glass: NotchDropGlass, in shape: S) -> some View {
+        if #available(macOS 26, *) {
+            background(shape.fill(glass.color.opacity(glass.shade))).glassEffect(glass.material.glass(), in: shape)
+                .environment(\.colorScheme, glass.scheme)
+        } else {
+            background(shape.fill(glass.color))
+        }
+    }
+}
+
 /// `lift` 높이의 전체 폭 띠 아래에 놓인 `base`.
 private struct RaisedTop<S: Shape>: Shape {
     let base: S
