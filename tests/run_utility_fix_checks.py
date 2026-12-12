@@ -88,18 +88,20 @@ final class Container {{
     var keepalivePresented = false
     var geometry: AirPodsBlobGeometry?
     var settled = true
+    var glass = false
     let cardLayer = CAShapeLayer(), neckLayer = CAShapeLayer()
     var needsLayout = false
     func animate(from: CGFloat, to: CGFloat, duration: Double, easeOut: Bool) {{}}
+    func clearShapes() {{}}
     func layoutSubtreeIfNeeded() {{}}
 {method(dropdown, '    func drop(')}
 }}
 @main struct Main {{
     static func main() {{
         let c = Container()
-        c.drop(AirPodsBlobGeometry(), color: CGColor(gray: 0, alpha: 1))
-        c.drop(AirPodsBlobGeometry(), color: CGColor(gray: 0, alpha: 1))
-        c.drop(AirPodsBlobGeometry(), color: CGColor(gray: 0, alpha: 1))
+        c.drop(AirPodsBlobGeometry(), color: CGColor(gray: 0, alpha: 1), glass: false)
+        c.drop(AirPodsBlobGeometry(), color: CGColor(gray: 0, alpha: 1), glass: false)
+        c.drop(AirPodsBlobGeometry(), color: CGColor(gray: 0, alpha: 1), glass: false)
         guard c.keepalive.presents == 1 else {{ print("keepalive presented \\(c.keepalive.presents) times for three drops"); exit(1) }}
     }}
 }}

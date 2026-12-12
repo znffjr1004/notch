@@ -97,15 +97,37 @@ final class AirPodsDropdown: ObservableObject {
     }
     /// 이름, 렌더, 잔량은 방울이 자리 잡기 직전에 페이드 인한다.
     @Published private(set) var contentVisible = false
+    /// 노치가 리퀴드 글래스면 이 드롭의 유리(`DropGlassBackground`), 내려올 때 정해진다(업스트림 3b5ab48).
+    @Published private(set) var glass: NotchDropGlass?
+    /// 유리 카드가 부풀어 있다; 그 사이는 애니메이션되는 방울.
+    @Published private(set) var glassOpen = false
 
     static let cardSize = CGSize(width: 340, height: 192)
     static let mediaCardSize = CGSize(width: 340, height: 168)
-    private var cardSize: CGSize { card?.media != nil ? Self.mediaCardSize : Self.cardSize }
+    var cardSize: CGSize { card?.media != nil ? Self.mediaCardSize : Self.cardSize }
     /// 카드가 내려오는 동안 오버슈트를 위해 주변에 두는 여유 공간.
     static let margin: CGFloat = 24
     static let gapBelowMenuBar: CGFloat = 10
     static let dropDuration: TimeInterval = 0.9
     static let riseDuration: TimeInterval = 0.65
+    /// 유리 그림자는 카드 밖으로 번진다: 내려앉은 패널이 카드 크기면 네 모서리에서 사각형으로 잘린다.
+    /// 그만큼 옆·아래로 넓힌다(위는 메뉴 막대라 넓히지 않는다).
+    static func shadowRoom(glass: Bool) -> CGFloat { glass ? margin : 0 }
+
+    /// 유리는 목이 길게 늘어나지 않고 스프링으로 부풀고 줄어든다.
+    static func timing(glass: Bool) -> (drop: TimeInterval, rise: TimeInterval) {
+        glass ? (0.5, 0.4) : (dropDuration, riseDuration)
+    }
+    private var dropTime: TimeInterval { Self.timing(glass: glass != nil).drop }
+    private var riseTime: TimeInterval { Self.timing(glass: glass != nil).rise }
+
+    private func dropGlass() -> NotchDropGlass? {
+        let settings = AppSettings.shared
+        guard NotchGlass.available, settings.notchLiquidGlass else { return nil }
+        let theme = NotchAppearance.shared.theme(settings)
+        return NotchDropGlass(color: theme.surface ?? .black, clarity: settings.notchGlassClarity, scheme: theme.scheme,
+                              material: NotchGlassMaterial(rawValue: settings.notchGlassMaterial) ?? .frosted)
+    }
     /// 설정 › 노치 › 드롭다운 머무는 시간, 카드가 자리 잡은 때부터 센다.
     private static var visibleDuration: TimeInterval { TimeInterval(AppSettings.shared.foldSecondsAirPods) }
     /// 헤드폰(Max, 다른 헤드셋)은 자동으로 접기가 꺼져 있어도 이 시간 뒤에 접힌다: 그때쯤이면
@@ -526,17 +548,26 @@ final class AirPodsDropdown: ObservableObject {
         self.panel = panel
         panel.ignoresMouseEvents = true
         panel.setFrame(fullFrame(on: screen), display: false)
+        glass = dropGlass()
+        glassOpen = false
         phase = .dropping(Date())
-        container?.drop(geometry, color: fillColor)
+        container?.drop(geometry, color: fillColor, glass: glass != nil)
         panel.orderFrontRegardless()
         // 조절창(`SystemControlOSD.show`)과 같은 Space 함정.
         NotchOverlaySpace.pin(panel)
+        if glass != nil {
+            // 한 턴 뒤에: 접힌 방울이 한 번 그려진 다음 부푼다.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == current else { return }
+                withAnimation(.spring(duration: Self.timing(glass: true).drop, bounce: 0.3)) { self.glassOpen = true }
+            }
+        }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.dropDuration * 0.82) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + dropTime * 0.82) { [weak self] in
             guard let self, self.generation == current else { return }
             self.contentVisible = true
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.dropDuration) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + dropTime) { [weak self] in
             guard let self, self.generation == current else { return }
             self.settle(on: screen)
         }
@@ -568,13 +599,16 @@ final class AirPodsDropdown: ObservableObject {
         generation += 1
         let current = generation
         var from = 1.0
-        if case .dropping(let start) = phase { from = min(Date().timeIntervalSince(start) / Self.dropDuration, 1) }
+        if case .dropping(let start) = phase { from = min(Date().timeIntervalSince(start) / dropTime, 1) }
         contentVisible = false
         phase = .rising
         panel.ignoresMouseEvents = true
         panel.setFrame(fullFrame(on: screen), display: false)
         container?.rise(geometry, from: from)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.riseDuration * from) { [weak self] in
+        if glass != nil {
+            withAnimation(.spring(duration: riseTime * from, bounce: 0)) { glassOpen = false }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + riseTime * from) { [weak self] in
             guard let self, self.generation == current else { return }
             panel.orderOut(nil)
             self.phase = .hidden
@@ -667,9 +701,9 @@ final class AirPodsDropdown: ObservableObject {
 
     /// 카드 그대로의 크기: 그보다 크면 메뉴 막대 위에 놓여 그 클릭을 먹어 버린다.
     private func cardFrame(on screen: NSScreen) -> NSRect {
-        let size = cardSize
-        return NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - cardTop - size.height,
-                      width: size.width, height: size.height)
+        let size = cardSize, room = Self.shadowRoom(glass: glass != nil)
+        return NSRect(x: screen.frame.midX - size.width / 2 - room, y: screen.frame.maxY - cardTop - size.height - room,
+                      width: size.width + room * 2, height: size.height + room)
     }
 
     private func makePanel() -> NSPanel {
@@ -688,7 +722,7 @@ final class AirPodsDropdown: ObservableObject {
     }
 }
 
-private final class AirPodsDropdownPanel: NSPanel {
+private final class AirPodsDropdownPanel: ActiveLookingPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
