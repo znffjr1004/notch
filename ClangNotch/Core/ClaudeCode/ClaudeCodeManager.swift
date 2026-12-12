@@ -456,6 +456,7 @@ final class ClaudeCodeManager: ObservableObject {
     /// 오래 산다: transcript는 end_turn이라 하지만 프로세스는 레지스트리 레코드에서 `busy`로 남는다(2026-11-10 측정).
     /// 그래서 그 레코드가 실행 중인 서브에이전트와 중단된 서브에이전트를 가른다.
     private func refreshSubagents() {
+        catchUpAll()
         var live: [String: LiveSessionRecord]?
         var changed = false
         for (sessionId, path) in sessionJSONLPaths {
@@ -1036,6 +1037,16 @@ final class ClaudeCodeManager: ObservableObject {
         resetIdleTimer()
     }
 
+    /// 훅이나 레지스트리 검사를 처리하기 전에: 그보다 먼저 쓰인 줄이 먼저 적용돼 있어야 한다. 감시자 이벤트가 메인 큐에서
+    /// 훅 뒤에 있을 수 있다 — 권한 훅이 켠 "승인 필요"를 늦게 처리된 직전 줄의 tool_result 가 다시 껐다(업스트림 a3d51a4).
+    func catchUp(transcript path: String) {
+        if let sessionId = sessionId(forTranscript: path) { readNewSessionDataForSession(sessionId: sessionId) }
+    }
+
+    private func catchUpAll() {
+        for sessionId in Array(sessionFileHandles.keys) { readNewSessionDataForSession(sessionId: sessionId) }
+    }
+
     /// `state`는 선택된 세션의 `sessionStates[id]`를 비춘다 — 항상 구조체 전체 복사이며 필드별 동기화가
     /// 아니므로 둘이 어긋날 수 없다.
     private func syncStateIfSelected(_ sessionId: String) {
@@ -1053,6 +1064,7 @@ final class ClaudeCodeManager: ObservableObject {
     }
 
     private func markAllSessionsIdle() {
+        catchUpAll()
         let now = Date()
         var nextCheck: TimeInterval?
         objectWillChange.send()
@@ -1604,6 +1616,7 @@ final class ClaudeCodeManager: ObservableObject {
         // 첫 질문이 새 세션의 디렉터리 watcher보다 앞설 수 있다.
         if !sessionJSONLPaths.values.contains(transcriptPath) { scanForSessions() }
         guard let sessionId = sessionJSONLPaths.first(where: { $0.value == transcriptPath })?.key else { return }
+        readNewSessionDataForSession(sessionId: sessionId)
 
         if event == "PreToolUse" {
             guard completedQuestionHookIDs[sessionId]?.contains(toolId) != true else { return }
@@ -1631,6 +1644,7 @@ final class ClaudeCodeManager: ObservableObject {
         // 이를 낸다("Claude is waiting for your input"). 그래서 사용자가 아직 답하지 않은 끝난 세션이 모두
         // 권한 요청처럼 잘못 켜지고 notch 드롭다운이 튀어나온다.
         guard Self.attentionNotificationTypes.contains(notificationType) else { return }
+        catchUp(transcript: transcriptPath)
         guard let sessionId = sessionJSONLPaths.first(where: { $0.value == transcriptPath })?.key,
               var sessionState = sessionStates[sessionId] else {
             debugLog("[ClaudeCode] Notification hook: no matching watched session for \(transcriptPath)")
@@ -1670,6 +1684,7 @@ final class ClaudeCodeManager: ObservableObject {
     /// 종료됐다(도구나 질문 도중에 닫힌 transcript는 tool_result를 받지 못한다). 도구와 질문은 침묵
     /// 타임아웃에서 제외되고, 일반 턴도 그러지 않으면 5분 내내 working으로 읽힌다.
     private func clearEndedSessions() {
+        catchUpAll()
         let now = Date()
         let candidates = sessionStates.compactMap { id, state -> (id: String, conversationId: String)? in
             guard state.isActive || state.needsPermission || state.isAwaitingInput,

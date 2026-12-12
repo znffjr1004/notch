@@ -83,6 +83,8 @@ final class PermissionRequestCenter: ObservableObject {
         }
         let transcript = json["transcript_path"] as? String ?? ""
         let agent: PermissionRequestItem.Agent = transcript.contains("/.codex/") ? .codex : .claude
+        // 훅보다 먼저 쓰인 줄을 먼저 적용한다: 세션 상태(활성 도구)가 한 박자 늦지 않게(업스트림 a3d51a4).
+        if agent == .claude { ClaudeCodeManager.shared.catchUp(transcript: transcript) }
         if toolName == Self.questionTool {
             // SSH 호스트의 질문, 그곳 훅 스크립트가 붙들고 있다 (`RemoteClaudeManager`).
             // 그 세션은 PreToolUse 이벤트로 만들어지는데, 이 이벤트는 백그라운드로 전송되므로
@@ -233,6 +235,7 @@ final class PermissionRequestCenter: ObservableObject {
             // 상자는 턴의 마지막 메시지보다 먼저 쓰이지만, 트랜스크립트 감시자는
             // 훅보다 한 박자 늦을 수 있다. 상자는 이 훅이 표시해 주기를 기다리고 있었다.
             for _ in 0..<10 {
+                ClaudeCodeManager.shared.catchUp(transcript: transcript)
                 ClaudeCodeManager.shared.showStagedWrapUp(for: sessionId)
                 if Self.nextStepBox(in: sessionId) != nil {
                     self?.holdNextStep(sessionId: sessionId, reply: reply)

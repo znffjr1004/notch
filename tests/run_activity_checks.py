@@ -21,6 +21,20 @@ def formatter(source, name):
 
 claude = (root/'ClangNotch/Core/ClaudeCode/ClaudeCodeManager.swift').read_text()
 codex = (root/'ClangNotch/Core/Codex/CodexManager.swift').read_text()
+
+# 권한 훅(권한·다음 단계)도 훅보다 먼저 쓰인 줄을 먼저 적용한다(업스트림 a3d51a4). 센터는 앱 싱글턴에 묶여 잘라 돌릴 수
+# 없으므로 호출 순서를 소스로 본다.
+permission = (root/'ClangNotch/Core/Permission/PermissionRequestCenter.swift').read_text()
+def body_of(src, head):
+    start = src.index(head)
+    return src[start:src.index('\n    }\n', start)]
+receive = body_of(permission, '    func receive(_ body: Data, reply: HookReply) {')
+if 'if agent == .claude { ClaudeCodeManager.shared.catchUp(transcript: transcript) }' not in receive.split('if toolName == Self.questionTool')[0]:
+    print('FAIL: the permission hook catches up a Claude transcript before anything else'); sys.exit(1)
+next_step = body_of(permission, '    func receiveNextStep(_ body: Data, reply: HookReply) {')
+loop = next_step[next_step.index('for _ in 0..<10 {'):]
+if not 0 <= loop.find('ClaudeCodeManager.shared.catchUp(transcript: transcript)') < loop.find('ClaudeCodeManager.shared.showStagedWrapUp(for: sessionId)'):
+    print('FAIL: the next-step hook catches up before each look for the box'); sys.exit(1)
 common = '''
     let objectWillChange = ObservableObjectPublisher()
     var selectedSession: Selection? = Selection(id: "s")
@@ -56,6 +70,11 @@ final class ClaudeFixture {
     var completedQuestionHookIDs: [String: Set<String>] = [:]
     var completedTurnMessageIDs: [String: String] = [:]
     var heldCompletions: [String: CompletedTurn] = [:]
+    var seenLiveConversationIds: Set<String> = []
+    let idleStatusGrace: TimeInterval = 10
+    let endedSessionGrace: TimeInterval = 30
+    // 레지스트리를 읽을 수 없다: 종료 정리와 서브에이전트 검사는 따라잡기만 하고 아무것도 끝내지 않는다.
+    func liveSessionRecords() -> [String: LiveSessionRecord]? { nil }
     var continuedTranscripts: [String: Date] = [:]
     var dismissedInputRequestIDs: Set<String> = []
     var hiddenSessions: [String: Date] = [:]
@@ -97,7 +116,7 @@ swift += claude[start:claude.index('\n    }', start) + len('\n    }')].replace('
 for name in ['sessionTitle', 'latestTitle', 'newestLineTimestamp', 'isInjected']:
     start = claude.index('    private static func ' + name + '(')
     swift += claude[start:claude.index('\n    }', start) + len('\n    }')].replace('private static', 'static', 1) + '\n'
-for name in ['unattachedJob','captureConversation','displayableUserPrompt','appendConversationMessage','latestPrompt','startWatchingSession','conversationId','markMissedTurnEnds','latestTurnEnd','parseMessageForSession','parseJSONLLineForSession','syncStateIfSelected','clearPermissionCheckForSession','handleLocalQuestionHook','handleNotificationHook','handleRemoteHook','loadRecentHistoryForSession','readNewSessionDataForSession','markAllSessionsIdle','dismissInputRequest','dismissPermission','applyTodoTool','endContinuedSession','hideUntilNextPrompt','followActiveSession']:
+for name in ['unattachedJob','captureConversation','displayableUserPrompt','appendConversationMessage','latestPrompt','startWatchingSession','conversationId','markMissedTurnEnds','latestTurnEnd','parseMessageForSession','parseJSONLLineForSession','syncStateIfSelected','clearPermissionCheckForSession','handleLocalQuestionHook','handleNotificationHook','handleRemoteHook','loadRecentHistoryForSession','readNewSessionDataForSession','catchUp','catchUpAll','sessionId','clearEndedSessions','refreshSubagents','markAllSessionsIdle','dismissInputRequest','dismissPermission','applyTodoTool','endContinuedSession','hideUntilNextPrompt','followActiveSession']:
     swift += method(claude, name) + '\n'
 start = claude.index('    var hasAnySessionActivity: Bool {')
 swift += claude[start:claude.index('\n    }', start) + len('\n    }')] + '\n'
@@ -695,6 +714,58 @@ swift += '''}
         func codexPrompt(_ text: String) -> String {
             #"{"timestamp":"\\#(olderStamp)","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"\\#(text)"}]}}"#
         }
+        // 훅 순서(업스트림 a3d51a4): 권한 훅 직전에 쓰인 줄(t1 의 결과, 새 도구 t2)이 훅보다 먼저 적용된다. 감시자 이벤트는
+        // 훅 뒤에 온다 — 그때 다시 읽어도 "승인 필요"가 꺼지지 않는다.
+        let hookFile = folder.appendingPathComponent("hook-order.jsonl")
+        let toolUse = { (id: String) in #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"\\#(id)","name":"Bash","input":{}}]}}"# }
+        let toolResult = { (id: String) in #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"\\#(id)"}]}}"# }
+        try! Data((toolUse("t1") + "\\n").utf8).write(to: hookFile)
+        let ordered = ClaudeFixture()
+        ordered.sessionJSONLPaths["s"] = hookFile.path
+        ordered.sessionFileHandles["s"] = try! FileHandle(forReadingFrom: hookFile)
+        ordered.sessionReadPositions["s"] = 0
+        ordered.readNewSessionDataForSession(sessionId: "s")
+        precondition(ordered.sessionStates["s"]?.activeTools.map(\\.id) == ["t1"], "hookOrder_firstToolRunning")
+        let writer = try! FileHandle(forWritingTo: hookFile)
+        writer.seekToEndOfFile()
+        writer.write(Data((toolResult("t1") + "\\n" + toolUse("t2") + "\\n").utf8))
+        try! writer.close()
+        ordered.handleNotificationHook(transcriptPath: hookFile.path, notificationType: "permission_prompt")
+        let hooked = ordered.sessionStates["s"]
+        precondition(hooked?.activeTools.map(\\.id) == ["t2"], "hookOrder_linesBeforeHookApplied")
+        precondition(hooked?.recentTools.first?.id == "t1", "hookOrder_finishedToolRecorded")
+        precondition(hooked?.needsPermission == true, "hookOrder_permissionShown")
+        ordered.readNewSessionDataForSession(sessionId: "s")
+        precondition(ordered.sessionStates["s"]?.needsPermission == true, "hookOrder_lateWatcherEvent_keepsPermission")
+        // 질문 훅과 idle 검사도 먼저 따라잡는다.
+        let more = try! FileHandle(forWritingTo: hookFile)
+        more.seekToEndOfFile()
+        more.write(Data((toolResult("t2") + "\\n" + toolUse("t3") + "\\n").utf8))
+        try! more.close()
+        ordered.handleLocalQuestionHook(json: ["transcript_path": hookFile.path, "hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_use_id": "q1", "tool_input": [:]])
+        precondition(ordered.sessionStates["s"]?.activeTools.map(\\.id).contains("t2") == false, "hookOrder_questionHook_catchesUp")
+        let last = try! FileHandle(forWritingTo: hookFile)
+        last.seekToEndOfFile()
+        last.write(Data((toolResult("t3") + "\\n").utf8))
+        try! last.close()
+        ordered.markAllSessionsIdle()
+        precondition(ordered.sessionStates["s"]?.activeTools.map(\\.id).contains("t3") == false, "hookOrder_idleCheck_catchesUp")
+        // 레지스트리 검사(종료 정리, 서브에이전트)도 먼저 따라잡는다.
+        for (id, registryCheck) in [("t4", { ordered.clearEndedSessions() }), ("t5", { ordered.refreshSubagents() })] as [(String, () -> Void)] {
+            let started = try! FileHandle(forWritingTo: hookFile)
+            started.seekToEndOfFile()
+            started.write(Data((toolUse(id) + "\\n").utf8))
+            try! started.close()
+            ordered.readNewSessionDataForSession(sessionId: "s")
+            precondition(ordered.sessionStates["s"]?.activeTools.map(\\.id).contains(id) == true, "hookOrder_registryCheck_toolRunning_\\(id)")
+            let finished = try! FileHandle(forWritingTo: hookFile)
+            finished.seekToEndOfFile()
+            finished.write(Data((toolResult(id) + "\\n").utf8))
+            try! finished.close()
+            registryCheck()
+            precondition(ordered.sessionStates["s"]?.activeTools.map(\\.id).contains(id) == false, "hookOrder_registryCheck_catchesUp_\\(id)")
+        }
+
         let replayClaude = ClaudeFixture()
         replayClaude.sessionReadPositions["s"] = writeHistory(claudePrompt("앞 프롬프트"), claudePrompt("뒤 프롬프트"))
         replayClaude.loadRecentHistoryForSession(from: historyFile, sessionId: "s")
