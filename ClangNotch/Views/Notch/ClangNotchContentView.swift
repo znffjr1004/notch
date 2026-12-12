@@ -86,6 +86,8 @@ struct ClangNotchContentView: View {
     @State private var doneNoticeTask: Task<Void, Never>?
     /// 다른 드롭다운이 노치를 쥐고 있는 동안 도착한 종료로, 그 드롭다운이 사라지면 보여 준다.
     @State private var pendingDoneNotice: DoneNotice?
+    /// clear 가 아직 안 돈 `foldPeek`: 닫힌 뒤 다시 보기는 노치를 그쪽에 맡긴다.
+    @State private var foldingPeek = false
     @State private var tetherPlaceName: String?
     @State private var tetherNoticeTask: Task<Void, Never>?
     @State private var closedJellyScaleX: CGFloat = 1
@@ -602,6 +604,9 @@ struct ClangNotchContentView: View {
                 .onChange(of: settings.wingStepAside) { _, _ in
                     updateInteractiveRegion()
                 }
+                .onChange(of: settings.showSourceClaudeCode) { _, _ in
+                    claudeCodeManager.syncHooks()
+                }
                 .onChange(of: dockDetached) { updateInteractiveRegion() }
                 .onChange(of: detachedDockSize) { updateInteractiveRegion() }
                 .onChange(of: settings.showSourceCodex) { _, enabled in
@@ -634,14 +639,16 @@ struct ClangNotchContentView: View {
                 }
             }
             .onChange(of: notchVM.notchState) { _, state in
-                // 패널이 열려 있는 동안 도착한 요청은 닫히면 내려온다.
-                // 속도 알림처럼 닫힘 애니메이션이 끝나기를 기다려서 둘이 부딪치지 않게 한다.
+                // 패널이 열려 있는 동안 도착한 요청이나 차례를 기다린 Done 은 닫히면 내려온다.
+                // 속도 알림처럼 닫힘 애니메이션이 끝나기를 기다려서 둘이 부딪치지 않게 한다. 아직 접히는 중인
+                // 드롭다운은 스스로 다시 확인한다(업스트림 b074543).
                 if state == .closed { sessionDetail = nil }
-                guard state == .closed, !permissionCenter.queue.isEmpty else { return }
+                guard state == .closed else { return }
                 Task {
                     try? await Task.sleep(for: .milliseconds(400))
-                    guard notchVM.notchState == .closed else { return }
-                    handlePermissionQueue(permissionCenter.queue)
+                    guard notchVM.notchState == .closed, !foldingPeek,
+                          !permissionCenter.queue.isEmpty || pendingDoneNotice != nil else { return }
+                    restorePeek()
                 }
             }
     }
@@ -2210,6 +2217,10 @@ struct ClangNotchContentView: View {
                     // 남게 된다.
                     if notchVM.notchState == .open || notchVM.notchState == .peeking {
                         dismissQuestionNotice()
+                        // 커서를 치우면 테더링 드롭다운도 닫는다: 남겨 두면 뒤에서 기다리던 Done 보다
+                        // 먼저 다시 내려올 차례를 가져갔다.
+                        tetherNoticeTask?.cancel()
+                        tetherPlaceName = nil
                         notchVM.close()
                         updateInteractiveRegion()
                     }
@@ -2456,7 +2467,7 @@ struct ClangNotchContentView: View {
     private func dismissQuestionNotice() {
         showQuestionNotice = false
         questionExpanded = false
-        if notchVM.notchState == .peeking {
+        if notchVM.notchState != .open {
             restorePeek()
         }
     }
@@ -2582,7 +2593,8 @@ struct ClangNotchContentView: View {
             }
             showPermissionNotice = false
             shownPermission = nil
-            if notchVM.notchState == .peeking { restorePeek() }
+            // 닫혀 있어도: 그 뒤에 온 질문은 내려올 다른 길이 없다.
+            if notchVM.notchState != .open { restorePeek() }
         }
     }
 
@@ -2594,11 +2606,18 @@ struct ClangNotchContentView: View {
 
     /// 내용이 담긴 채로 드롭다운을 접고, 접혀 들어간 뒤에 그 내용을 지운다.
     /// 먼저 지우면 닫히는 내내 드롭다운이 비어 있게 된다.
+    /// 지운 다음 `restorePeek()`: 접히는 동안 온 알림(또는 접히는 알림에 가려 있던 것)이 내려오지 못하고,
+    /// 지워지는 알림을 위해 다시 내려온 드롭다운이 빈 채로 남는 일을 막는다(업스트림 b074543 모델로 발견).
     private func foldPeek(then clear: @escaping () -> Void) {
+        foldingPeek = true
         notchVM.fold()
         Task {
             try? await Task.sleep(for: .seconds(dropdownFoldDuration))
-            await MainActor.run { clear() }
+            await MainActor.run {
+                clear()
+                foldingPeek = false
+                restorePeek()
+            }
         }
     }
 
@@ -2606,7 +2625,8 @@ struct ClangNotchContentView: View {
     /// 닫는다. 사라지는 모든 알림이 여기를 지나므로, 어느 것도 다른 알림 아래의
     /// 노치를 닫아 버리거나(빈 채로 열려 멈추게) 하지 못한다.
     private func restorePeek() {
-        if showPermissionNotice, !permissionCenter.queue.isEmpty {
+        // showPermissionNotice 가 아니라 큐: 패널이 열려 있는 동안 온 요청은 보인 적이 없다.
+        if !permissionCenter.queue.isEmpty {
             handlePermissionQueue(permissionCenter.queue)
         } else if showQuestionNotice, let request = claudeInputRequest {
             triggerClaudeInputNotice(request)
@@ -2681,7 +2701,7 @@ struct ClangNotchContentView: View {
             return
         }
         doneNotice = nil
-        if notchVM.notchState == .peeking { restorePeek() }
+        if notchVM.notchState != .open { restorePeek() }
     }
 
     /// "세션 이름 · 폴더", 세션에 이름이 없으면 폴더만.

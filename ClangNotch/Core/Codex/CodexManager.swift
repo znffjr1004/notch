@@ -217,6 +217,18 @@ final class CodexManager: ObservableObject {
         if AppSettings.shared.showSourceCodex {
             startSessionScanning()
             startRateLimitRefreshing()
+        } else {
+            removePermissionHook()
+        }
+    }
+
+    /// Codex 를 끄면 우리 권한 훅을 `~/.codex/hooks.json` 에서 뺀다(업스트림 2673724).
+    private func removePermissionHook() {
+        guard !DemoMode.isActive else { return }
+        do {
+            try PermissionHooks.remove(from: codexDir.appendingPathComponent("hooks.json"))
+        } catch {
+            debugLog("[Codex] Could not remove permission hook: \(error.localizedDescription)")
         }
     }
 
@@ -521,6 +533,7 @@ final class CodexManager: ObservableObject {
             startRateLimitRefreshing()
         } else {
             stopWatching()
+            removePermissionHook()
             availableSessions = []
             selectedSession = nil
             state = CodexState()
@@ -591,6 +604,13 @@ final class CodexManager: ObservableObject {
         let process = Process()
         process.executableURL = executableURL
         process.arguments = ["app-server"]
+        // npm 설치본은 `#!/usr/bin/env node` 스크립트이고 Finder 에서 켠 앱은 시스템 PATH 만 갖는다:
+        // nvm·fnm 은 node 를 codex 와 같은 폴더에 둔다(업스트림 92ec105).
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = [executableURL.deletingLastPathComponent().path,
+                               environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin",
+                               "/opt/homebrew/bin", "/usr/local/bin"].joined(separator: ":")
+        process.environment = environment
 
         let input = Pipe()
         let output = Pipe()
@@ -633,14 +653,26 @@ final class CodexManager: ObservableObject {
         }
     }
 
+    /// 설치 프로그램이 두는 CLI, 그다음 Node 버전 관리자가 두는 곳(새 Node 먼저), 마지막으로 앱만 있는 Mac 을 위해
+    /// ChatGPT 앱 안의 것.
     private func codexExecutableURL() -> URL? {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let candidates = [
-            home.appendingPathComponent(".local/bin/codex"),
-            URL(fileURLWithPath: "/opt/homebrew/bin/codex"),
-            URL(fileURLWithPath: "/usr/local/bin/codex")
-        ]
-        return candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+        let files = FileManager.default
+        let home = files.homeDirectoryForCurrentUser
+        var candidates = [home.appendingPathComponent(".local/bin/codex"),
+                          URL(fileURLWithPath: "/opt/homebrew/bin/codex"),
+                          URL(fileURLWithPath: "/usr/local/bin/codex")]
+        candidates += [".volta/bin", ".npm-global/bin", ".bun/bin", "Library/pnpm", ".local/share/mise/shims"]
+            .map { home.appendingPathComponent($0).appendingPathComponent("codex") }
+        for (root, inside) in [(".nvm/versions/node", "bin"),
+                               ("Library/Application Support/fnm/node-versions", "installation/bin"),
+                               (".local/share/fnm/node-versions", "installation/bin")] {
+            let folder = home.appendingPathComponent(root)
+            let versions = (try? files.contentsOfDirectory(atPath: folder.path)) ?? []
+            candidates += versions.sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+                .map { folder.appendingPathComponent($0).appendingPathComponent(inside).appendingPathComponent("codex") }
+        }
+        candidates.append(URL(fileURLWithPath: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"))
+        return candidates.first { files.isExecutableFile(atPath: $0.path) }
     }
 
     private func handleRateLimitOutput(_ data: Data, input: Pipe) {

@@ -623,34 +623,44 @@ final class ClaudeCodeManager: ObservableObject {
 
     // MARK: - 세션 스캔
 
+    /// Claude Code 의 노치 훅은 켜져 있는 동안 들어가고 끄면 빠진다(업스트림 2673724).
+    func syncHooks() {
+        // 데모는 ~/.claude/settings.json을 건드리지 않는다.
+        guard !DemoMode.isActive, let port = UInt16(exactly: AppSettings.shared.hookPort) else { return }
+        let on = AppSettings.shared.showSourceClaudeCode
+        let file = claudeDir.appendingPathComponent("settings.json")
+        do {
+            if on { try ClaudeQuestionHooks.install(in: claudeDir, port: port) } else { try ClaudeQuestionHooks.remove(in: claudeDir) }
+        } catch {
+            debugLog("[ClaudeCode] Could not update question hooks: \(error.localizedDescription)")
+        }
+        do {
+            if on { try PermissionHooks.install(in: file, port: port, maxTime: 600) } else { try PermissionHooks.remove(from: file) }
+        } catch {
+            debugLog("[ClaudeCode] Could not update permission hook: \(error.localizedDescription)")
+        }
+        do {
+            if on {
+                try ClaudeNotificationHooks.install(in: file, port: port, types: Self.attentionNotificationTypes.sorted())
+            } else {
+                try ClaudeNotificationHooks.remove(from: file)
+            }
+        } catch {
+            debugLog("[ClaudeCode] Could not update notification hook: \(error.localizedDescription)")
+        }
+        do {
+            if on { try StatuslineBridge.install(in: file, port: port) } else { try StatuslineBridge.remove(from: file) }
+        } catch {
+            debugLog("[ClaudeCode] Could not update the status line: \(error.localizedDescription)")
+        }
+        // 다음 단계 훅도 showSourceClaudeCode 를 따른다.
+        syncNextStepHook()
+    }
+
     private func startSessionScanning() {
         // 데모는 실제 transcript를 읽지도, ~/.claude/settings.json을 건드리지도 않는다.
         guard !DemoMode.isActive else { return }
-        if AppSettings.shared.showSourceClaudeCode,
-           let port = UInt16(exactly: AppSettings.shared.hookPort) {
-            do {
-                try ClaudeQuestionHooks.install(in: claudeDir, port: port)
-            } catch {
-                debugLog("[ClaudeCode] Could not install question hooks: \(error.localizedDescription)")
-            }
-            do {
-                try PermissionHooks.install(in: claudeDir.appendingPathComponent("settings.json"), port: port, maxTime: 600)
-            } catch {
-                debugLog("[ClaudeCode] Could not install permission hook: \(error.localizedDescription)")
-            }
-            do {
-                try ClaudeNotificationHooks.install(in: claudeDir.appendingPathComponent("settings.json"), port: port,
-                                                    types: Self.attentionNotificationTypes.sorted())
-            } catch {
-                debugLog("[ClaudeCode] Could not install notification hook: \(error.localizedDescription)")
-            }
-            do {
-                try StatuslineBridge.install(in: claudeDir.appendingPathComponent("settings.json"), port: port)
-            } catch {
-                debugLog("[ClaudeCode] Could not wrap the status line: \(error.localizedDescription)")
-            }
-        }
-        syncNextStepHook()
+        syncHooks()
         scanForSessions()
         startWatchingProjectsDirectory()
         startWatchingRegistryDirectory()

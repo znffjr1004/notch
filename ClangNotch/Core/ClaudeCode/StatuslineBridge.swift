@@ -19,9 +19,7 @@ enum StatuslineBridge {
               var command = statusLine["command"] as? String else { return }
 
         // 이미 감싸져 있음(다른 포트용일 수 있음): 먼저 사용자의 명령으로 되돌려 푼다.
-        if command.hasPrefix(marker), let range = command.range(of: "& printf '%s' \"$input\" | ") {
-            command = String(command[range.upperBound...])
-        }
+        if let own = unwrapped(command) { command = own }
         let wrapped = prefix(port: port) + command
         guard wrapped != statusLine["command"] as? String else { return }
         statusLine["command"] = wrapped
@@ -32,5 +30,23 @@ enum StatuslineBridge {
             try existing.write(to: backup, options: .atomic)
         }
         try data.write(to: file.resolvingSymlinksInPath(), options: .atomic)
+    }
+
+    /// 사용자의 상태 줄에 원래 명령을 돌려준다(Claude Code 를 끌 때).
+    static func remove(from file: URL) throws {
+        guard let existing = FileManager.default.contents(atPath: file.path),
+              var settings = try JSONSerialization.jsonObject(with: existing) as? [String: Any],
+              var statusLine = settings["statusLine"] as? [String: Any],
+              let command = statusLine["command"] as? String,
+              let own = unwrapped(command) else { return }
+        statusLine["command"] = own
+        settings["statusLine"] = statusLine
+        let data = try JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        try data.write(to: file.resolvingSymlinksInPath(), options: .atomic)
+    }
+
+    private static func unwrapped(_ command: String) -> String? {
+        guard command.hasPrefix(marker), let range = command.range(of: "& printf '%s' \"$input\" | ") else { return nil }
+        return String(command[range.upperBound...])
     }
 }
