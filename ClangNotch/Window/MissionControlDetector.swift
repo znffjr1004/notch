@@ -21,7 +21,20 @@ enum MissionControlDetector {
     /// Mission Control만 추가하는 것: 양의 layer에 있는 전체 너비 `WindowManager` 창(19 = 오버레이,
     /// 14 = Spaces 띠, macOS 27.0에서 측정). Stage Manager의 띠는 layer 0에 있으므로
     /// 해당하지 않는다.
-    static func isActive() -> Bool {
+    @MainActor static func isActive() -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = lastRead, now - last.at < reuseFor { return last.active }
+        let active = readWindowList()
+        lastRead = (now, active)
+        return active
+    }
+
+    /// 커서 확인은 노치 위에서 마우스가 움직일 때마다 묻고, 읽을 때마다 WindowServer 의 창 목록 전체를 복사한다:
+    /// 이만큼 최근에 읽은 결과가 대신 답한다(업스트림 ec87ec2).
+    private static let reuseFor: TimeInterval = 0.25
+    @MainActor private static var lastRead: (at: TimeInterval, active: Bool)?
+
+    private static func readWindowList() -> Bool {
         guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
                 as? [[String: Any]] else { return false }
         let screenWidth = NSScreen.screens.map(\.frame.width).min() ?? 0
