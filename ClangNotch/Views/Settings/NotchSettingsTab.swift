@@ -68,6 +68,27 @@ struct NotchSettingsTab: View {
                         Text(L("틴트", "Tint")).tag(false)
                     }
                     .pickerStyle(.segmented)
+                    if settings.notchLiquidGlass {
+                        Picker(L("재질", "Material"), selection: $settings.notchGlassMaterial) {
+                            Text(L("간유리", "Frosted")).tag(NotchGlassMaterial.frosted.rawValue)
+                            Text(L("맑은 유리", "Clear")).tag(NotchGlassMaterial.clear.rawValue)
+                            Text(L("진한 유리", "Dark")).tag(NotchGlassMaterial.dark.rawValue)
+                        }
+                        .pickerStyle(.segmented)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(L("투명도", "Clarity"))
+                                Spacer()
+                                Text("\(Int((settings.notchGlassClarity * 100).rounded()))%")
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            Slider(value: $settings.notchGlassClarity, in: 0...1)
+                        }
+                        SettingToggle(L("위쪽 띠", "Top band"),
+                                      L("열린 노치 위쪽을 노치 색으로 채움.", "Fills the top of the open notch with the notch colour."),
+                                      isOn: $settings.notchGlassTopBand)
+                    }
                 }
             } header: {
                 Text(L("노치 색", "Notch color"))

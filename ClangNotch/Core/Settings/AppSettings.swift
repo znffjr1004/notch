@@ -158,6 +158,12 @@ public final class AppSettings: ObservableObject {
     @AppStorage("notchWallpaperSource") public var notchWallpaperSource: String = "wallpaper"
     /// 열린 노치·드롭다운 바탕: true 면 리퀴드 글래스(macOS 26 이상), false 면 틴트(단색). 닫힌 노치는 언제나 단색.
     @AppStorage("notchLiquidGlass") public var notchLiquidGlass: Bool = true
+    /// 리퀴드 글래스의 투명도, 0…1 (`NotchGlassSurface.clarity`). 키 이름은 업스트림과 같다.
+    @AppStorage("notchGlassClarity") public var notchGlassClarity: Double = NotchGlass.defaultClarity
+    /// 리퀴드 글래스의 위쪽 띠 (`NotchGlassSurface.topBand`).
+    @AppStorage("notchGlassTopBand") public var notchGlassTopBand: Bool = true
+    /// 리퀴드 글래스의 재질: `NotchGlassMaterial` 의 raw value.
+    @AppStorage("notchGlassMaterial") public var notchGlassMaterial: String = NotchGlassMaterial.frosted.rawValue
     /// 배경 따라 › 직접 지정에서 스포이트로 고른 "#RRGGBB".
     @AppStorage("notchCustomColor") public var notchCustomColor: String = ""
     /// 호버로 노치가 열릴 때의 가벼운 트랙패드 탭.

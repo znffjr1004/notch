@@ -14,6 +14,38 @@ enum NotchGlass {
     static let slabShade = NotchPalette.inkInverse.opacity(0.6)
     /// 투명도 가운데값: 업스트림 2026-12-04 시안의 유리.
     static let defaultClarity = 0.5
+    /// 화면 맨 위에 붙은 유리 바탕이 그 위로 더 뻗는 길이(`NotchGlassSurface.raisedTop`).
+    static let raisedTop: CGFloat = 60
+}
+
+/// 리퀴드 글래스의 재질(`AppSettings.notchGlassMaterial`, 업스트림 3b5ab48). 간유리는 `.regular`(서리),
+/// 맑은 유리는 `.clear`(뒤를 휘게 보이고 가장자리가 빛난다), 진한 유리는 그것을 글자용으로 어둡게 한 것.
+/// 셋 다 제 모습은 `ActiveLookingPanel` 안에서만 나온다.
+enum NotchGlassMaterial: String {
+    case frosted, clear, dark
+
+    /// 간유리만 따로 밝은 테두리를 두른다: 나머지 둘은 유리 자체의 가장자리 빛이 있다.
+    var rimmed: Bool { self == .frosted }
+
+    @available(macOS 26, *)
+    func glass(tint: Color? = nil) -> Glass {
+        switch self {
+        case .frosted: return tint.map { Glass.regular.tint($0) } ?? .regular
+        case .clear: return tint.map { Glass.clear.tint($0) } ?? .clear
+        case .dark: return .clear.tint(.black.opacity(0.5))
+        }
+    }
+}
+
+private struct NotchGlassMaterialKey: EnvironmentKey {
+    static let defaultValue = NotchGlassMaterial.frosted
+}
+
+extension EnvironmentValues {
+    var notchGlassMaterial: NotchGlassMaterial {
+        get { self[NotchGlassMaterialKey.self] }
+        set { self[NotchGlassMaterialKey.self] = newValue }
+    }
 }
 
 private struct NotchGlassKey: EnvironmentKey {
@@ -37,12 +69,13 @@ private struct NotchPieceBackground<S: Shape>: ViewModifier {
     let tint: Color?
     let slab: Bool
     @Environment(\.notchGlass) private var glass
+    @Environment(\.notchGlassMaterial) private var material
 
     func body(content: Content) -> some View {
         if glass, slab, #available(macOS 26, *) {
             content
                 .background { shape.fill(NotchGlass.slabShade) }
-                .glassEffect(.regular.tint(tint ?? NotchGlass.slabTint), in: shape)
+                .glassEffect(material.glass(tint: tint ?? NotchGlass.slabTint), in: shape)
         } else {
             content.background(fill, in: shape)
         }
@@ -54,6 +87,18 @@ extension View {
     /// (`tint` 가 있으면 그 색을 입힌다).
     func notchPiece<S: Shape>(_ shape: S, fill: Color, tint: Color? = nil, slab: Bool = false) -> some View {
         modifier(NotchPieceBackground(shape: shape, fill: fill, tint: tint, slab: slab))
+    }
+}
+
+/// `lift` 높이의 전체 폭 띠 아래에 놓인 `base`.
+private struct RaisedTop<S: Shape>: Shape {
+    let base: S
+    let lift: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let body = base.path(in: CGRect(x: rect.minX, y: rect.minY + lift, width: rect.width, height: rect.height - lift))
+        guard lift > 0 else { return body }
+        return body.union(Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: lift + 1)))
     }
 }
 
@@ -72,6 +117,10 @@ struct NotchGlassSurface<S: Shape>: View {
     /// 위쪽 띠: `clarity` 와 상관없이 위쪽 12% 를 노치 색으로 채워 MacBook 카메라 하우징과 잇는다.
     /// 끄면 위쪽도 가운데만큼 맑다.
     var topBand = true
+    /// 화면 맨 위에 붙은 바탕: 유리가 이만큼 위로 더 뻗어, 빛나고 휘는 가장자리가 위쪽을 따라 들쭉날쭉한
+    /// 선으로 보이지 않고 화면 밖에 놓인다.
+    var raisedTop: CGFloat = 0
+    @Environment(\.notchGlassMaterial) private var material
 
     var body: some View {
         let denser = max(0, 0.5 - clarity) * 2
@@ -81,14 +130,18 @@ struct NotchGlassSurface<S: Shape>: View {
         let bottom = (0.3 + 0.5 * denser) * (1 - clearer)
         ZStack {
             if #available(macOS 26, *) {
-                Color.clear.glassEffect(.regular.tint(color.opacity(0.35 * (1 - clearer))), in: shape)
+                Color.clear.glassEffect(material.glass(tint: color.opacity(0.35 * (1 - clearer))),
+                                        in: RaisedTop(base: shape, lift: raisedTop))
+                    .padding(.top, -raisedTop)
             }
             LinearGradient(stops: Self.stops(color, top: top, middle: middle, bottom: bottom, clearer: clearer),
                            startPoint: .top, endPoint: .bottom)
                 .clipShape(shape)
             // 절반은 노치 마스크 밖에 있다.
-            shape.stroke(LinearGradient(colors: [NotchPalette.ink.opacity(0.05), NotchPalette.ink.opacity(0.3)],
-                                        startPoint: .top, endPoint: .bottom), lineWidth: 3)
+            if material.rimmed {
+                shape.stroke(LinearGradient(colors: [NotchPalette.ink.opacity(0.05), NotchPalette.ink.opacity(0.3)],
+                                            startPoint: .top, endPoint: .bottom), lineWidth: 3)
+            }
         }
         .allowsHitTesting(false)
     }

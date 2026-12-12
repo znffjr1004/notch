@@ -518,7 +518,9 @@ struct ClangNotchContentView: View {
                     // 닫혀 있는 동안에는 유리와 함께 트리에서 빠진다.
                     if surfaceIsGlass {
                         NotchGlassSurface(color: theme.surface ?? .black,
-                                          shape: NotchShape(topCornerRadius: topCornerRadius, bottomCornerRadius: bottomCornerRadius))
+                                          shape: NotchShape(topCornerRadius: topCornerRadius, bottomCornerRadius: bottomCornerRadius),
+                                          clarity: settings.notchGlassClarity, topBand: settings.notchGlassTopBand,
+                                          raisedTop: NotchGlass.raisedTop)
                             .transition(.opacity)
                     }
                 }
@@ -758,6 +760,7 @@ struct ClangNotchContentView: View {
         .frame(maxWidth: windowSize.width, maxHeight: windowSize.height, alignment: .top)
         .compositingGroup()
         .environment(\.notchGlass, surfaceIsGlass)
+        .environment(\.notchGlassMaterial, NotchGlassMaterial(rawValue: settings.notchGlassMaterial) ?? .frosted)
         .environment(\.colorScheme, notchScheme)
         .preferredColorScheme(notchScheme)
         // 노치 안 스크롤 뷰는 스크롤바를 그리지 않는다. 마우스가 연결되면 넓은 스크롤바가 내용을 가렸다.
@@ -1499,7 +1502,8 @@ struct ClangNotchContentView: View {
                     Capsule().fill(theme.surface ?? .black)
                 } else {
                     // 노치 밖에는 뒤에 깔린 유리가 없으므로 노치의 유리를 따로 입는다.
-                    NotchGlassSurface(color: theme.surface ?? .black, shape: Capsule(), topBand: false)
+                    NotchGlassSurface(color: theme.surface ?? .black, shape: Capsule(),
+                                      clarity: settings.notchGlassClarity, topBand: false)
                 }
             }
             .overlay(Capsule().strokeBorder(NotchPalette.ink.opacity(0.1), lineWidth: 1))
