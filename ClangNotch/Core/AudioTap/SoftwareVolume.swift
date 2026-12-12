@@ -32,7 +32,12 @@ final class SoftwareVolume {
     private var building = false
     /// 만들지 못한 탭은 같은 설정에서 다시 시도하지 않는다 (예: 권한 없음).
     private var failedKey: String?
-    private var deviceListener: AudioObjectPropertyListenerBlock?
+    /// 블록 감시자가 아니라 C 콜백: Swift 클로저는 넘길 때마다 새 블록이 되어 지우기가 아무것도 맞추지
+    /// 못했고, 켤 때마다 감시자가 둘씩 늘었다(업스트림 0c272e8).
+    private static let devicesChanged: AudioObjectPropertyListenerProc = { _, _, _, _ in
+        Task { @MainActor in SoftwareVolume.shared.apply() }
+        return noErr
+    }
     private var keyTap: CFMachPort?
     private var keyTapSource: CFRunLoopSource?
     /// 키를 가져갈 출력, `apply()`가 최신으로 유지해 키 탭이
@@ -53,15 +58,11 @@ final class SoftwareVolume {
     func start() {
         guard !running else { return }
         running = true
-        let listener: AudioObjectPropertyListenerBlock = { _, _ in
-            Task { @MainActor in SoftwareVolume.shared.apply() }
-        }
         var address = Self.defaultOutputAddress
-        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, listener)
+        AudioObjectAddPropertyListener(AudioObjectID(kAudioObjectSystemObject), &address, Self.devicesChanged, nil)
         // 나중에 시작하는 제외 앱의 헬퍼도 탭에서 빼야 한다.
         var processes = Self.processListAddress
-        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &processes, .main, listener)
-        deviceListener = listener
+        AudioObjectAddPropertyListener(AudioObjectID(kAudioObjectSystemObject), &processes, Self.devicesChanged, nil)
         startKeyTap()
         apply()
     }
@@ -82,13 +83,10 @@ final class SoftwareVolume {
     func stop() {
         guard running else { return }
         running = false
-        if let deviceListener {
-            var address = Self.defaultOutputAddress
-            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, deviceListener)
-            var processes = Self.processListAddress
-            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &processes, .main, deviceListener)
-        }
-        deviceListener = nil
+        var address = Self.defaultOutputAddress
+        AudioObjectRemovePropertyListener(AudioObjectID(kAudioObjectSystemObject), &address, Self.devicesChanged, nil)
+        var processes = Self.processListAddress
+        AudioObjectRemovePropertyListener(AudioObjectID(kAudioObjectSystemObject), &processes, Self.devicesChanged, nil)
         stopKeyTap()
         apply()
     }
