@@ -65,6 +65,9 @@ struct ClangNotchContentView: View {
     /// 질문 드롭다운이나 다음 단계 드롭다운의 닫기 알약이 열려 있다. 드롭다운이 들어올 때
     /// 지우고 나갈 때는 지우지 않아서, 접혀 사라지는 드롭다운은 계속 캡슐을 보여 준다.
     @State private var questionDismissOpen = false
+    @ObservedObject private var chatQuestionCenter = ChatQuestionCenter.shared
+    /// 확인 필요 드롭다운의 X 캡슐이 "지우기"로 펼쳐졌는지.
+    @State private var chatQuestionDismissOpen = false
     /// 질문 드롭다운이 지금 보여 주는 질문(한 번에 하나씩). 날개 헤더의 "질문 n/m" 이 쓴다.
     @State private var questionStep = 0
     @State private var codexInputRequest: CodexInputRequest?
@@ -153,6 +156,8 @@ struct ClangNotchContentView: View {
         let source: DoneFlash.Source
         let turn: CompletedTurn
         let projectName: SessionLabel
+        /// 턴이 채팅으로 묻는 질문으로 끝났다: 완료 대신 확인 필요 드롭다운이고, 저절로 접히지 않는다.
+        var question: ChatQuestionCenter.Item? = nil
         let at = Date()
     }
 
@@ -262,6 +267,9 @@ struct ClangNotchContentView: View {
             || !claudeCodeManager.sessionsNeedingPermission.isEmpty
             || !claudeCodeManager.sessionsAwaitingInput.isEmpty
             || (settings.showSourceCodex && !codexManager.pendingInputRequests.isEmpty)
+            // 채팅 질문은 훅 질문과 달리 세션을 기다림 상태로 두지 않는다: 이것 없이는 활동 유예 뒤 배경이
+            // 투명해지고 질문 날개만 남는다.
+            || hasChatQuestions
             || batteryManager.closedNotchLowBattery != nil
             || doneFlash != nil
             || nowPlayingMonitor.isShowing
@@ -597,6 +605,24 @@ struct ClangNotchContentView: View {
 
     private var notchChangesA: some View {
         notchVisual
+                .onChange(of: chatQuestionSyncKey) { _, key in
+                    chatQuestionCenter.sync(claudeActive: key.claudeActive, claudeListed: key.claudeListed,
+                                            claudeHookSessions: key.claudeHookSessions,
+                                            codexActive: key.codexActive, codexListed: key.codexListed,
+                                            codexHookSessions: key.codexHookSessions)
+                }
+                .onChange(of: settings.detectChatQuestions) { _, on in
+                    if !on { chatQuestionCenter.clearAll() }
+                }
+                .onChange(of: chatQuestionCenter.items) { _, items in
+                    // 답을 받았거나(세션이 다시 일함) 지운 질문의 드롭다운은 걷는다.
+                    if let pending = pendingDoneNotice?.question, !items.contains(where: { $0.id == pending.id }) {
+                        pendingDoneNotice = nil
+                    }
+                    if let shown = doneNotice?.question, !items.contains(where: { $0.id == shown.id }) {
+                        dismissDoneNotice()
+                    }
+                }
                 .onChange(of: notchVM.notchState) { _, newState in
                     if newState != .closed {
                         resetClosedJellyReveal()
@@ -1037,8 +1063,8 @@ struct ClangNotchContentView: View {
             codexActive: settings.showSourceCodex && codexManager.hasAnySessionActivity,
             claudeRealActivity: claudeHasRealActivity,
             codexRealActivity: codexHasRealActivity,
-            claudeQuestionWait: settings.showSourceClaudeCode && !claudeCodeManager.pendingInputRequests.isEmpty,
-            codexQuestionWait: settings.showSourceCodex && !codexManager.pendingInputRequests.isEmpty,
+            claudeQuestionWait: settings.showSourceClaudeCode && (!claudeCodeManager.pendingInputRequests.isEmpty || claudeHasChatQuestion),
+            codexQuestionWait: settings.showSourceCodex && (!codexManager.pendingInputRequests.isEmpty || codexHasChatQuestion),
             permissionNeeded: settings.showPermissionIndicator
                 && (!claudeCodeManager.sessionsNeedingPermission.isEmpty || !codexManager.pendingInputRequests.isEmpty),
             // 시스템 전체의 키보드 차단은 아무것도 열지 않고도 보여야 한다.
@@ -1547,6 +1573,52 @@ struct ClangNotchContentView: View {
         (settings.showSourceClaudeCode ? claudeCodeManager.sessionsNeedingPermission.count : 0)
             + (settings.showSourceClaudeCode ? claudeCodeManager.sessionsAwaitingInput.count : 0)
             + (settings.showSourceCodex ? codexManager.pendingInputRequests.count : 0)
+            + chatQuestions.count
+    }
+
+    /// 보이는 에이전트의, 채팅으로 물은 질문들(최신이 먼저).
+    private var chatQuestions: [ChatQuestionCenter.Item] {
+        guard settings.detectChatQuestions else { return [] }
+        return chatQuestionCenter.items.filter { $0.agent == .codex ? settings.showSourceCodex : settings.showSourceClaudeCode }
+    }
+
+    private var hasChatQuestions: Bool { !chatQuestions.isEmpty }
+    private var claudeHasChatQuestion: Bool { chatQuestions.contains { $0.agent == .claude } }
+    private var codexHasChatQuestion: Bool { chatQuestions.contains { $0.agent == .codex } }
+
+    private func chatAccent(_ agent: PermissionRequestItem.Agent) -> Color {
+        agent == .codex ? codexGlowColor : claudeGlowColor
+    }
+
+    private func chatSource(_ item: ChatQuestionCenter.Item) -> DoneFlash.Source {
+        item.agent == .codex ? .codex : .claude
+    }
+
+    /// `ChatQuestionCenter.sync` 의 입력: 바뀔 때만 센터를 맞춘다.
+    private struct ChatQuestionSyncKey: Equatable {
+        let claudeActive: Set<String>, claudeListed: Set<String>, claudeHookSessions: Set<String>
+        let codexActive: Set<String>, codexListed: Set<String>, codexHookSessions: Set<String>
+    }
+
+    private var chatQuestionSyncKey: ChatQuestionSyncKey {
+        let claude = claudeCodeManager.sessionStates, codex = codexManager.sessionStates
+        return ChatQuestionSyncKey(
+            claudeActive: Set(claude.filter { $0.value.isActive }.map(\.key)),
+            claudeListed: Set(claudeCodeManager.availableSessions.map(\.id)),
+            claudeHookSessions: Set(claude.filter { !$0.value.pendingInputRequests.isEmpty || $0.value.stagedWrapUp != nil }.map(\.key)),
+            codexActive: Set(codex.filter { $0.value.isActive }.map(\.key)),
+            codexListed: Set(codexManager.availableSessions.map(\.id)),
+            codexHookSessions: Set(codex.filter { $0.value.pendingInputRequest != nil }.map(\.key)))
+    }
+
+    /// 채팅 질문의 세션으로 간다. 질문은 그 세션이 다시 일하기 시작하면(답을 받으면) 사라진다.
+    private func goToChatQuestionSession(_ item: ChatQuestionCenter.Item) {
+        let src = chatSource(item)
+        if acknowledgesOnly(src, item.sessionId) {
+            chatQuestionCenter.dismiss(id: item.id)
+        } else {
+            focusSession(src, item.sessionId)
+        }
     }
 
     /// ⌃⌥⌘J의 정지 지점(`WaitingSessionHotKey.stops`). 질문은 다음 단계 박스가 아닌 진짜 질문이다.
@@ -1780,6 +1852,20 @@ struct ClangNotchContentView: View {
                             .id(request.id)
                     }
                 }
+                if let item = chatQuestions.first {
+                    NotchSection(title: item.agent == .codex ? "NEEDS YOU · Codex" : "NEEDS YOU · Claude",
+                                 rail: chatAccent(item.agent), onDismiss: { chatQuestionCenter.dismiss(id: item.id) }) {
+                        ChatQuestionCardView(item: item, projectName: sessionLabel(chatSource(item), item.sessionId),
+                                             accent: chatAccent(item.agent),
+                                             openTitle: openTitle(chatSource(item), item.sessionId),
+                                             openIcon: openIcon(chatSource(item), item.sessionId),
+                                             onOpen: {
+                                                 goToChatQuestionSession(item)
+                                                 notchVM.close()
+                                             })
+                            .id(item.id)
+                    }
+                }
 
 
                 // 바깥쪽 AI 스크롤 뷰가 스크롤을 맡으므로 세션 목록은 모든 행을 그린다.
@@ -1838,6 +1924,13 @@ struct ClangNotchContentView: View {
                 Color.clear
             } else if let tetherPlaceName {
                 TetherPeekHeader(placeName: tetherPlaceName)
+            } else if let doneNotice, let item = doneNotice.question {
+                AskPeekHeader(agent: item.agent, title: L("확인 필요", "Needs reply"),
+                              accent: chatAccent(item.agent), side: wingSide, dismissOpen: $chatQuestionDismissOpen,
+                              onDismiss: { dismissDoneNotice() },
+                              // 센터에서 지우기만 한다: 드롭다운은 `onChange(of: chatQuestionCenter.items)` 가 한 번 접는다.
+                              // 여기서도 접으면 그 onChange 가 접히는 중(닫힘)에 다시 불러 내용을 바로 비운다.
+                              onClear: { chatQuestionCenter.dismiss(id: item.id) })
             } else if let doneNotice {
                 DonePeekHeader(agent: doneNotice.source == .codex ? .codex : .claude,
                                elapsed: doneNotice.turn.elapsed, accent: doneBlue, side: wingSide) {
@@ -2654,7 +2747,25 @@ struct ClangNotchContentView: View {
         .id(item.id)
     }
 
+    @ViewBuilder
     private func doneDropdown(_ notice: DoneNotice) -> some View {
+        if let item = notice.question {
+            ChatQuestionDropdownView(item: item, projectName: notice.projectName, accent: chatAccent(item.agent),
+                                     openTitle: openTitle(notice.source, notice.turn.sessionId),
+                                     openIcon: openIcon(notice.source, notice.turn.sessionId)) {
+                // 완료처럼 먼저 접고, 그다음 세션으로 간다.
+                dismissDoneNotice()
+                Task {
+                    try? await Task.sleep(for: .seconds(dropdownFoldDuration))
+                    await MainActor.run { goToChatQuestionSession(item) }
+                }
+            }
+        } else {
+            plainDoneDropdown(notice)
+        }
+    }
+
+    private func plainDoneDropdown(_ notice: DoneNotice) -> some View {
         DoneDropdownView(
             agent: notice.source == .codex ? .codex : .claude,
             projectName: notice.projectName, turn: notice.turn, accent: doneBlue,
@@ -2755,7 +2866,9 @@ struct ClangNotchContentView: View {
                          width: permissionNotchWidth)
         } else if let pending = pendingDoneNotice {
             pendingDoneNotice = nil
-            if Date().timeIntervalSince(pending.at) < 60 {
+            // 확인 필요는 아직 답을 기다리면 몇 분 뒤에도 내려온다.
+            if Date().timeIntervalSince(pending.at) < 60
+                || pending.question.map({ q in chatQuestionCenter.items.contains { $0.id == q.id } }) == true {
                 showDoneNotice(pending)
             } else {
                 notchVM.fold()
@@ -2768,8 +2881,18 @@ struct ClangNotchContentView: View {
     /// 종료가 완료 드롭다운을 내린다. 단, 자기 앱이 앞에 있으면(거기서는 윙의 Done으로
     /// 충분하다) 또는 다른 드롭다운이 노치를 쥐고 있으면(차례를 기다린다) 내리지 않는다.
     private func handleCompletedTurn(_ turn: CompletedTurn, _ source: DoneFlash.Source) {
+        // 훅 질문이나 다음 단계 상자가 있는 턴은 질문 드롭다운이 맡는다. 노치가 열려 있어도 센터에는 남긴다
+        // (NEEDS YOU 카드, 날개).
+        let hasHookQuestion: Bool = switch source {
+        case .claude:
+            claudeCodeManager.sessionStates[turn.sessionId].map { !$0.pendingInputRequests.isEmpty || $0.stagedWrapUp != nil } ?? false
+        case .codex:
+            codexManager.sessionStates[turn.sessionId]?.pendingInputRequest != nil
+        }
+        let question = chatQuestionCenter.evaluate(turn: turn, agent: source == .codex ? .codex : .claude,
+                                                   hasExistingHookQuestion: hasHookQuestion)
         guard notchVM.notchState != .open else { return }
-        NotchSounds.playDone(for: turn.sessionId)
+        if question != nil { NotchSounds.playAttention(for: turn.sessionId) } else { NotchSounds.playDone(for: turn.sessionId) }
         if settings.doneHapticsEnabled, !NotchSounds.isMuted(turn.sessionId) {
             TrackpadHaptics.tap(strength: settings.notchHapticStrength)
         }
@@ -2777,23 +2900,33 @@ struct ClangNotchContentView: View {
             showDoneFlash(source, turn: turn)
             return
         }
-        let notice = DoneNotice(source: source, turn: turn, projectName: sessionLabel(source, turn.sessionId))
-        if showPermissionNotice || showQuestionNotice || tetherPlaceName != nil {
-            pendingDoneNotice = notice
+        var notice = DoneNotice(source: source, turn: turn, projectName: sessionLabel(source, turn.sessionId))
+        notice.question = question
+        // 확인 필요가 떠 있으면 새 완료는 그 뒤에서 기다린다. 기다리는 자리의 확인 필요는 평범한 완료에 밀리지 않는다.
+        if showPermissionNotice || showQuestionNotice || tetherPlaceName != nil || doneNotice?.question != nil {
+            if pendingDoneNotice?.question == nil || question != nil { pendingDoneNotice = notice }
         } else {
             showDoneNotice(notice)
         }
     }
 
     private func showDoneNotice(_ notice: DoneNotice) {
+        // 노치가 열린 동안 차례가 온 확인 필요는 내리지 않는다: NEEDS YOU 카드와 날개가 이미 보여 준다.
+        // 내렸다면 보이지 않는 알림으로 남아 뒤의 완료를 막는다(드롭다운 모델이 찾음).
+        if notice.question != nil, notchVM.notchState == .open { return }
+        if notice.question?.id != doneNotice?.question?.id { chatQuestionDismissOpen = false }
         doneFlashTask?.cancel()
         doneFlash = nil
         doneNotice = notice
         resetClosedJellyReveal()
         notchVM.peek(duration: nil, additionalHeight: peekHeight(for: doneDropdown(notice), width: permissionNotchWidth),
                      width: permissionNotchWidth)
-        // 설정 › 노치 › 드롭다운 머무는 시간, 완전히 내려온 때부터.
-        scheduleDoneNoticeDismiss(after: Double(settings.foldSecondsDone) + Self.peekSettleTime)
+        // 설정 › 노치 › 드롭다운 머무는 시간, 완전히 내려온 때부터. 확인 필요는 답이나 X 를 기다린다.
+        if notice.question == nil {
+            scheduleDoneNoticeDismiss(after: Double(settings.foldSecondsDone) + Self.peekSettleTime)
+        } else {
+            doneNoticeTask?.cancel()
+        }
     }
 
     /// 드롭다운이 완전히 내려오는 데 걸리는 시간(`notchOpenSpring`). 머무는 시간은 AirPods 카드처럼

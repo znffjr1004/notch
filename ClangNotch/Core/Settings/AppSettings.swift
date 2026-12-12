@@ -142,6 +142,8 @@ public final class AppSettings: ObservableObject {
     // 위험 표시가 뜬 요청의 "항상 허용"(규칙 저장)은 스위치와 상관없이 막는다.
     @AppStorage("permissionAllowFlagged") public var permissionAllowFlagged: Bool = false
     @AppStorage("permissionAllowUnread") public var permissionAllowUnread: Bool = false
+    /// 마지막 답이 채팅으로 묻는 질문으로 끝나면 완료 대신 "확인 필요" 드롭다운과 NEEDS YOU 카드(업스트림 5526678).
+    @AppStorage("detectChatQuestions") public var detectChatQuestions: Bool = true
     // 설정 › 실험 기능 › "Claude 아이콘에 모자 씌우기": 닫힌 날개의 Claude 아이콘이 세션이 하는 일에 맞는
     // 모자를 쓴다 (ClaudeIconHat). 기본은 꺼짐.
     @AppStorage("experimentalClaudeIconHats") public var experimentalClaudeIconHats: Bool = false

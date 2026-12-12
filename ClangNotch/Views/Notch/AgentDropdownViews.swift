@@ -489,6 +489,120 @@ struct SessionLabelText: View {
     }
 }
 
+/// 확인 필요 드롭다운: 턴이 훅 질문 없이 채팅으로 묻는 질문으로 끝났을 때(업스트림 5526678). 답은 세션에서
+/// 입력하므로 버튼은 그 세션으로 가는 길 하나다.
+struct ChatQuestionDropdownView: View {
+    let item: ChatQuestionCenter.Item
+    let projectName: SessionLabel
+    let accent: Color
+    let openTitle: String
+    let openIcon: String
+    let onOpen: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    if !projectName.joined.isEmpty {
+                        SessionLabelText(label: projectName, size: 15, prominent: true)
+                    }
+                    ChatQuestionTag(accent: accent, size: 10, height: 18)
+                }
+                Text(item.question)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundColor(NotchPalette.ink)
+                    .lineSpacing(2)
+                    .lineLimit(4)
+                if !item.choices.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(Array(item.choices.enumerated()), id: \.offset) { _, choice in
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                Circle()
+                                    .fill(accent.opacity(0.7))
+                                    .frame(width: 4, height: 4)
+                                Text(choice)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(NotchPalette.ink.opacity(0.75))
+                                    .lineLimit(2)
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .popIn()
+
+            PeekBarButton(title: openTitle, icon: openIcon, glass: true, action: onOpen)
+                .newHighlight(cornerRadius: 10, delay: 0.25)
+                .popIn(delay: 0.07)
+        }
+        .padding(.top, 8)
+        .id(item.id)
+    }
+}
+
+/// 열린 노치 Agents 탭의 NEEDS YOU 카드에 놓이는 채팅 질문.
+struct ChatQuestionCardView: View {
+    let item: ChatQuestionCenter.Item
+    let projectName: SessionLabel
+    let accent: Color
+    let openTitle: String
+    let openIcon: String
+    let onOpen: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                if !projectName.joined.isEmpty {
+                    SessionLabelText(label: projectName, size: 12, prominent: true)
+                }
+                ChatQuestionTag(accent: accent, size: 9.5, height: 16)
+            }
+            Text(item.question)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundColor(NotchPalette.ink.opacity(0.92))
+                .lineLimit(3)
+            if !item.choices.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(item.choices.prefix(3).enumerated()), id: \.offset) { _, choice in
+                        Text(choice)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(NotchPalette.ink.opacity(0.7))
+                            .lineLimit(1)
+                    }
+                }
+            }
+            Button(action: onOpen) {
+                Label(openTitle, systemImage: openIcon)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(accent)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+            }
+            .buttonStyle(NotchHoverButtonStyle())
+        }
+    }
+}
+
+/// "채팅으로 질문" 꼬리표.
+private struct ChatQuestionTag: View {
+    let accent: Color
+    let size: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        Text(L("채팅으로 질문", "Asked in chat"))
+            .font(.system(size: size, weight: .semibold))
+            .foregroundColor(accent)
+            .padding(.horizontal, size * 0.7)
+            .frame(height: height)
+            .background(accent.opacity(0.14), in: Capsule())
+            .fixedSize()
+    }
+}
+
 /// 완료 드롭다운: 한 턴이 어떻게 끝났는지, 그리고 터미널이나 앱으로 돌아가는 길.
 struct DoneDropdownView: View {
     let agent: PermissionRequestItem.Agent

@@ -96,6 +96,7 @@ questions += '''
     var batteryManager = State()
     var settings = State()
     var doneFlash: Int?
+    var hasChatQuestions = false
     struct NowPlaying { var isShowing = false }
     var nowPlayingMonitor = NowPlaying()
     var showClosedJellyDismiss = false
@@ -161,6 +162,8 @@ struct FixtureSession { let id: String }
     var closedDisplayedLabel = ""
     struct DoneFlash { enum Source { case claude, codex }; let id = UUID(); let source: Source }
     var doneFlash: DoneFlash?
+    var claudeHasChatQuestion = false
+    var codexHasChatQuestion = false
     var claudeHasRealActivity: Bool { claudeCodeManager.state.isActive }
     var codexHasRealActivity: Bool { settings.showSourceCodex && codexManager.state.isActive }
     func extractCodexModelName(_ value: String) -> String? { nil }

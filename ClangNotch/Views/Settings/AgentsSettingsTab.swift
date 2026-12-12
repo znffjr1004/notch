@@ -46,6 +46,11 @@ struct AgentsSettingsTab: View {
                 // Codex 승인도 포함하므로, Claude Code 아래에 있지 않다.
                 Toggle(L("권한 대기 표시 (날개의 Needs OK)", "Show permission indicator (Needs OK on the wing)"), isOn: $settings.showPermissionIndicator)
                     .disabled(!claudeEnabled.wrappedValue && !codexEnabled.wrappedValue)
+                SettingToggle(L("채팅 질문 감지", "Detect questions in chat"),
+                              L("마지막 답이 질문으로 끝나면 확인 필요 드롭다운과 NEEDS YOU 카드에 표시.",
+                                "Show a Needs reply dropdown and NEEDS YOU card when a reply ends with a question."),
+                              isOn: $settings.detectChatQuestions)
+                    .disabled(!claudeEnabled.wrappedValue && !codexEnabled.wrappedValue)
                 SettingToggle(L("⌃⌥⌘J로 기다리는 세션 열기", "Open the waiting session with ⌃⌥⌘J"),
                               L("권한·질문을 기다리는 세션의 터미널로 이동. 누를 때마다 다음 세션",
                                 "Brings up the terminal of a session waiting for permission or an answer; press again for the next"),

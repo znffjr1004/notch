@@ -34,6 +34,7 @@ checks = [
                                 "ClangNotch/Core/Permission/NextStepHooks.swift"], ""),
     ("NextStepHookChecks", ["ClangNotch/Core/Permission/NextStepHooks.swift"], ""),
     ("NotchDropdownModelChecks", [], ""),
+    ("ChatQuestionChecks", ["ClangNotch/Models/ChatQuestionDetector.swift"], ""),
     ("ModelNameChecks", ["ClangNotch/Models/ModelName.swift"], ""),
     ("CodexActivityScanChecks", ["ClangNotch/Models/CodexActivityScan.swift", "ClangNotch/Models/JSONLLineBuffer.swift"], ""),
     ("CodexScanEdgeChecks", ["ClangNotch/Models/CodexActivityScan.swift", "ClangNotch/Models/JSONLLineBuffer.swift"], ""),

@@ -7,6 +7,10 @@ import Foundation
 // Every event order is tried, so a rule that breaks comes with the shortest path to it.
 // It found a dropdown left down and empty, and a Done or question that never came down
 // (2026-11-17). When those handlers change, change this the same way and run it.
+// A Done can be a 확인 필요 (a turn that ended asking in chat, loop 08): it doesn't time out, holds a
+// newer plain Done back, and isn't pushed out of the waiting slot by one. The model has one fold slot; the
+// app runs one `foldPeek` per notice, each clearing only its own (`if doneNotice == notice`), so a question
+// that goes away while an older Done is still folding waits for that fold here (`askerWorksAgain`).
 
 enum Notch: Hashable { case closed, peeking, open }
 enum FoldClear: Hashable { case none, permission, done }
@@ -22,6 +26,11 @@ struct S: Hashable {
     var tether = false
     var fold = FoldClear.none  // foldPeek's clear still to run
     var settle = false         // the 400 ms re-drop after the panel closed, still to run
+    var doneQ = false          // doneNotice carries a chat question
+    var pendingQ = false       // pendingDoneNotice carries a chat question
+    var chatAlive = false      // ChatQuestionCenter still holds the question
+    var chatSeen = false       // folded with its X, or the notch was open (NEEDS YOU card, wing)
+    var foldKeepsDone = false  // a newer Done replaced the one folding away: the fold's clear leaves it
 }
 
 enum E: String, CaseIterable {
@@ -30,6 +39,9 @@ enum E: String, CaseIterable {
     case questionArrives = "a question arrives"
     case questionAnswered = "the question is answered"
     case turnEnds = "a turn ends"
+    case chatTurnEnds = "a turn ends asking in chat"
+    case youFoldQuestion = "you fold the 확인 필요 dropdown"
+    case askerWorksAgain = "the asking session works again"
     case doneTimesOut = "the Done dropdown's time runs out"
     case tetherStarts = "tethering starts"
     case tetherTimesOut = "the tethering dropdown's time runs out"
@@ -72,16 +84,24 @@ func dismissQuestionNotice(_ s: inout S) {
     if s.notch != .open { restorePeek(&s) }
 }
 
-func showDoneNotice(_ s: inout S) { s.done = true; peek(&s) }
+func showDoneNotice(_ s: inout S, question: Bool = false) {
+    // With the notch open the question is already in front of you (NEEDS YOU card, wing): no dropdown.
+    if question, s.notch == .open { s.chatSeen = true; return }
+    if s.fold == .done { s.foldKeepsDone = true }
+    s.done = true; s.doneQ = question; peek(&s)
+}
 
 func dismissDoneNotice(_ s: inout S) {
     guard s.done else { return }
     if s.notch == .peeking, !hasNoticeAfter(s, done: true) {
         fold(&s); s.fold = .done; return
     }
-    s.done = false
+    s.done = false; s.doneQ = false
     if s.notch != .open { restorePeek(&s) }
 }
+
+/// handleCompletedTurn's hold-back: behind a permission, question, tethering or a 확인 필요 that's down.
+func holdsDoneBack(_ s: S) -> Bool { s.showPerm || s.showQ || s.tether || (s.done && s.doneQ) }
 
 func dismissTetherNotice(_ s: inout S) {
     let was = s.tether
@@ -94,7 +114,7 @@ func restorePeek(_ s: inout S) {
     else if s.showQ, s.question { showInputNotice(&s) }
     else if s.tether { peek(&s) }
     else if s.done { peek(&s) }
-    else if s.pendingDone { s.pendingDone = false; showDoneNotice(&s) }
+    else if s.pendingDone { let q = s.pendingQ; s.pendingDone = false; s.pendingQ = false; showDoneNotice(&s, question: q) }
     else if s.notch == .peeking { fold(&s) }
 }
 
@@ -114,10 +134,27 @@ func step(_ s0: S, _ e: E) -> S? {
         guard s.question else { return nil }
         s.question = false; dismissQuestionNotice(&s)
     case .turnEnds:
-        guard s.notch != .open, !s.done, !s.pendingDone else { return nil }
-        if s.showPerm || s.showQ || s.tether { s.pendingDone = true } else { showDoneNotice(&s) }
+        guard s.notch != .open, !(s.done && !s.doneQ), !(s.pendingDone && !s.pendingQ) else { return nil }
+        if holdsDoneBack(s) {
+            // A waiting 확인 필요 keeps its place.
+            if !(s.pendingDone && s.pendingQ) { s.pendingDone = true; s.pendingQ = false }
+        } else { showDoneNotice(&s) }
+    case .chatTurnEnds:
+        guard !s.chatAlive else { return nil }
+        s.chatAlive = true; s.chatSeen = false
+        if s.notch == .open { s.chatSeen = true; break }
+        if holdsDoneBack(s) { s.pendingDone = true; s.pendingQ = true } else { showDoneNotice(&s, question: true) }
+    case .youFoldQuestion:
+        guard s.done, s.doneQ, s.fold != .done else { return nil }
+        s.chatSeen = true
+        dismissDoneNotice(&s)
+    case .askerWorksAgain:
+        guard s.chatAlive else { return nil }
+        s.chatAlive = false
+        if s.pendingDone && s.pendingQ { s.pendingDone = false; s.pendingQ = false }
+        if s.done && s.doneQ && s.fold != .done { dismissDoneNotice(&s) }
     case .doneTimesOut:
-        guard s.done, s.fold != .done else { return nil }
+        guard s.done, !s.doneQ, s.fold != .done else { return nil }
         dismissDoneNotice(&s)
     case .tetherStarts:
         guard !s.tether, s.notch == .closed, !s.showQ, !s.showPerm, !s.done else { return nil }
@@ -134,7 +171,8 @@ func step(_ s0: S, _ e: E) -> S? {
             restorePeek(&s)
         case .done:
             s.fold = .none
-            s.done = false
+            // foldPeek's clear only drops the notice it folded (`if doneNotice == notice`).
+            if s.foldKeepsDone { s.foldKeepsDone = false } else { s.done = false; s.doneQ = false }
             restorePeek(&s)
         }
     case .settleRuns:
@@ -145,6 +183,7 @@ func step(_ s0: S, _ e: E) -> S? {
         guard s.notch != .open else { return nil }
         if s.notch == .peeking, s.showQ || s.showPerm || s.done { return nil }
         s.notch = .open
+        if s.chatAlive { s.chatSeen = true }
     case .youLeave:
         guard s.notch == .open || (s.notch == .peeking && !s.showQ && !s.showPerm && !s.done) else { return nil }
         dismissQuestionNotice(&s)
@@ -162,6 +201,8 @@ let rules: [(String, (S) -> Bool)] = [
         let waiting = s.queue || (s.question && s.showQ) || s.pendingDone
         return !waiting || s.notch != .closed || s.fold != .none || s.settle
      }),
+    ("A live chat question is down, waiting its turn, or seen",
+     { s in !s.chatAlive || s.chatSeen || (s.done && s.doneQ) || (s.pendingDone && s.pendingQ) || s.fold == .done || s.settle }),
 ]
 
 @main
