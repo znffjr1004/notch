@@ -30,6 +30,7 @@ struct DismissPill: View {
     var showQuestionNotice = false
     var questionExpanded = false
     var questionDismissOpen = false
+    var questionStep = 0
     var askingSessionOrigin: (label: SessionLabel, host: String?)? { nil }
     func clearQuestionNotice() {}
     var questionScale: CGFloat { questionExpanded ? 1.4 : 1 }
@@ -51,6 +52,9 @@ struct DismissPill: View {
 dropdowns = (root / "ClangNotch/Views/Notch/AgentDropdownViews.swift").read_text()
 button_start = dropdowns.index("struct DropdownButton: View {")
 questions = dropdowns[button_start:dropdowns.index("\n}\n", button_start) + 3] + "\n" + questions
+# 새 디자인(업스트림 1855f27) 뒤 질문의 이동 버튼: 이것도 실제 것을 쓴다.
+bar_start = dropdowns.index("struct PeekBarButton: View {")
+questions = dropdowns[bar_start:dropdowns.index("\n}\n", bar_start) + 3] + "\n" + questions
 # 질문 드롭다운 머리의 세션 이름(업스트림 0d3be00): 실제 것을 쓴다.
 for name in ["struct SessionLabel: Equatable {", "struct SessionLabelText: View {"]:
     start = dropdowns.index(name)
@@ -58,7 +62,8 @@ for name in ["struct SessionLabel: Equatable {", "struct SessionLabelText: View 
 for signature in ["private var questionNoticeColor:",
                   "private var questionContent:", "private var plainQuestionContent:",
                   "private struct QuestionOptionsView:"]:
-    questions += block(signature).replace("{ goToAskingSession() }", "{ self.goToAskingSession() }") + "\n"
+    questions += (block(signature).replace("{ goToAskingSession() }", "{ self.goToAskingSession() }")
+                  .replace("{ questionStep = $0 }", "{ self.questionStep = $0 }")) + "\n"
 if "private var questionHeader:" in view:
     header = block("private var questionHeader:")
     questions += (header.replace("goToAskingSession()", "self.goToAskingSession()")

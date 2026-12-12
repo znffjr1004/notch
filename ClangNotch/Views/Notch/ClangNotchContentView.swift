@@ -65,6 +65,8 @@ struct ClangNotchContentView: View {
     /// 질문 드롭다운이나 다음 단계 드롭다운의 닫기 알약이 열려 있다. 드롭다운이 들어올 때
     /// 지우고 나갈 때는 지우지 않아서, 접혀 사라지는 드롭다운은 계속 캡슐을 보여 준다.
     @State private var questionDismissOpen = false
+    /// 질문 드롭다운이 지금 보여 주는 질문(한 번에 하나씩). 날개 헤더의 "질문 n/m" 이 쓴다.
+    @State private var questionStep = 0
     @State private var codexInputRequest: CodexInputRequest?
     @State private var claudeInputRequest: ClaudeInputRequest?
     /// 방금 정상적으로 끝난 Claude나 Codex의 턴. 닫힌 윙이 3s 동안 Done을 보여 준다.
@@ -862,6 +864,8 @@ struct ClangNotchContentView: View {
             // 헤더 - 항상 보인다
             notchHeader
                 .frame(height: headerHeight)
+                // 본문 위에: 닫기 알약이 헤더에서 본문 위로 매달린다(업스트림 1155f68).
+                .zIndex(1)
 
             // 펼친 콘텐츠
             if notchVM.notchState == .open {
@@ -1793,13 +1797,40 @@ struct ClangNotchContentView: View {
         }
     }
 
+    /// 드롭다운 첫 줄에서 하드웨어 노치 한쪽 옆의 폭(카메라 옆, 날개 헤더가 쓰는 자리).
+    private var wingSide: CGFloat {
+        (notchVM.notchSize.width - 2 * expandedNotchInset - notchVM.closedNotchSize.width) / 2 - 8
+    }
+
+    /// 드롭다운의 첫 줄, 카메라 양옆(업스트림 1855f27): 무엇인지는 왼쪽에, 닫기는 오른쪽에.
     @ViewBuilder
     private var peekHeader: some View {
         Group {
-            if showPermissionNotice || showQuestionNotice {
+            if showPermissionNotice, let item = permissionCenter.queue.first ?? shownPermission {
+                // X 는 노치에서 닫기만 한다: 하단의 "터미널에서" 와 달리 터미널을 앞으로 가져오지 않는다.
+                PermissionPeekHeader(item: item, position: 1, total: permissionCenter.queue.count,
+                                     accent: agentAccent(item.agent), side: wingSide) {
+                    permissionCenter.decide(item.id, .terminal)
+                }
+            } else if showQuestionNotice {
+                let wrapUp = claudeInputRequest?.isWrapUp == true
+                let count = (codexInputRequest?.questions ?? claudeInputRequest?.questions ?? []).count
+                AskPeekHeader(agent: codexInputRequest == nil ? .claude : .codex,
+                              title: wrapUp ? L("다음 단계", "Next step")
+                                  : count > 1 ? L("질문 \(min(questionStep, count - 1) + 1)/\(count)", "Question \(min(questionStep, count - 1) + 1)/\(count)")
+                                  : L("질문", "Question"),
+                              accent: questionNoticeColor, side: wingSide, dismissOpen: $questionDismissOpen,
+                              scale: wrapUp ? 1 : questionScale,
+                              onDismiss: { dismissQuestionNotice() }, onClear: { clearQuestionNotice() })
+            } else if showPermissionNotice {
                 Color.clear
             } else if let tetherPlaceName {
                 TetherPeekHeader(placeName: tetherPlaceName)
+            } else if let doneNotice {
+                DonePeekHeader(agent: doneNotice.source == .codex ? .codex : .claude,
+                               elapsed: doneNotice.turn.elapsed, accent: doneBlue, side: wingSide) {
+                    dismissDoneNotice()
+                }
             } else {
                 Color.clear
             }
@@ -1863,45 +1894,24 @@ struct ClangNotchContentView: View {
     /// 질문 드롭다운의 글자 크기: 확대되면 커져서 늘어난 공간이 읽힌다.
     private var questionScale: CGFloat { questionExpanded ? 1.4 : 1 }
 
+    /// 누가 어디서 물었는지: 물은 세션의 이름과 폴더(업스트림 0d3be00, 완료 드롭다운과 같다), 원격이면 SSH 마크와
+    /// 호스트. "질문"·몇 번째·닫기 알약은 날개 헤더(`AskPeekHeader`)에 있다.
     private var questionHeader: some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(questionNoticeColor)
-                .frame(width: 12 * questionScale, height: 12 * questionScale)
-                .shadow(color: questionNoticeColor.opacity(0.6), radius: 4)
-
-            VStack(alignment: .leading, spacing: 2) {
-                // 첫 줄은 물은 세션의 이름과 폴더(업스트림 0d3be00, 완료 드롭다운과 같다). 세션을 모르면 예전 문구.
-                if let origin = askingSessionOrigin, !origin.label.joined.isEmpty {
-                    SessionLabelText(label: origin.label, size: 15 * questionScale, prominent: true)
-                } else {
-                    Text("Waiting for Your Answer")
-                        .font(.system(size: 13 * questionScale, weight: .semibold))
-                        .foregroundColor(NotchPalette.ink)
-                }
-
-                // 누가 물었는지는 여기서만 말한다(업스트림은 날개 머리가 말하지만 포크에는 그것이 없다).
-                // 원격이면 SSH 마크와 호스트 뒤에.
-                HStack(spacing: 4) {
-                    Text(codexInputRequest == nil ? L("Claude가 질문했습니다", "Claude asked a question") : L("Codex가 질문했습니다", "Codex asked a question"))
-                    if let host = askingSessionOrigin?.host {
-                        Text("·")
-                        // `SessionAppDestination.ssh`'s mark.
-                        Image(systemName: "network")
-                            .font(.system(size: 10 * questionScale, weight: .semibold))
+        HStack(spacing: 6) {
+            if let origin = askingSessionOrigin {
+                SessionLabelText(label: origin.label, size: 15 * questionScale, prominent: true)
+                if let host = origin.host {
+                    // `SessionAppDestination.ssh`'s mark.
+                    HStack(spacing: 3) {
+                        Image(systemName: "network").font(.system(size: 10 * questionScale, weight: .semibold))
                         Text(host)
                     }
+                    .font(.system(size: 11 * questionScale))
+                    .foregroundColor(NotchPalette.ink.opacity(0.6))
+                    .lineLimit(1)
                 }
-                .font(.system(size: 11 * questionScale))
-                .foregroundColor(NotchPalette.ink.opacity(0.7))
-                .lineLimit(1)
             }
-
-            Spacer()
-
-            // 이동 버튼은 완료 드롭다운처럼 맨 아래에 있다(`QuestionOptionsView`).
-            DismissPill(expanded: $questionDismissOpen, scale: questionScale,
-                        onCollapse: { dismissQuestionNotice() }, onClear: { clearQuestionNotice() })
+            Spacer(minLength: 0)
         }
     }
 
@@ -1952,7 +1962,7 @@ struct ClangNotchContentView: View {
         let sessionId = claudeSessionId(asking: request)
         return WrapUpDropdownView(
             request: request,
-            projectName: sessionId.map { sessionLabel(.claude, $0).joined } ?? "",
+            projectName: sessionId.map { sessionLabel(.claude, $0) } ?? SessionLabel(title: nil, folder: ""),
             accent: agentAccent(.claude),
             openTitle: askingSessionOpenTitle,
             onOpen: { goToAskingSession() },
@@ -1975,14 +1985,15 @@ struct ClangNotchContentView: View {
     }
 
     private var plainQuestionContent: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             questionHeader
 
             if let request = codexInputRequest {
                 ScrollView(.vertical) {
                     QuestionOptionsView(questions: request.questions, sourceName: "Codex", accentColor: .blue,
                                         onSubmit: codexQuestionAnswer, goTitle: askingSessionOpenTitle,
-                                        onGo: { goToAskingSession() }, scale: questionScale)
+                                        onGo: { goToAskingSession() }, scale: questionScale,
+                                        onStep: { questionStep = $0 })
                         .id(request.id)
                         .background(ThinScrollers())
                 }
@@ -1990,13 +2001,14 @@ struct ClangNotchContentView: View {
                 ScrollView(.vertical) {
                     QuestionOptionsView(questions: request.questions, sourceName: "Claude", accentColor: .orange,
                                         onSubmit: claudeQuestionAnswer, goTitle: askingSessionOpenTitle,
-                                        onGo: { goToAskingSession() }, scale: questionScale)
+                                        onGo: { goToAskingSession() }, scale: questionScale,
+                                        onStep: { questionStep = $0 })
                         .id(request.id)
                         .background(ThinScrollers())
                 }
             }
         }
-        .padding(.top, 10)
+        .padding(.top, 4)
     }
 
     /// 질문 드롭다운의 크기 손잡이로, Claude와 Codex 질문에 모두 쓴다. 다음 단계
@@ -2033,12 +2045,13 @@ struct ClangNotchContentView: View {
         var onGo: (() -> Void)? = nil
         /// 확대된 질문 드롭다운은 모든 것을 이만큼 크게 그린다.
         var scale: CGFloat = 1
+        /// 지금 보이는 질문, 날개 헤더의 "질문 1/2" 용.
+        var onStep: ((Int) -> Void)? = nil
         @State private var picks: [Int: Set<Int>] = [:]
-
-        /// 단일 선택 질문 하나에는 Send가 필요 없다: 탭이 곧 답이다.
-        private var answersOnTap: Bool {
-            questions.count == 1 && questions.first?.multiSelect == false
-        }
+        /// 답할 수 있는 질문은 하나씩 온다(업스트림 1855f27): 고른 것이 잠깐 보인 뒤 다음 질문이 오고,
+        /// ‹ 이전 은 앞의 선택이 표시된 채로 돌아간다.
+        @State private var step = 0
+        @State private var advancing = false
 
         private var canSend: Bool {
             questions.indices.allSatisfy { picks[$0]?.isEmpty == false }
@@ -2046,31 +2059,22 @@ struct ClangNotchContentView: View {
 
         var body: some View {
             VStack(alignment: .leading, spacing: 10 * scale) {
-                ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
-                    VStack(alignment: .leading, spacing: 5 * scale) {
-                        Text(question.multiSelect ? L("\(question.header) · 복수 선택", "\(question.header) · multiple choice") : question.header)
-                            .font(.system(size: 10 * scale, weight: .semibold))
-                            .foregroundColor(accentColor)
-                        Text(question.question)
-                            .font(.system(size: 11 * scale, weight: .medium))
-                            .foregroundColor(NotchPalette.ink)
-                        ForEach(Array(question.options.enumerated()), id: \.offset) { optionIndex, option in
-                            if onSubmit != nil {
-                                optionButton(option, picked: picks[index]?.contains(optionIndex) == true,
-                                             multiSelect: question.multiSelect) {
-                                    pick(optionIndex, in: index, multiSelect: question.multiSelect)
-                                }
-                                .popIn(.rise, delay: Double(min(optionIndex, 6)) * 0.035)
-                            } else {
-                                HStack(alignment: .top, spacing: 5) {
-                                    Circle()
-                                        .fill(NotchPalette.ink.opacity(0.5))
-                                        .frame(width: 4, height: 4)
-                                        .padding(.top, 5)
-                                    optionText(option)
-                                }
-                            }
+                if onSubmit != nil, !questions.isEmpty {
+                    // 모두 배치하고 하나만 보인다: 드롭다운 높이는 가장 큰 질문 기준으로 한 번 재고, 다음 질문이
+                    // 버튼을 밀어내지 못한다. 고른 것이 보인 뒤 바로 바뀐다(교차 페이드는 둘이 잠깐 겹쳐 보였다).
+                    ZStack(alignment: .topLeading) {
+                        ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
+                            questionBlock(question, index: index)
+                                .opacity(index == step ? 1 : 0)
+                                .allowsHitTesting(index == step)
+                                .accessibilityHidden(index != step)
                         }
+                    }
+                } else {
+                    // 읽기만(답은 에이전트에서): 모두, 구분선으로 나눠.
+                    ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
+                        if index > 0 { Rectangle().fill(NotchPalette.ink.opacity(0.1)).frame(height: 1) }
+                        questionBlock(question, index: index)
                     }
                 }
 
@@ -2079,58 +2083,114 @@ struct ClangNotchContentView: View {
                         .font(.system(size: 11 * scale))
                         .foregroundColor(NotchPalette.ink.opacity(0.7))
                 }
-                HStack {
-                    if let onOpen {
-                        Button(action: onOpen) {
-                            Label(openTitle ?? L("\(sourceName)에서 응답", "Answer in \(sourceName)"),
-                                  systemImage: "arrow.up.right.square")
-                                .font(.system(size: 11 * scale, weight: .semibold))
-                                .foregroundColor(accentColor)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(NotchPalette.ink.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    } else if onGo != nil {
-                        // 옆의 이동 버튼이 이동을 하고, 이것은 어디서 답하는지만 말한다.
-                        Text(onSubmit == nil ? L("\(sourceName)에서 응답", "Answer in \(sourceName)")
-                                             : L("다른 답은 \(sourceName)에서", "Other answers in \(sourceName)"))
-                            .font(.system(size: 10 * scale, weight: .medium))
-                            .foregroundColor(NotchPalette.ink.opacity(0.55))
-                    } else {
-                        Label(onSubmit == nil ? L("\(sourceName)에서 응답", "Answer in \(sourceName)")
-                                              : L("다른 답은 \(sourceName)에서", "Other answers in \(sourceName)"),
-                              systemImage: "arrow.up.right.square")
-                            .font(.system(size: 10 * scale, weight: .medium))
-                            .foregroundColor(accentColor.opacity(0.8))
+                footer
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onAppear { onStep?(step) }
+            .onChange(of: step) { _, now in onStep?(now) }
+        }
+
+        /// 질문(0d3be00 의 12.5pt 보통 굵기) 아래 선, 그 아래 선택지.
+        private func questionBlock(_ question: AgentInputQuestion, index: Int) -> some View {
+            VStack(alignment: .leading, spacing: 8 * scale) {
+                VStack(alignment: .leading, spacing: 4 * scale) {
+                    if question.multiSelect || (onSubmit == nil && questions.count > 1) {
+                        Text(question.multiSelect ? L("\(question.header) · 복수 선택", "\(question.header) · multiple choice") : question.header)
+                            .font(.system(size: 10.5 * scale, weight: .semibold))
+                            .foregroundColor(accentColor)
                     }
-                    Spacer(minLength: 0)
-                    if onSubmit != nil, !answersOnTap {
-                        Button(action: submit) {
-                            Text(L("보내기", "Send"))
-                                .font(.system(size: 11 * scale, weight: .semibold))
-                                .foregroundColor(canSend ? .black : NotchPalette.ink.opacity(0.4))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
-                                .background(Capsule().fill(canSend ? accentColor : NotchPalette.ink.opacity(0.08)))
-                                .contentShape(Capsule())
+                    Text(question.question)
+                        .font(.system(size: 12.5 * scale))
+                        .foregroundColor(NotchPalette.ink.opacity(0.8))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Rectangle().fill(NotchPalette.ink.opacity(0.1)).frame(height: 1)
+                VStack(alignment: .leading, spacing: 5 * scale) {
+                    ForEach(Array(question.options.enumerated()), id: \.offset) { optionIndex, option in
+                        if onSubmit != nil {
+                            optionButton(option, picked: picks[index]?.contains(optionIndex) == true,
+                                         multiSelect: question.multiSelect) {
+                                pick(optionIndex, in: index, multiSelect: question.multiSelect)
+                            }
+                            .popIn(.rise, delay: Double(min(optionIndex, 6)) * 0.035)
+                        } else {
+                            HStack(alignment: .top, spacing: 5) {
+                                Circle()
+                                    .fill(NotchPalette.ink.opacity(0.5))
+                                    .frame(width: 4, height: 4)
+                                    .padding(.top, 5)
+                                optionText(option)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(!canSend)
-                    }
-                    if let onGo, let goTitle {
-                        // 완료 드롭다운처럼 채우되, 보내기가 눌러야 할 버튼이면 그렇지 않다.
-                        DropdownButton(title: goTitle, tint: accentColor, filled: onSubmit == nil || answersOnTap,
-                                       scale: scale, action: onGo)
-                            .newHighlight(cornerRadius: 12 * scale, delay: 0.25)
-                            .help(L("질문한 에이전트가 실행 중인 터미널이나 앱으로 이동", "Go to the terminal or app running the agent that asked"))
-                            // 모서리의 크기 손잡이를 비켜서.
-                            .padding(.trailing, onSubmit != nil ? 18 : 0)
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+
+        private var footer: some View {
+            HStack(spacing: 8) {
+                if onSubmit != nil, step > 0 {
+                    Button { step -= 1 } label: {
+                        Label(L("이전", "Back"), systemImage: "chevron.left")
+                            .font(.system(size: 12 * scale, weight: .semibold))
+                            .foregroundColor(NotchPalette.ink.opacity(0.75))
+                            .padding(.horizontal, 10)
+                            .frame(height: 28 * scale)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(NotchPalette.ink.opacity(0.22)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } else if let onOpen {
+                    Button(action: onOpen) {
+                        Label(openTitle ?? L("\(sourceName)에서 응답", "Answer in \(sourceName)"),
+                              systemImage: "arrow.up.right.square")
+                            .font(.system(size: 11 * scale, weight: .semibold))
+                            .foregroundColor(accentColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(NotchPalette.ink.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } else if onGo != nil {
+                    // 옆의 이동 버튼이 이동을 하고, 이것은 어디서 답하는지만 말한다.
+                    Text(onSubmit == nil ? L("\(sourceName)에서 응답", "Answer in \(sourceName)")
+                                         : L("다른 답은 \(sourceName)에서", "Other answers in \(sourceName)"))
+                        .font(.system(size: 11.5 * scale))
+                        .foregroundColor(NotchPalette.ink.opacity(0.4))
+                } else {
+                    Label(onSubmit == nil ? L("\(sourceName)에서 응답", "Answer in \(sourceName)")
+                                          : L("다른 답은 \(sourceName)에서", "Other answers in \(sourceName)"),
+                          systemImage: "arrow.up.right.square")
+                        .font(.system(size: 10 * scale, weight: .medium))
+                        .foregroundColor(accentColor.opacity(0.8))
+                }
+                Spacer(minLength: 0)
+                // 복수 선택 질문은 버튼으로 넘어가고, 마지막 질문의 버튼이 전부 보낸다.
+                if onSubmit != nil, questions.indices.contains(step), questions[step].multiSelect {
+                    let last = step == questions.count - 1
+                    let ready = picks[step]?.isEmpty == false && (!last || canSend)
+                    Button { if last { submit() } else { step += 1 } } label: {
+                        Text(last ? L("보내기", "Send") : L("다음", "Next"))
+                            .font(.system(size: 12 * scale, weight: .semibold))
+                            .foregroundColor(ready ? .black : NotchPalette.ink.opacity(0.4))
+                            .padding(.horizontal, 14)
+                            .frame(height: 28 * scale)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(ready ? accentColor : NotchPalette.ink.opacity(0.08)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!ready)
+                }
+                if let onGo, let goTitle {
+                    PeekBarButton(title: goTitle, icon: "terminal", height: 28 * scale, action: onGo)
+                        .fixedSize()
+                        .newHighlight(cornerRadius: 10, delay: 0.25)
+                        .help(L("질문한 에이전트가 실행 중인 터미널이나 앱으로 이동", "Go to the terminal or app running the agent that asked"))
+                        // 모서리의 크기 손잡이를 비켜서.
+                        .padding(.trailing, onSubmit != nil ? 18 : 0)
+                }
+            }
         }
 
         private func optionText(_ option: AgentInputOption) -> some View {
@@ -2149,21 +2209,32 @@ struct ClangNotchContentView: View {
         private func optionButton(_ option: AgentInputOption, picked: Bool, multiSelect: Bool,
                                   action: @escaping () -> Void) -> some View {
             Button(action: action) {
-                HStack(alignment: .top, spacing: 7 * scale) {
+                HStack(alignment: .center, spacing: 8 * scale) {
                     Image(systemName: multiSelect ? (picked ? "checkmark.square.fill" : "square")
-                                                  : (picked ? "largecircle.fill.circle" : "circle"))
-                        .font(.system(size: 11 * scale))
-                        .foregroundColor(picked ? accentColor : NotchPalette.ink.opacity(0.45))
-                        .padding(.top, 1)
-                    optionText(option)
+                                                  : (picked ? "checkmark.circle.fill" : "circle"))
+                        .font(.system(size: 12 * scale, weight: .medium))
+                        .foregroundColor(picked ? accentColor : NotchPalette.ink.opacity(0.4))
+                    VStack(alignment: .leading, spacing: 2 * scale) {
+                        Text(option.label)
+                            .font(.system(size: 13 * scale, weight: .medium))
+                            .foregroundColor(NotchPalette.ink)
+                        if !option.description.isEmpty {
+                            Text(option.description)
+                                .font(.system(size: 12 * scale))
+                                .foregroundColor(NotchPalette.ink.opacity(0.5))
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 8 * scale)
-                .padding(.vertical, 6 * scale)
-                .notchPiece(RoundedRectangle(cornerRadius: 7 * scale, style: .continuous),
-                            fill: picked ? accentColor.opacity(0.16) : NotchPalette.ink.opacity(0.05),
+                .padding(.horizontal, 12 * scale)
+                .padding(.vertical, 8 * scale)
+                .notchPiece(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous),
+                            fill: picked ? accentColor.opacity(0.2) : NotchPalette.ink.opacity(0.06),
                             tint: picked ? accentColor.opacity(0.3) : nil, slab: true)
-                .contentShape(Rectangle())
+                .overlay(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous)
+                    .stroke(picked ? accentColor.opacity(0.7) : .clear, lineWidth: 1.2))
+                .contentShape(RoundedRectangle(cornerRadius: 10 * scale, style: .continuous))
             }
             .buttonStyle(.plain)
         }
@@ -2171,10 +2242,21 @@ struct ClangNotchContentView: View {
         private func pick(_ option: Int, in question: Int, multiSelect: Bool) {
             if multiSelect {
                 picks[question, default: []].formSymmetricDifference([option])
-            } else {
-                picks[question] = [option]
+                return
             }
-            if answersOnTap { submit() }
+            // 첫 선택이 보이는 동안의 두 번째 탭은 아무것도 하지 않는다.
+            guard !advancing else { return }
+            picks[question] = [option]
+            advancing = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                advancing = false
+                if question < questions.count - 1 {
+                    step = question + 1
+                } else {
+                    submit()
+                }
+            }
         }
 
         private func submit() {
@@ -2401,13 +2483,13 @@ struct ClangNotchContentView: View {
 
     private func showInputNotice(questions: [AgentInputQuestion], sourceName: String, accentColor: Color) {
 
-        let content = VStack(spacing: 8) {
+        let content = VStack(spacing: 6) {
             questionHeader
             QuestionOptionsView(questions: questions, sourceName: sourceName, accentColor: accentColor,
                                 onSubmit: sourceName == "Claude" ? claudeQuestionAnswer : codexQuestionAnswer,
                                 goTitle: askingSessionOpenTitle, onGo: {})
         }
-        .padding(.top, 10)
+        .padding(.top, 4)
         .frame(width: openNotchSize.width - expandedNotchInset * 2)
         .fixedSize(horizontal: false, vertical: true)
         let additionalHeight = ceil(NSHostingView(rootView: content).fittingSize.height) + 12
