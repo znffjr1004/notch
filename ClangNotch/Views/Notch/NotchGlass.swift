@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// 리퀴드 글래스 (`AppSettings.notchLiquidGlass`): 열린 노치의 바탕이 유리가 되고(`NotchGlassSurface`),
@@ -129,6 +130,33 @@ private struct RaisedTop<S: Shape>: Shape {
     }
 }
 
+/// 바탕의 유리를 AppKit 뷰로: 노치 창 안의 SwiftUI `glassEffect` 는 드롭다운이 떠 있는 동안 창 크기의 그래픽 버퍼를
+/// 잡아 앱 메모리의 몇 배(약 170MB)가 됐다(업스트림 2647d0a).
+@available(macOS 26, *)
+private struct SurfaceGlass: NSViewRepresentable {
+    let material: NotchGlassMaterial
+    let tint: Color
+    @Environment(\.colorScheme) private var scheme
+
+    func makeNSView(context: Context) -> PassThroughGlassView {
+        let glass = PassThroughGlassView()
+        glass.cornerRadius = 0
+        return glass
+    }
+
+    func updateNSView(_ glass: PassThroughGlassView, context: Context) {
+        glass.style = material == .frosted ? .regular : .clear
+        glass.tintColor = material == .dark ? NSColor.black.withAlphaComponent(0.5) : NSColor(tint)
+        glass.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+    }
+}
+
+/// 노치 안의 다른 AppKit 뷰처럼 클릭을 받지 않는다: 바탕은 그 위의 SwiftUI 가 클릭을 받는다.
+@available(macOS 26, *)
+private final class PassThroughGlassView: NSGlassEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 /// 리퀴드 글래스의 열린 노치·드롭다운 바탕: 하드웨어 노치 아래는 노치 색으로 꽉 차고, 아래로 갈수록
 /// 서리 낀 유리로 옅어진다. 서리는 복잡한 배경화면 위에서도 글자가 읽히게 한다(흐림이 없으면 배경의
 /// 모양이 글자를 가로지른다 — `.clear` 유리도 서리가 있고, 서리 없는 투명 채움은 너무 어지러웠다).
@@ -157,8 +185,8 @@ struct NotchGlassSurface<S: Shape>: View {
         let bottom = (0.3 + 0.5 * denser) * (1 - clearer)
         ZStack {
             if #available(macOS 26, *) {
-                Color.clear.glassEffect(material.glass(tint: color.opacity(0.35 * (1 - clearer))),
-                                        in: RaisedTop(base: shape, lift: raisedTop))
+                SurfaceGlass(material: material, tint: color.opacity(0.35 * (1 - clearer)))
+                    .clipShape(RaisedTop(base: shape, lift: raisedTop))
                     .padding(.top, -raisedTop)
             }
             LinearGradient(stops: Self.stops(color, top: top, middle: middle, bottom: bottom, clearer: clearer),
