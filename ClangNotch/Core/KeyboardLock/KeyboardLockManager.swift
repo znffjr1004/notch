@@ -79,6 +79,11 @@ final class KeyboardLockManager: ObservableObject {
         debugLog("[KeyboardLock] locked")
     }
 
+    /// 잠금 탭보다 앞에 놓인 탭용(업스트림 437e0d7).
+    func blocksMediaKey(_ event: CGEvent) -> Bool {
+        isLocked && isBlockedMediaKeyEvent(event)
+    }
+
     func unlock() {
         guard isLocked else { return }
         stopTap()

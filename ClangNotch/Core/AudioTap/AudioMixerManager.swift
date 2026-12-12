@@ -170,8 +170,10 @@ final class AudioMixerManager: ObservableObject {
     func stop() {
         running = false
         timer?.invalidate(); timer = nil
-        for s in sessions.values { s.stop() }
+        // 탭 해제는 오디오 서버를 기다린다: 다른 곳처럼 메인 밖에서(업스트림 fb15cbf).
+        let ending = Array(sessions.values)
         sessions = [:]
+        Task.detached(priority: .userInitiated) { ending.forEach { $0.stop() } }
         SoftwareVolume.shared.apply()
     }
 
@@ -234,12 +236,13 @@ final class AudioMixerManager: ObservableObject {
             guard let self else { session?.stop(); return }
             await MainActor.run {
                 self.pendingCreations.remove(pid)
-                guard let session, let app = self.apps.first(where: { $0.pid == pid }) else {
-                    session?.stop()
+                guard let session else { return }
+                guard let app = self.apps.first(where: { $0.pid == pid }) else {
+                    Task.detached(priority: .userInitiated) { session.stop() }
                     return
                 }
-                // 생성이 진행되는 동안 사용자가 슬라이더를 100%로 되돌렸을 수 있다.
-                if app.gain >= 0.99 {
+                // 생성이 진행되는 동안 볼륨 탭이 꺼졌거나 사용자가 슬라이더를 100%로 되돌렸을 수 있다.
+                if !self.running || app.gain >= 0.99 {
                     Task.detached(priority: .userInitiated) { session.stop() }
                 } else {
                     session.gainBox.value = app.gain * SoftwareVolume.shared.multiplier
@@ -279,7 +282,8 @@ final class AudioMixerManager: ObservableObject {
         }
         // 출력을 멈췄거나 종료된 앱의 세션을 해제한다 (저장된 게인은 유지).
         for (pid, s) in sessions where !livePids.contains(pid) {
-            s.stop(); sessions[pid] = nil
+            sessions[pid] = nil
+            Task.detached(priority: .userInitiated) { s.stop() }
             SoftwareVolume.shared.apply()
         }
         let sorted = list.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }

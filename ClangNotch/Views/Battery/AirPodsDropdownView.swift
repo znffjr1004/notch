@@ -35,6 +35,7 @@ final class AirPodsDropdownContainer: NSView {
     /// 노치 자체 패널과 같다: 이게 없으면 카드가 떨어지는 동안 Stage Manager나 데스크톱을 전환할 때
     /// 드롭이 잠시 멈추고 카드가 분리됐다(사용자, 2026-11-12).
     private let keepalive = StageSwitchKeepalive(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+    private var keepalivePresented = false
     private var geometry: AirPodsBlobGeometry?
     private var settled = false
 
@@ -55,9 +56,13 @@ final class AirPodsDropdownContainer: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// 패널이 방금 전체 프레임 크기가 됐다.
+    /// 패널이 방금 전체 프레임 크기가 됐다. keepalive 는 드롭마다가 아니라 패널의 첫 드롭에서만 present 한다:
+    /// present 마다 Metal 이 GPU 메모리 약 68MB 를 드롭하는 1초 동안 잡았다(업스트림 9f6c851, 곡 바뀔 때마다 튀던 메모리).
     func drop(_ geometry: AirPodsBlobGeometry, color: CGColor) {
-        keepalive.presentClearFrame()
+        if !keepalivePresented {
+            keepalive.presentClearFrame()
+            keepalivePresented = true
+        }
         self.geometry = geometry
         settled = false
         cardLayer.fillColor = color

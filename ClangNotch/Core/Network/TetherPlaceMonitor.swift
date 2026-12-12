@@ -67,6 +67,8 @@ final class TetherPlaceMonitor: NSObject, ObservableObject {
     private var awaitingCheck = false
     private var pendingPlaceName: String?
     private var fixTimeoutTask: Task<Void, Never>?
+    /// 이번 실행에서 위치 권한을 이미 물었는지(잃은 권한은 실행당 한 번만 묻는다).
+    private var askedForAccess = false
 
     private override init() {
         super.init()
@@ -141,7 +143,17 @@ final class TetherPlaceMonitor: NSObject, ObservableObject {
     }
 
     private func tick() {
-        guard !places.isEmpty, NetworkInfoManager.shared.hasLocationAccess else {
+        guard !places.isEmpty else {
+            setActivePlace(nil)
+            return
+        }
+        guard NetworkInfoManager.shared.hasLocationAccess else {
+            // 장소는 권한이 있을 때 저장됐으니 "묻지 않음"은 권한을 잃었다는 뜻이다(새로 서명한 사본은 처음부터
+            // 시작한다): 말없이 확인을 멈추지 말고 실행당 한 번 묻는다(업스트림 5291291).
+            if !askedForAccess, location.authorizationStatus == .notDetermined {
+                askedForAccess = true
+                NetworkInfoManager.shared.requestAccess()
+            }
             setActivePlace(nil)
             return
         }

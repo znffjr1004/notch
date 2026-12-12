@@ -157,6 +157,8 @@ final class SoftwareVolume {
             EventTapRecovery.tapWasDisabled(keyTap)
             return Unmanaged.passUnretained(event)
         }
+        // 이 탭은 키보드 잠금 탭(.cgSessionEventTap)보다 앞에서 돈다: 잠금이 막는 키는 여기서 먼저 걸러 낸다.
+        if KeyboardLockManager.shared.blocksMediaKey(event) { return nil }
         // 미디어 키: subtype 8, 키는 data1의 상위 절반, 그 뒤에 0xA 누름 / 0xB 뗌.
         guard let ns = NSEvent(cgEvent: event), ns.subtype.rawValue == 8 else {
             return Unmanaged.passUnretained(event)
