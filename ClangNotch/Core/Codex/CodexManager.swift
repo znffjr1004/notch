@@ -32,6 +32,8 @@ final class CodexManager: ObservableObject {
         return resetsAt
     }
     @Published private(set) var isRefreshingRateLimits = false
+    /// 마지막 앱 서버 읽기가 한도 없이 끝난 때. 어디서든 더 새 값이 오면 지운다(업스트림 83daa44).
+    @Published private(set) var rateLimitReadFailedAt: Date?
     @Published private(set) var nextRateLimitRefreshAt: Date?
     private var primaryRateLimitUpdatedAt = Date.distantPast
     private var secondaryRateLimitUpdatedAt = Date.distantPast
@@ -197,6 +199,12 @@ final class CodexManager: ObservableObject {
     private var sessionScanTimer: Timer?
     private var rateLimitRefreshTimer: Timer?
     private var rateLimitProcess: Process?
+    private var rateLimitAnswered = false
+    /// 답하지 않는 앱 서버는 이만큼 뒤에 멈춰, 다음 갱신이 시작될 수 있게 한다.
+    private static let rateLimitReadLimit: TimeInterval = 20
+    /// SIGTERM 뒤 SIGKILL 까지: npm 설치본은 node 래퍼라 SIGTERM 만 네이티브 app-server 에 넘기고,
+    /// 바로 SIGKILL 하면 래퍼만 죽어 app-server 가 고아로 남는다.
+    private static let rateLimitKillGrace: TimeInterval = 2
     private var rateLimitOutputBuffer = Data()
     private var sessionWatchers: [String: DispatchSourceFileSystemObject] = [:]
     private var sessionFileHandles: [String: FileHandle] = [:]
@@ -637,6 +645,7 @@ final class CodexManager: ObservableObject {
         process.standardError = FileHandle.nullDevice
         rateLimitProcess = process
         isRefreshingRateLimits = true
+        rateLimitAnswered = false
         rateLimitOutputBuffer.removeAll()
 
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -647,10 +656,8 @@ final class CodexManager: ObservableObject {
             }
         }
         process.terminationHandler = { [weak self] _ in
-            Task { @MainActor in
-                self?.rateLimitProcess = nil
-                self?.isRefreshingRateLimits = false
-            }
+            output.fileHandleForReading.readabilityHandler = nil
+            Task { @MainActor in self?.rateLimitReadEnded(process) }
         }
 
         do {
@@ -666,9 +673,29 @@ final class CodexManager: ObservableObject {
                 ]
             ], to: input)
         } catch {
+            output.fileHandleForReading.readabilityHandler = nil
             rateLimitProcess = nil
             isRefreshingRateLimits = false
+            rateLimitReadFailedAt = Date()
+            return
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.rateLimitReadLimit) { [weak self] in
+            guard let self, self.rateLimitProcess === process else { return }
+            debugLog("[Codex] app-server gave no limits in \(Int(Self.rateLimitReadLimit)) s; stopping it")
+            if process.isRunning { process.terminate() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.rateLimitKillGrace) {
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            }
+            self.rateLimitReadEnded(process)
+        }
+    }
+
+    /// 읽기 프로세스가 끝났거나 포기했다: 다음 갱신을 위해 자리를 비운다.
+    private func rateLimitReadEnded(_ process: Process) {
+        guard rateLimitProcess === process else { return }
+        rateLimitProcess = nil
+        isRefreshingRateLimits = false
+        if !rateLimitAnswered { rateLimitReadFailedAt = Date() }
     }
 
     /// 설치 프로그램이 두는 CLI, 그다음 Node 버전 관리자가 두는 곳(새 Node 먼저), 마지막으로 앱만 있는 Mac 을 위해
@@ -709,6 +736,7 @@ final class CodexManager: ObservableObject {
                 sendAppServerMessage(["method": "account/rateLimits/read", "id": 2, "params": [:]], to: input)
             } else if id == 2 {
                 if let result = message["result"] as? [String: Any] {
+                    rateLimitAnswered = true
                     applyDirectRateLimits(result)
                 }
                 input.fileHandleForWriting.closeFile()
@@ -748,6 +776,7 @@ final class CodexManager: ObservableObject {
 
         let now = Date()
         rateLimits = direct
+        rateLimitReadFailedAt = nil
         // 이 권위 있는 읽기에 없는 윈도우는 존재하지 않는다: 오래된 JSONL
         // 스냅샷이 그것을 되살리지 못하게 한다.
         primaryRateLimitUpdatedAt = now
@@ -1399,6 +1428,7 @@ final class CodexManager: ObservableObject {
         }
         merged.planType = incoming.planType ?? merged.planType
         rateLimits = merged
+        if let failed = rateLimitReadFailedAt, timestamp > failed { rateLimitReadFailedAt = nil }
     }
 
     private func loadLatestRateLimits(from file: URL) {
@@ -1444,6 +1474,7 @@ final class CodexManager: ObservableObject {
         rateLimitProcess?.terminate()
         rateLimitProcess = nil
         isRefreshingRateLimits = false
+        rateLimitReadFailedAt = nil
         idleCheckTimer?.invalidate()
         idleCheckTimer = nil
 

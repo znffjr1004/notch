@@ -147,6 +147,7 @@ swift += '}\nfinal class CodexFixture {\n' + common + '''
     }
     func stopWatchingSession(id: String) { sessionWatchers.removeValue(forKey: id); sessionStates.removeValue(forKey: id) }
     let staleLineAfter: TimeInterval = 120
+    var rateLimitReadFailedAt: Date?
     static let plainISO8601Formatter = ISO8601DateFormatter()
     func markUsageLimitExceeded(at: Date) {}
     func isRemote(_ sessionId: String) -> Bool { false }

@@ -84,9 +84,12 @@ final class NowPlayingMonitor: ObservableObject {
     private var process: Process?
     private var startedAt = Date.distantPast
     private var buffer = Data()
-    /// 시작 후 몇 초 안에 종료한다; 세 번 그러면 다시 실행할 때까지 기능이 꺼진 채로 있어,
-    /// 이를 거부하는 macOS에서 perl을 계속 다시 시작하지 않는다.
+    /// 시작 후 몇 초 안에 종료한다; 세 번 그러면 다음 시도는 `restLimit` 뒤라, 이를 거부하는 macOS 에서
+    /// perl 을 계속 다시 시작하지도, 영영 포기하지도 않는다(업스트림 83daa44).
     private var quickExits = 0
+    private static let restLimit: TimeInterval = 300
+    /// perl 이나 브리지 라이브러리가 없다: 다시 시도할 것이 없다.
+    private var bridgeMissing = false
     private var retryWork: DispatchWorkItem?
     private var policy = NowPlayingCardPolicy()
     private var hold = NowPlayingHold()
@@ -120,13 +123,13 @@ final class NowPlayingMonitor: ObservableObject {
     }
 
     private func start() {
-        guard process == nil, quickExits < 3, !DemoMode.isActive else { return }
+        guard process == nil, !bridgeMissing, !DemoMode.isActive else { return }
         let perl = URL(fileURLWithPath: "/usr/bin/perl")
         guard let library = Bundle.main.privateFrameworksURL?.appendingPathComponent("libClangNotchNowPlaying.dylib"),
               FileManager.default.fileExists(atPath: library.path),
               FileManager.default.isExecutableFile(atPath: perl.path) else {
             debugLog("[NowPlaying] perl or the bridge is missing; off")
-            quickExits = 3
+            bridgeMissing = true
             return
         }
         let process = Process()
@@ -152,7 +155,7 @@ final class NowPlayingMonitor: ObservableObject {
             try process.run()
         } catch {
             debugLog("[NowPlaying] perl didn't start: \(error)")
-            quickExits = 3
+            bridgeMissing = true
             return
         }
         self.process = process
@@ -187,10 +190,18 @@ final class NowPlayingMonitor: ObservableObject {
         let ranFor = Date().timeIntervalSince(startedAt)
         quickExits = ranFor < 10 ? quickExits + 1 : 0
         debugLog("[NowPlaying] bridge exited (\(ended.terminationStatus)) after \(Int(ranFor))s")
-        guard AppSettings.shared.enableNowPlaying, quickExits < 3 else { return }
+        guard AppSettings.shared.enableNowPlaying else { return }
+        let next = Self.nextTry(quickExits: quickExits)
+        quickExits = next.quickExits
+        if next.wait > 5 { debugLog("[NowPlaying] bridge keeps exiting; next try in \(Int(next.wait)) s") }
         let work = DispatchWorkItem { NowPlayingMonitor.shared.sync() }
         retryWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + next.wait, execute: work)
+    }
+
+    /// 브리지가 끝난 뒤 다음 시도까지: 보통 5초, 빨리 세 번 끝나면 `restLimit` 쉬고 셈을 새로.
+    static func nextTry(quickExits: Int) -> (wait: TimeInterval, quickExits: Int) {
+        quickExits >= 3 ? (restLimit, 0) : (5, quickExits)
     }
 
     private func receive(_ data: Data, from source: Process) {

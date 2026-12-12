@@ -194,6 +194,22 @@ struct UsageBar: View {
     }
 }
 
+/// 마지막 읽기가 실패한 사용량 카드의 헤더에: 그 숫자들은 `dim` 으로 흐리게 그린다(업스트림 83daa44).
+struct UsageStalePill: View {
+    static let dim = 0.45
+
+    var body: some View {
+        Label(L("갱신 실패", "Update failed"), systemImage: "exclamationmark.triangle.fill")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(Color.orange)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Color.orange.opacity(0.16), in: Capsule())
+    }
+}
+
 /// 사용량 막대 아래의 페이스 줄. 창이 리셋 전에 바닥나면 주황색.
 struct UsagePaceLine: View {
     /// `UsagePace` 의 series: 에이전트와 한도("claude.10080", "codex.300").
@@ -349,6 +365,8 @@ struct ClaudeUsageNotchSection: View {
             }
             .font(.system(size: 10, weight: .medium))
             .foregroundColor(NotchPalette.ink.opacity(0.5))
+        } else if usageManager.lastError != nil {
+            UsageStalePill()
         } else if let next = usageManager.nextRefreshAt {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let remaining = max(0, next.timeIntervalSince(context.date))
@@ -375,6 +393,7 @@ struct ClaudeUsageNotchSection: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 8) {
             if hasData {
+                Group {
                 if let fiveHour = usageManager.usageData.fiveHour {
                     UsageBarRow(series: "claude.300", label: L("5시간", "5h"), data: fiveHour, icon: "clock", window: 5 * 3_600)
                 }
@@ -393,6 +412,9 @@ struct ClaudeUsageNotchSection: View {
                 if usageManager.isMaxPlan, let fable = usageManager.usageData.fable {
                     UsageBarRow(series: "claude.Fable", label: "Fable", data: fable, icon: "book.pages")
                 }
+                }
+                // 마지막 읽기가 실패했다: 숫자가 보이는 것보다 오래됐다.
+                .opacity(usageManager.lastError != nil ? UsageStalePill.dim : 1)
             } else {
                 Button(action: refreshNow) {
                     HStack(spacing: 6) {
@@ -582,6 +604,8 @@ struct CodexUsageNotchSection: View {
                     }
                     .font(.system(size: 10, weight: .medium))
                     .foregroundColor(NotchPalette.ink.opacity(0.5))
+                } else if codexManager.rateLimitReadFailedAt != nil {
+                    UsageStalePill()
                 } else if let nextRefreshAt = codexManager.nextRateLimitRefreshAt {
                     // 주간 창을 다 쓰면 폴링이 며칠씩 멈춘다. "138:54:03" 은 말이 안 되므로 Claude 카드와 같은 일/시간 표기를
                     // 쓴다.
@@ -613,12 +637,15 @@ struct CodexUsageNotchSection: View {
                 .buttonStyle(.plain)
                 .disabled(codexManager.isRefreshingRateLimits)
             }
-            if let primary = rateLimits.primary {
-                rateLimitRow(primary)
+            Group {
+                if let primary = rateLimits.primary {
+                    rateLimitRow(primary)
+                }
+                if let secondary = rateLimits.secondary {
+                    rateLimitRow(secondary)
+                }
             }
-            if let secondary = rateLimits.secondary {
-                rateLimitRow(secondary)
-            }
+            .opacity(codexManager.rateLimitReadFailedAt != nil ? UsageStalePill.dim : 1)
         }
     }
 
