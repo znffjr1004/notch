@@ -622,6 +622,7 @@ private struct UnifiedWorkspaceSessionRow: View {
 /// 어디로 가는 것은 세션의 행이 맡는다.
 private struct SubagentRows: View {
     let subagents: [ClaudeSubagent]
+    @ObservedObject private var settings = AppSettings.shared
     /// Current Tasks 카드가 "+N개 더" 앞에 나열하는 만큼.
     private let limit = 4
 
@@ -641,6 +642,12 @@ private struct SubagentRows: View {
                             .foregroundColor(NotchPalette.ink)
                             .frame(width: 10, height: 10)
                             .shadow(color: Color.orange.opacity(0.8), radius: 3)
+                            // 아이콘 모자: 서브에이전트는 날개의 복사본처럼 프로펠러를 쓴다(업스트림 d72352e).
+                            .overlay {
+                                if settings.experimentalClaudeIconHats {
+                                    ClaudeIconHatView(hat: .propeller, iconSize: 10)
+                                }
+                            }
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 5) {
                                 Text(subagent.description.isEmpty ? subagent.agentType : subagent.description)

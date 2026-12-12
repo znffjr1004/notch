@@ -150,7 +150,7 @@ struct ClangNotchContentView: View {
     private struct DoneNotice: Equatable {
         let source: DoneFlash.Source
         let turn: CompletedTurn
-        let projectName: String
+        let projectName: SessionLabel
         let at = Date()
     }
 
@@ -931,17 +931,20 @@ struct ClangNotchContentView: View {
         _ = hatClock
         let now = Date()
         let selected = claudeCodeManager.selectedSession?.id
-        return claudeCodeManager.availableSessions
+        let working = claudeCodeManager.availableSessions
             .filter { !claudeCodeManager.isHidden($0.id) }
             .compactMap { session in claudeCodeManager.sessionStates[session.id].map { (id: session.id, state: $0) } }
             .filter { $0.state.isActive }
+        let sessions: [ClaudeIconHat?] = working
             .sorted { a, b in
                 if (a.id == selected) != (b.id == selected) { return a.id == selected }
                 let (x, y) = (a.state.turnStartTime ?? .distantPast, b.state.turnStartTime ?? .distantPast)
                 return x != y ? x < y : a.id < b.id
             }
-            .prefix(ClosedAgentIconStack.maxIcons)
             .map { ClaudeIconHat.wearing($0.state, now: now) }
+        // 서브에이전트 복사본은 세션 아이콘 뒤에 오고 프로펠러 모자를 쓴다(업스트림 d72352e).
+        let subagents = working.reduce(0) { $0 + $1.state.subagents.count }
+        return Array((sessions + Array(repeating: .propeller, count: subagents)).prefix(ClosedAgentIconStack.maxIcons))
     }
 
     private var claudeHardhatDue: Date? {
@@ -994,6 +997,11 @@ struct ClangNotchContentView: View {
         // "작업 중 N"은 여전히 센다). 윙 아이콘은 세션이 하나 늘 때마다 뒤에 지그재그 복사본이 하나 붙는다.
         let claudeWorkingCount = claudeCodeManager.availableSessions
             .filter { claudeCodeManager.sessionStates[$0.id]?.isActive == true && !claudeCodeManager.isHidden($0.id) }.count
+        // 작업 중인 서브에이전트도 세션처럼 Claude 아이콘 복사본을 하나씩 받는다: 모자(실험 기능)만 그것을 알렸다
+        // (업스트림 d72352e).
+        let claudeIconCount = claudeWorkingCount + claudeCodeManager.availableSessions
+            .filter { !claudeCodeManager.isHidden($0.id) }
+            .reduce(0) { $0 + (claudeCodeManager.sessionStates[$1.id].map { $0.isActive ? $0.subagents.count : 0 } ?? 0) }
         let codexWorkingCount = codexManager.availableSessions
             .filter { codexManager.sessionStates[$0.id]?.isActive == true }.count
         let thinkingModelName: String? = {
@@ -1025,7 +1033,7 @@ struct ClangNotchContentView: View {
             codexToolRunningNow: codexActiveTool != nil,
             thinkingModel: thinkingModelName,
             displayedLabel: closedDisplayedLabel,
-            claudeWorking: claudeWorkingCount,
+            claudeWorking: claudeIconCount,
             codexWorking: codexWorkingCount,
             tetherPlace: tetherMonitor.activePlaceName,
             tetherConnected: tetherMonitor.connectedLabel,
@@ -1123,7 +1131,7 @@ struct ClangNotchContentView: View {
                             let indicatorColor = plan.isCodexActive ? codexIndicatorColor : claudeGlowColor
                             let isActive = plan.isCodexActive || plan.isClaudeActive
                             if plan.showsClaudeIcon {
-                                claudeWingIcons(count: claudeWorkingCount, spreadsLeading: true, glowColor: indicatorColor)
+                                claudeWingIcons(count: claudeIconCount, spreadsLeading: true, glowColor: indicatorColor)
                                     .matchedGeometryEffect(id: "claudeWingIcon", in: wingIconNamespace)
                             } else if plan.showsCodexIcon {
                                 ClosedAgentIconStack(agent: .codex, count: codexWorkingCount,
@@ -1198,7 +1206,7 @@ struct ClangNotchContentView: View {
                                     foregroundOpacity: currentClaudeTool != nil ? 0.85 : 0.7,
                                     glowColor: claudeGlowColor
                                 )
-                                claudeWingIcons(count: claudeWorkingCount, spreadsLeading: false, glowColor: claudeGlowColor)
+                                claudeWingIcons(count: claudeIconCount, spreadsLeading: false, glowColor: claudeGlowColor)
                                     // 왼쪽 윙의 Claude 아이콘과 같은 id: Codex가 합류하면
                                     // Claude의 아이콘이 튀지 않고 노치를 가로질러 미끄러진다.
                                     .matchedGeometryEffect(id: "claudeWingIcon", in: wingIconNamespace)
@@ -1860,27 +1868,25 @@ struct ClangNotchContentView: View {
                 .shadow(color: questionNoticeColor.opacity(0.6), radius: 4)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Waiting for Your Answer")
-                    .font(.system(size: 13 * questionScale, weight: .semibold))
-                    .foregroundColor(NotchPalette.ink)
+                // 첫 줄은 물은 세션의 이름과 폴더(업스트림 0d3be00, 완료 드롭다운과 같다). 세션을 모르면 예전 문구.
+                if let origin = askingSessionOrigin, !origin.label.joined.isEmpty {
+                    SessionLabelText(label: origin.label, size: 15 * questionScale, prominent: true)
+                } else {
+                    Text("Waiting for Your Answer")
+                        .font(.system(size: 13 * questionScale, weight: .semibold))
+                        .foregroundColor(NotchPalette.ink)
+                }
 
-                // 누가 어디서 물었는지를 다음 단계 드롭다운과 완료 드롭다운이 말하는 대로:
-                // 세션 이름과 폴더, 원격이면 SSH 마크와 호스트 뒤에.
+                // 누가 물었는지는 여기서만 말한다(업스트림은 날개 머리가 말하지만 포크에는 그것이 없다).
+                // 원격이면 SSH 마크와 호스트 뒤에.
                 HStack(spacing: 4) {
                     Text(codexInputRequest == nil ? L("Claude가 질문했습니다", "Claude asked a question") : L("Codex가 질문했습니다", "Codex asked a question"))
-                    if let origin = askingSessionOrigin {
-                        if let host = origin.host {
-                            Text("·")
-                            // `SessionAppDestination.ssh`'s mark.
-                            Image(systemName: "network")
-                                .font(.system(size: 10 * questionScale, weight: .semibold))
-                            Text(host)
-                        }
-                        if !origin.label.isEmpty {
-                            Text("·")
-                            Text(origin.label)
-                                .truncationMode(.middle)
-                        }
+                    if let host = askingSessionOrigin?.host {
+                        Text("·")
+                        // `SessionAppDestination.ssh`'s mark.
+                        Image(systemName: "network")
+                            .font(.system(size: 10 * questionScale, weight: .semibold))
+                        Text(host)
                     }
                 }
                 .font(.system(size: 11 * questionScale))
@@ -1898,7 +1904,7 @@ struct ClangNotchContentView: View {
 
     /// 질문 드롭다운의 질문이 어디서 왔는지: 질문한 세션의 이름과 폴더,
     /// 그리고 SSH 호스트에서 돌고 있으면 그 호스트.
-    private var askingSessionOrigin: (label: String, host: String?)? {
+    private var askingSessionOrigin: (label: SessionLabel, host: String?)? {
         if let request = codexInputRequest,
            let session = codexManager.availableSessions.first(where: {
                codexManager.sessionStates[$0.id]?.pendingInputRequest?.id == request.id
@@ -1943,7 +1949,7 @@ struct ClangNotchContentView: View {
         let sessionId = claudeSessionId(asking: request)
         return WrapUpDropdownView(
             request: request,
-            projectName: sessionId.map { sessionLabel(.claude, $0) } ?? "",
+            projectName: sessionId.map { sessionLabel(.claude, $0).joined } ?? "",
             accent: agentAccent(.claude),
             openTitle: askingSessionOpenTitle,
             onOpen: { goToAskingSession() },
@@ -2704,14 +2710,13 @@ struct ClangNotchContentView: View {
         if notchVM.notchState != .open { restorePeek() }
     }
 
-    /// "세션 이름 · 폴더", 세션에 이름이 없으면 폴더만.
-    private func sessionLabel(_ source: DoneFlash.Source, _ sessionId: String) -> String {
+    /// 세션 이름과 폴더. 이름이 없으면 폴더만 그린다.
+    private func sessionLabel(_ source: DoneFlash.Source, _ sessionId: String) -> SessionLabel {
         let title: String? = switch source {
         case .claude: claudeCodeManager.sessionStates[sessionId]?.title
         case .codex: codexManager.threadNames[sessionId]
         }
-        return [title, projectName(source, sessionId)].compactMap { $0 }.filter { !$0.isEmpty }
-            .joined(separator: " · ")
+        return SessionLabel(title: title, folder: projectName(source, sessionId))
     }
 
     private func projectName(_ source: DoneFlash.Source, _ sessionId: String) -> String {

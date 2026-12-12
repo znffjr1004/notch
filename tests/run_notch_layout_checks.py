@@ -30,7 +30,7 @@ struct DismissPill: View {
     var showQuestionNotice = false
     var questionExpanded = false
     var questionDismissOpen = false
-    var askingSessionOrigin: (label: String, host: String?)? { nil }
+    var askingSessionOrigin: (label: SessionLabel, host: String?)? { nil }
     func clearQuestionNotice() {}
     var questionScale: CGFloat { questionExpanded ? 1.4 : 1 }
     var showPermissionNotice = false
@@ -51,6 +51,10 @@ struct DismissPill: View {
 dropdowns = (root / "ClangNotch/Views/Notch/AgentDropdownViews.swift").read_text()
 button_start = dropdowns.index("struct DropdownButton: View {")
 questions = dropdowns[button_start:dropdowns.index("\n}\n", button_start) + 3] + "\n" + questions
+# 질문 드롭다운 머리의 세션 이름(업스트림 0d3be00): 실제 것을 쓴다.
+for name in ["struct SessionLabel: Equatable {", "struct SessionLabelText: View {"]:
+    start = dropdowns.index(name)
+    questions = dropdowns[start:dropdowns.index("\n}\n", start) + 3] + "\n" + questions
 for signature in ["private var questionNoticeColor:",
                   "private var questionContent:", "private var plainQuestionContent:",
                   "private struct QuestionOptionsView:"]:

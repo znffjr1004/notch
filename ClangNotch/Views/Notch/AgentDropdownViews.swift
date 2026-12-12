@@ -417,10 +417,41 @@ struct WrapUpDropdownView: View {
     }
 }
 
+/// 세션의 이름과 폴더: 드롭다운 머리가 이름을 진하게, 폴더를 옆에 흐리게 그린다(업스트림 71eb58e·fa65540 의 최소판).
+struct SessionLabel: Equatable {
+    var title: String?
+    var folder: String
+    /// 한 줄 문자열이 필요한 곳(다음 단계 드롭다운)용 "제목 · 폴더".
+    var joined: String { [title, folder].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ") }
+}
+
+struct SessionLabelText: View {
+    let label: SessionLabel
+    var size: CGFloat = 12
+    /// 드롭다운의 제목: 세션 이름은 진하게, 옆의 폴더는 덜 흐리게.
+    var prominent = false
+
+    var body: some View {
+        let hasTitle = !(label.title ?? "").isEmpty
+        HStack(spacing: 6) {
+            if let title = label.title, hasTitle {
+                Text(title).fontWeight(.semibold).foregroundColor(NotchPalette.ink.opacity(prominent ? 1 : 0.75))
+            }
+            if !label.folder.isEmpty {
+                Text(label.folder)
+                    .fontWeight(prominent && !hasTitle ? .semibold : .regular)
+                    .foregroundColor(NotchPalette.ink.opacity(prominent ? (hasTitle ? 0.7 : 1) : 0.45))
+            }
+        }
+        .font(.system(size: size))
+        .lineLimit(1)
+    }
+}
+
 /// 완료 드롭다운: 한 턴이 어떻게 끝났는지, 그리고 터미널이나 앱으로 돌아가는 길.
 struct DoneDropdownView: View {
     let agent: PermissionRequestItem.Agent
-    let projectName: String
+    let projectName: SessionLabel
     let turn: CompletedTurn
     let accent: Color
     var openTitle = L("터미널 열기", "Open terminal")
@@ -439,16 +470,17 @@ struct DoneDropdownView: View {
                 DoneCheckmarkView(color: accent, size: 34)
                     .padding(.top, 1)
 
-                VStack(alignment: .leading, spacing: 4) {
+                // 머리는 세션 이름(업스트림 fa65540): 체크 마크가 이미 "끝남"을 말한다. 세션을 모르면 "Done".
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text("Done")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(accent)
                         AgentIcon(agent: agent)
-                        Text(projectName)
-                            .font(.system(size: 11))
-                            .foregroundColor(NotchPalette.ink.opacity(0.55))
-                            .lineLimit(1)
+                        if projectName.joined.isEmpty {
+                            Text("Done")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(accent)
+                        } else {
+                            SessionLabelText(label: projectName, size: 15, prominent: true)
+                        }
                         Spacer(minLength: 0)
                         if let elapsedText {
                             Text(elapsedText)
@@ -457,8 +489,8 @@ struct DoneDropdownView: View {
                         }
                     }
                     Text(turn.headline ?? L("작업을 마쳤습니다.", "Finished."))
-                        .font(.system(size: 12))
-                        .foregroundColor(NotchPalette.ink.opacity(0.88))
+                        .font(.system(size: 12.5))
+                        .foregroundColor(NotchPalette.ink.opacity(0.8))
                         .lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }

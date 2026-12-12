@@ -124,4 +124,75 @@ struct State {{ var tokenUsage: TokenUsage?; var model = "" }}
 if not re.search(r'if let model = message\["model"\] as\? String, !model\.hasPrefix\("<"\)', manager):
     fail('Claude Code\'s own <synthetic> messages leave the session\'s model alone')
 
-print('PASS: auto-compact window (auto 400k on 1M, top-level and per-model settings, <100k ignored, re-read on change), context bar limit, <synthetic> model kept out')
+# 닫힌 날개의 서브에이전트 아이콘(업스트림 d72352e)과 드롭다운 머리의 세션 이름(fa65540·0d3be00).
+view = (root / 'ClangNotch/Views/Notch/ClangNotchContentView.swift').read_text()
+dropdowns = (root / 'ClangNotch/Views/Notch/AgentDropdownViews.swift').read_text()
+label_start = dropdowns.index('struct SessionLabel: Equatable {')
+label = dropdowns[label_start:dropdowns.index('\n}\n', label_start) + 3]
+hats_start = view.index('    private var claudeWingHats:')
+hats = view[hats_start:view.index('\n    }\n', hats_start) + 7].replace('private var', 'var', 1)
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    (tmp / 'main.swift').write_text(f'''import SwiftUI
+func L(_ korean: String, _ english: String) -> String {{ korean }}
+enum ClosedAgentIconStack {{ static let maxIcons = 9 }}
+struct Session {{ let id: String }}
+@MainActor final class Manager {{
+    var availableSessions: [Session] = []
+    var sessionStates: [String: ClaudeCodeState] = [:]
+    var hidden: Set<String> = []
+    var selectedSession: Session?
+    func isHidden(_ id: String) -> Bool {{ hidden.contains(id) }}
+}}
+struct Settings {{ var experimentalClaudeIconHats = true }}
+{label}
+@MainActor final class Wing {{
+    let claudeCodeManager = Manager()
+    var settings = Settings()
+    var hatClock = 0
+{hats}
+}}
+func subagent(_ id: String) -> ClaudeSubagent {{ ClaudeSubagent(id: id, description: "", agentType: "Explore", awaitedToolUseId: nil) }}
+@main struct Main {{
+    @MainActor static func main() {{
+        let wing = Wing()
+        var a = ClaudeCodeState(); a.turnStartTime = Date(); a.subagents = [subagent("x"), subagent("y")]
+        var hidden = ClaudeCodeState(); hidden.turnStartTime = Date(); hidden.subagents = [subagent("z")]
+        wing.claudeCodeManager.availableSessions = [Session(id: "a"), Session(id: "h")]
+        wing.claudeCodeManager.sessionStates = ["a": a, "h": hidden]
+        wing.claudeCodeManager.hidden = ["h"]
+        guard wing.claudeWingHats == [.tophat, .propeller, .propeller] else {{
+            print("one session with two subagents wears its own hat then a propeller per subagent, hidden sessions left out: \\(wing.claudeWingHats)"); exit(1)
+        }}
+        a.subagents = (0..<12).map {{ subagent("s\\($0)") }}
+        wing.claudeCodeManager.sessionStates["a"] = a
+        guard wing.claudeWingHats.count == ClosedAgentIconStack.maxIcons, wing.claudeWingHats.first == .wizard else {{
+            print("copies stop at the icon stack's limit: \\(wing.claudeWingHats.count)"); exit(1)
+        }}
+        wing.settings.experimentalClaudeIconHats = false
+        guard wing.claudeWingHats.isEmpty else {{ print("no hats unless the experiment is on"); exit(1) }}
+        guard SessionLabel(title: "Fix login", folder: "notch").joined == "Fix login · notch",
+              SessionLabel(title: nil, folder: "notch").joined == "notch",
+              SessionLabel(title: "", folder: "notch").joined == "notch",
+              SessionLabel(title: nil, folder: "").joined.isEmpty else {{ print("a session label joins its name and folder"); exit(1) }}
+    }}
+}}
+''')
+    sources = [str(root / f) for f in ['ClangNotch/Views/Notch/ClaudeIconHat.swift', 'ClangNotch/Models/ClaudeCodeModels.swift',
+                                         'ClangNotch/Models/AgentInputModels.swift']]
+    subprocess.run(['xcrun', 'swiftc', '-swift-version', '5', '-parse-as-library', *sources, str(tmp / 'main.swift'),
+                    '-o', str(tmp / 'wing')], check=True)
+    result = subprocess.run([str(tmp / 'wing')], capture_output=True, text=True)
+    if result.returncode != 0:
+        fail('wing: ' + (result.stdout + result.stderr).strip())
+
+count = re.search(r'let claudeIconCount = claudeWorkingCount \+ claudeCodeManager\.availableSessions\s*'
+                  r'\.filter \{ !claudeCodeManager\.isHidden\(\$0\.id\) \}\s*\.reduce\(0\) \{ \$0 \+ '
+                  r'\(claudeCodeManager\.sessionStates\[\$1\.id\]\.map \{ \$0\.isActive \? \$0\.subagents\.count : 0 \}', view)
+if not count:
+    fail('the wing counts working subagents of the sessions it shows')
+if view.count('claudeWingIcons(count: claudeIconCount') != 2 or 'claudeWorking: claudeIconCount,' not in view \
+        or 'claudeWingIcons(count: claudeWorkingCount' in view:
+    fail('both wing icon stacks and the wing width use the count with subagents')
+
+print('PASS: subagent copies in the closed wing (propeller after session hats, hidden left out, capped), session labels, auto-compact window (auto 400k on 1M, top-level and per-model settings, <100k ignored, re-read on change), context bar limit, <synthetic> model kept out')
