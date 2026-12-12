@@ -504,7 +504,8 @@ final class CodexManager: ObservableObject {
         Task {
             let (destination, terminal) = await Task.detached(priority: .userInitiated) { () -> (SessionAppDestination, TerminalLocation?) in
                 if let terminal = SessionAppResolver.codexTerminal(file: session.jsonlFile, sessionId: session.id, cwd: session.cwd) {
-                    return (.terminal, terminal)
+                    // 에디터 자체 터미널이면 그 에디터(업스트림 aa4d901).
+                    return SessionAppDestination.codexTerminal(terminal)
                 }
                 return (SessionAppResolver.codexOwner(of: session.jsonlFile)
                     ?? .codex(originator: session.originator, source: session.source), nil)

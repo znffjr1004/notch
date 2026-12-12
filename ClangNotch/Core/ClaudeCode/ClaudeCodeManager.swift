@@ -171,6 +171,8 @@ final class ClaudeCodeManager: ObservableObject {
     /// CLI 세션 프로세스(`terminalPid`)별 터미널. tmux 조회는 프로세스를 띄우므로 메인 스레드 밖에서 찾는다: 스캔은 새 프로세스마다
     /// 한 번, 클릭은 매번(그 결과로 갱신한다).
     private var terminalsByPid: [Int: TerminalLocation] = [:]
+    /// 세션 프로세스를 품은 에디터(`SessionAppResolver.editor(hosting:)`). 터미널과 같이 백그라운드에서 한 번 찾는다.
+    @Published private(set) var editorsByPid: [Int: SessionAppDestination] = [:]
     private var terminalLookups: Set<Int> = []
     /// "다음 명령까지 숨기기"로 숨긴 세션과 그 시각: 목록, wing, 완료 드롭다운에서 빠지며 그 세션에
     /// 프롬프트가 다시 입력될 때까지 간다. 질문은 여전히 표시된다.
@@ -536,7 +538,10 @@ final class ClaudeCodeManager: ObservableObject {
         // 대화를 쥐고 있는 프로세스가 그 줄보다 우선한다: 다른 앱에서 포크하거나 재개한 세션은 거기서의
         // 다음 턴까지 첫 앱의 줄로 끝난다.
         let entrypoint = live?.entrypoint ?? sessionStates[targetSession.id]?.entrypoint ?? .unknown
-        if var destination = SessionAppDestination.claude(entrypoint: entrypoint, ideName: targetSession.ideName) {
+        // 프로세스가 에디터 안에 있으면(확장, 에디터 터미널의 CLI) 그 에디터(업스트림 aa4d901). 백그라운드에서 이미 찾아 둔 것.
+        let editor = live.flatMap { editorsByPid[$0.terminalPid] }
+        if var destination = SessionAppDestination.claude(entrypoint: entrypoint, ideName: targetSession.ideName,
+                                                          editor: editor) {
             // 붙은 터미널이 없는 백그라운드 세션: 갈 탭이 없으니 Orca 새 터미널에서 붙는다. 정지한 세션도 attach 가 되살린다.
             if destination == .terminal, let job = conversation.flatMap({ unattachedJob($0, live: live) }),
                SessionAppLauncher.attach(job: job, folder: targetSession.workspacePath ?? "") { return }
@@ -573,17 +578,34 @@ final class ClaudeCodeManager: ObservableObject {
         return terminalsByPid[pid]
     }
 
-    /// 새로 보인 세션 프로세스의 터미널을 백그라운드에서 찾는다. 끝난 프로세스의 것은 잊는다(pid는 재사용된다).
+    /// 세션이 도는 앱: 줄의 entrypoint 로 정하되, 프로세스가 에디터 안에 있으면 그 에디터(업스트림 aa4d901).
+    func appDestination(for session: ClaudeSession) -> SessionAppDestination? {
+        let destination = SessionAppDestination.claude(entrypoint: sessionStates[session.id]?.entrypoint ?? .unknown,
+                                                       ideName: session.ideName)
+        guard destination != .claude, let conversation = conversationId(for: session),
+              let pid = lastLiveRecords?[conversation]?.terminalPid, let editor = editorsByPid[pid] else { return destination }
+        return editor
+    }
+
+    /// 새로 보인 세션 프로세스의 터미널과 그것을 품은 에디터를 백그라운드에서 찾는다. 끝난 프로세스의 것은 잊는다(pid는
+    /// 재사용된다).
     private func lookUpTerminals(for live: [String: LiveSessionRecord]) {
         let pids = Set(live.values.map(\.terminalPid))
         terminalLookups.formIntersection(pids)
         terminalsByPid = terminalsByPid.filter { pids.contains($0.key) }
+        // 바뀔 때만 발행한다: 스캔마다 같은 값을 넣으면 노치가 다시 그려진다.
+        let editors = editorsByPid.filter { pids.contains($0.key) }
+        if editors.count != editorsByPid.count { editorsByPid = editors }
         for pid in pids.subtracting(terminalLookups) {
             terminalLookups.insert(pid)
             Task {
-                let terminal = await Task.detached(priority: .utility) { SessionAppResolver.terminal(pid: pid_t(pid)) }.value
+                let (terminal, editor) = await Task.detached(priority: .utility) {
+                    (SessionAppResolver.terminal(pid: pid_t(pid)), SessionAppResolver.editor(hosting: pid_t(pid)))
+                }.value
                 // 찾는 사이에 프로세스가 끝났으면 버린다.
-                if terminalLookups.contains(pid) { terminalsByPid[pid] = terminal }
+                guard terminalLookups.contains(pid) else { return }
+                terminalsByPid[pid] = terminal
+                if let editor { editorsByPid[pid] = editor }
             }
         }
     }

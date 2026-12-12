@@ -7,6 +7,7 @@ enum SessionAppResolver {
             .split(whereSeparator: \.isWhitespace).compactMap { Int32($0) }
         var terminalOwner = false
         for owner in owners {
+            var ownerExecutable = ""
             var pid = owner
             for _ in 0..<12 {
                 guard pid > 1 else { break }
@@ -15,13 +16,27 @@ enum SessionAppResolver {
                 let fields = info.split(maxSplits: 1, whereSeparator: \.isWhitespace)
                 guard fields.count == 2, let parent = Int32(fields[0]) else { break }
                 let executable = String(fields[1])
-                if let destination = application(containing: executable) { return destination }
+                if pid == owner { ownerExecutable = executable }
+                if let destination = application(containing: executable) {
+                    return codexApp(destination, ownerExecutable: ownerExecutable)
+                }
                 if pid == owner { terminalOwner = true }
                 guard parent != pid else { break }
                 pid = parent
             }
         }
         return terminalOwner ? .terminal : nil
+    }
+
+    /// Air 는 IntelliJ IDEA 캐시에서 자기 Codex 를 띄운다. IDE 터미널의 Codex CLI 는 이걸 묻기 전에 터미널 세션으로
+    /// 찾힌다(업스트림 53d4ab5).
+    static func isAirAgent(_ executable: String) -> Bool {
+        executable.contains("/acp-agents/codex-acp/")
+    }
+
+    /// Codex 를 띄운 앱: IntelliJ 안에서 돈 Air 의 Codex 면 Air.
+    static func codexApp(_ destination: SessionAppDestination, ownerExecutable: String) -> SessionAppDestination {
+        destination == .intelliJ && isAirAgent(ownerExecutable) ? .air : destination
     }
 
     /// codex 프로세스가 파일을 열고 있는지. 살아 있는 세션은 롤아웃 파일을 열어 둔다(Codex 앱은 로드된 모든 스레드에 대해),
@@ -322,14 +337,30 @@ enum SessionAppResolver {
         }
     }
 
+    /// `pid` 를 품은 에디터: 에이전트 확장이거나 에디터 자체 터미널의 CLI. 둘 다 어느 에디터든 "vscode" 나 "cli" 로만
+    /// 보고한다(업스트림 aa4d901).
+    static func editor(hosting pid: pid_t) -> SessionAppDestination? {
+        var ancestors: [SessionAppDestination?] = []
+        var current = pid
+        for _ in 0..<24 {
+            guard current > 1, let path = executablePath(pid: current) else { break }
+            ancestors.append(application(containing: path))
+            guard let parent = processInfo(pid: current).map({ pid_t($0.pbi_ppid) }), parent != current else { break }
+            current = parent
+        }
+        return editor(among: ancestors)
+    }
+
+    /// 사슬에서 가장 가까운 앱이 정한다: 에디터면 그것, 터미널이나 Claude·Codex 자체 앱이면 없음.
+    static func editor(among ancestors: [SessionAppDestination?]) -> SessionAppDestination? {
+        guard let nearest = ancestors.lazy.compactMap({ $0 }).first, nearest.isEditor else { return nil }
+        return nearest
+    }
+
     static func application(containing executable: String) -> SessionAppDestination? {
         guard let range = executable.range(of: ".app/") else { return nil }
         let appPath = String(executable[..<range.lowerBound]) + ".app"
-        guard let identifier = Bundle(path: appPath)?.bundleIdentifier else { return nil }
-        for destination in [SessionAppDestination.codex, .claude, .vscode, .antigravity, .cursor, .windsurf, .zed, .terminal] {
-            if destination.bundleIdentifiers.contains(identifier) { return destination }
-        }
-        return nil
+        return Bundle(path: appPath)?.bundleIdentifier.flatMap(SessionAppDestination.init(bundleIdentifier:))
     }
 
     private static func output(_ executable: String, _ arguments: [String]) -> String {
