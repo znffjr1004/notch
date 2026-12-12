@@ -33,8 +33,9 @@ final class ClaudeCodeManager: ObservableObject {
         didSet {
             guard let id = lastCompletedTurn?.sessionId else { return }
             acknowledgedSessions.remove(id)
-            // 데모의 가짜 세션은 사용자의 확인 기록에 남기지 않는다.
-            if !DemoMode.isActive { unseenTurns.turnEnded(id) }
+            // 데모의 가짜 세션은 사용자의 확인 기록에 남기지 않는다. 헤드리스 실행도: 숨어 있어 확인할 길이 없는데
+            // 확인 안 한 턴은 목록에 영구히 붙잡힌다(`SessionRowRetention`).
+            if !DemoMode.isActive, sessionStates[id]?.entrypoint != .sdk { unseenTurns.turnEnded(id) }
         }
     }
 
@@ -422,6 +423,7 @@ final class ClaudeCodeManager: ObservableObject {
             checkedIdleAt[session.id] = idleAt
             // 서브에이전트를 기다리며 보류한 턴은 `refreshSubagents`가 끝을 알린다.
             guard !unseenTurns.contains(session.id), heldCompletions[session.id] == nil,
+                  sessionStates[session.id]?.entrypoint != .sdk,
                   let path = sessionJSONLPaths[session.id],
                   let ended = latestTurnEnd(in: URL(fileURLWithPath: path)),
                   ended > max(launchedAt, acknowledgedAt[session.id] ?? .distantPast) else { continue }
@@ -939,7 +941,13 @@ final class ClaudeCodeManager: ObservableObject {
         }
     }
 
-    func isHidden(_ sessionId: String) -> Bool { hiddenSessions[sessionId] != nil }
+    /// 숨김: "다음 명령까지 숨기기"로 뺀 세션, 그리고 헤드리스 실행(`claude -p`·Agent SDK, 줄의 entrypoint 가 `sdk-*`).
+    /// 헤드리스 실행은 돌아갈 터미널이 없고, 스크립트·도구가 수십 개씩 띄워 목록과 완료 알림을 덮었다(사용자, 2026-12-12).
+    /// 질문·권한은 숨긴 세션도 여전히 날개를 켠다(`hasAnySessionActivity`).
+    /// ponytail: SDK 로 직접 만든 에이전트를 노치에서 보고 싶어지면 설정 스위치로 승격한다.
+    func isHidden(_ sessionId: String) -> Bool {
+        hiddenSessions[sessionId] != nil || sessionStates[sessionId]?.entrypoint == .sdk
+    }
 
     /// "다음 명령까지 숨기기": 세션에 프롬프트가 다시 입력될 때까지 notch에서 뺀다. 확인한 것으로도 친다.
     /// 숨겨진 동안 종료되면 계속 사라진 채로 둔다.
@@ -1349,6 +1357,8 @@ final class ClaudeCodeManager: ObservableObject {
             sessionState.entrypoint = ClaudeEntrypoint(raw: entrypoint)
             sessionStates[sessionId] = sessionState
             syncStateIfSelected(sessionId)
+            // 줄을 읽기 전에 끝났거나 이전 실행이 남긴 헤드리스 실행의 확인 안 한 턴은 지운다(숨어서 확인할 수 없다).
+            if sessionState.entrypoint == .sdk, unseenTurns.contains(sessionId) { unseenTurns.seen(sessionId) }
         }
 
         // 세션이 작업하는 브랜치(워크트리 자신의 것, 또는 세션 도중 전환한 것). 바뀔 때만 쓴다:
