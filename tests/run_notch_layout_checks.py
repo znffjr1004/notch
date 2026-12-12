@@ -137,6 +137,7 @@ struct FixtureSession { let id: String }
         var showSourceClaudeCode = true
         var showPermissionIndicator = true
         var nowPlayingMiniWhileWorking = true
+        var showClaudeBackgroundShells = true
     }
     struct Tether {
         var activePlaceName: String?

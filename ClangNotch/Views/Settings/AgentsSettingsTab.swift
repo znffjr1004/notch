@@ -59,6 +59,13 @@ struct AgentsSettingsTab: View {
                 Toggle(L("사용", "Enabled"), isOn: claudeEnabled)
                 Toggle(L("할 일 목록 표시 (Current Tasks 카드)", "Show todo list (Current Tasks card)"), isOn: $settings.showTodoList)
                     .disabled(!claudeEnabled.wrappedValue)
+                SettingToggle(L("백그라운드 셸 기다리기", "Wait on background shells"),
+                              L("Claude가 백그라운드에서 돌리는 셸, Monitor가 끝날 때까지 완료를 미루고 날개에 Shell로 표시",
+                                "Done waits for the shells and Monitors Claude runs in the background; the wing shows Shell meanwhile"),
+                              isOn: $settings.showClaudeBackgroundShells)
+                    .disabled(!claudeEnabled.wrappedValue)
+                ShellWaitTimeRow(settings: settings)
+                    .disabled(!claudeEnabled.wrappedValue || !settings.showClaudeBackgroundShells)
                 SettingToggle(L("사용량 한도 추적", "Enable usage quota tracking"),
                               L("Claude Code 로그인 정보로 5시간, 주간 한도 확인. 키체인 확인 창이 한 번 뜰 수 있음",
                                 "Checks the 5-hour and weekly limits with Claude Code's sign-in. Keychain may ask once"),
@@ -268,6 +275,45 @@ private struct CodexAccountStatus: View {
             Text(L("Codex가 이 Mac에 남긴 로그인 확인. 감지 안 되면 Codex에서 로그인", "Checks the sign-in Codex left on this Mac. Sign in with Codex if not detected"))
                 .font(.caption2)
                 .foregroundColor(.secondary.opacity(0.7))
+        }
+    }
+}
+
+/// 셸 기다리는 시간: 끝난 턴이 백그라운드 셸을 얼마나 기다리는지(`ShellWaitTime`). 직접 지정이면 분 입력칸이 나온다.
+private struct ShellWaitTimeRow: View {
+    @ObservedObject var settings: AppSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker(L("셸 기다리는 시간", "Wait on shells"), selection: $settings.shellWaitMode) {
+                Text(L("기본", "Default")).tag(ShellWaitTime.Mode.standard.rawValue)
+                Text(L("직접 지정", "Custom")).tag(ShellWaitTime.Mode.custom.rawValue)
+                Text(L("끝날 때까지", "Until they end")).tag(ShellWaitTime.Mode.untilEnd.rawValue)
+            }
+            if settings.shellWaitMode == ShellWaitTime.Mode.custom.rawValue {
+                LabeledContent(L("기다리는 시간", "Wait")) {
+                    HStack(alignment: .center, spacing: 6) {
+                        let range = ShellWaitTime.minutesRange
+                        TextField("", value: Binding(get: { settings.shellWaitMinutes },
+                                                     set: { settings.shellWaitMinutes = min(range.upperBound, max(range.lowerBound, $0)) }),
+                                  format: .number)
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing)
+                            .monospacedDigit()
+                            .frame(width: 46)
+                        Text(L("분", "min"))
+                            .foregroundColor(.secondary)
+                        Stepper("", value: $settings.shellWaitMinutes, in: range)
+                            .labelsHidden()
+                    }
+                }
+            }
+            Text(L("턴이 끝난 뒤 셸이 도는 동안 날개 표시, 완료 보류. 기본은 출력 없이 10분 또는 총 30분. 끝날 때까지는 상한 없음.",
+                   "After a turn ends, the wing stays and Done waits while its shells run. Default: 10 min without output or 30 min in all. Until they end has no limit."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

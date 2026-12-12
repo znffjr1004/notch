@@ -399,6 +399,7 @@ final class ClaudeCodeManager: ObservableObject {
         }
 
         if let live { markMissedTurnEnds(sessions, live: live) }
+        refreshBackgroundShells()
         refreshSubagents()
         followActiveSession()
     }
@@ -473,8 +474,9 @@ final class ClaudeCodeManager: ObservableObject {
                 let conversation = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
                 if live[conversation].map({ !$0.isIdle }) != true {
                     running = []
-                    // 프로세스가 결국 멈췄다: 보류했던 턴이 끝이었다.
-                    if let held {
+                    // 프로세스가 결국 멈췄다: 보류했던 턴이 끝이었다. 백그라운드 셸을 기다리는 중이면 아니다
+                    // (`shell`은 여기서 idle로 읽힌다).
+                    if let held, sessionStates[sessionId]?.shellWaitSince == nil {
                         heldCompletions[sessionId] = nil
                         lastCompletedTurn = held
                     }
@@ -482,6 +484,100 @@ final class ClaudeCodeManager: ObservableObject {
             }
             guard running != shown else { continue }
             sessionStates[sessionId]?.subagents = running
+            syncStateIfSelected(sessionId)
+            changed = true
+        }
+        if changed { objectWillChange.send() }
+    }
+
+    // MARK: - 백그라운드 셸
+
+    /// 줄 하나에서 셸을 시작하고 끝낸다: 셸을 남긴 Bash·Monitor 결과, TaskStop 결과, 셸을 가리키는 알림.
+    /// 기록 읽기도 목록을 만든다.
+    private func trackBackgroundShells(_ json: [String: Any], sessionId: String, lineDate: Date) {
+        guard AppSettings.shared.showClaudeBackgroundShells, var state = sessionStates[sessionId] else { return }
+        let before = state.backgroundShells
+        if let result = json["toolUseResult"] as? [String: Any],
+           let block = ((json["message"] as? [String: Any])?["content"] as? [[String: Any]])?
+               .first(where: { $0["type"] as? String == "tool_result" }),
+           let toolUseId = block["tool_use_id"] as? String {
+            let tool = state.recentTools.first { $0.id == toolUseId } ?? state.activeTools.first { $0.id == toolUseId }
+            let text = block["content"] as? String
+                ?? (block["content"] as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined(separator: "\n")
+            if let shell = ClaudeBackgroundShells.started(by: result, tool: tool, resultText: text, at: lineDate),
+               !state.backgroundShells.contains(where: { $0.id == shell.id }) {
+                state.backgroundShells.append(shell)
+            }
+            // Claude가 자기 턴에서 껐다: 알릴 것이 없다.
+            if let id = ClaudeBackgroundShells.stopped(by: result) { state.backgroundShells.removeAll { $0.id == id } }
+        }
+        if let text = ClaudeBackgroundShells.notificationText(in: json) {
+            let abandoned = Set(ClaudeBackgroundShells.abandoned(in: text))
+            state.backgroundShells.removeAll { abandoned.contains($0.id) }
+            // 한 블록이 최대 세 번 온다(큐에 넣을 때, 꺼낼 때, 턴의 프롬프트로): 첫 번째만 셸을 찾는다.
+            for notice in ClaudeBackgroundShells.notices(in: text) {
+                guard let index = state.backgroundShells.firstIndex(where: { $0.id == notice.taskId }) else { continue }
+                if notice.status != nil {
+                    state.backgroundShells.remove(at: index)
+                    // Claude가 이것으로 다음 턴을 시작한다: 레지스트리가 그렇다고 말할 틈을 기다림이 준다
+                    // (`refreshBackgroundShells`).
+                    if isLoadingHistoryBySession[sessionId] != true { state.lastUpdateTime = max(state.lastUpdateTime ?? lineDate, lineDate) }
+                } else if notice.event != nil {
+                    state.backgroundShells[index].lastOutput = lineDate
+                }
+            }
+        }
+        guard state.backgroundShells != before else { return }
+        sessionStates[sessionId] = state
+        syncStateIfSelected(sessionId)
+        objectWillChange.send()
+    }
+
+    /// 셸의 마지막 출력과 그것이 붙잡은 기다림, 스캔마다 `refreshSubagents` 앞에서. 아무것도 붙잡지 않으면
+    /// `refreshSubagents`가 보류한 턴을 발표한다. 끝난 프로세스는 셸도 데려간다.
+    private func refreshBackgroundShells() {
+        var live: [String: LiveSessionRecord]?
+        var changed = false
+        let now = Date()
+        for (sessionId, path) in sessionJSONLPaths {
+            guard var state = sessionStates[sessionId],
+                  !state.backgroundShells.isEmpty || state.shellWaitSince != nil else { continue }
+            let before = state
+            if !AppSettings.shared.showClaudeBackgroundShells {
+                state.backgroundShells.removeAll()
+            } else {
+                if live == nil { live = liveSessionRecords() }
+                // 지금은 레지스트리를 읽을 수 없다: 이 세션은 그대로 둔다.
+                guard let live else { continue }
+                let conversation = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+                if live[conversation] == nil,
+                   seenLiveConversationIds.contains(conversation) || state.entrypoint == .terminal {
+                    state.backgroundShells.removeAll()
+                    state.shellWaitSince = nil
+                }
+                for index in state.backgroundShells.indices {
+                    guard let file = state.backgroundShells[index].outputFile,
+                          let modified = (try? FileManager.default.attributesOfItem(atPath: file))?[.modificationDate] as? Date,
+                          modified > (state.backgroundShells[index].lastOutput ?? .distantPast) else { continue }
+                    state.backgroundShells[index].lastOutput = modified
+                }
+            }
+            if let since = state.shellWaitSince {
+                let holding = state.backgroundShells.filter(\.holdsDone)
+                // 마지막 셸이 끝났다: 그 알림이 시작한 Claude의 다음 턴이 Done을 말한다. 보류한 턴까지 발표하면 두 번
+                // 말하게 되므로, 유예 안에 턴이 오지 않았을 때만(또는 그 턴이 텍스트 없이 끝났을 때만) 발표한다.
+                // 턴이 도는 동안에는 놓지 않는다: 앞 기다림의 시계로 재면 이 턴이 새로 띄운 셸까지 놓아, 턴이 끝나자마자
+                // Done이 뜬다(앞 셸이 10분 넘게 돌았거나 직접 지정 시간이 지났을 때). 턴이 끝날 때 `waitOnShells`가 시계를 정한다.
+                let releases = state.turnStartTime == nil && (holding.isEmpty
+                    ? now.timeIntervalSince(state.lastUpdateTime ?? .distantPast) > idleStatusGrace
+                    : ClaudeBackgroundShells.releasesWait(since: since, holding: holding, now: now, limits: ShellWaitTime.limits))
+                if releases {
+                    state.shellWaitSince = nil
+                    for index in state.backgroundShells.indices { state.backgroundShells[index].holdsDone = false }
+                }
+            }
+            guard state != before else { continue }
+            sessionStates[sessionId] = state
             syncStateIfSelected(sessionId)
             changed = true
         }
@@ -1022,6 +1118,12 @@ final class ClaudeCodeManager: ObservableObject {
             } else if sessionState.turnStartTime != nil {
                 sessionState.turnStartTime = lastActivity
             }
+            // 다시 읽은 기다림은 프로세스가 도는 동안만 유효하다: 끝난 프로세스(또는 읽을 수 없는 레지스트리)의
+            // transcript는 끝낼 것 없이 계속 작업 중으로 남긴다.
+            if sessionState.shellWaitSince != nil,
+               liveSessionRecords()?[file.deletingPathExtension().lastPathComponent] == nil {
+                sessionState.shellWaitSince = nil
+            }
             sessionStates[sessionId] = sessionState
 
             // 선택된 세션이면 메인 state에도 동기화한다
@@ -1290,6 +1392,7 @@ final class ClaudeCodeManager: ObservableObject {
             parseMessageForSession(message, sessionId: sessionId, lineDate: lineDate,
                                    isMeta: json["isMeta"] as? Bool == true, injected: Self.isInjected(json))
         }
+        trackBackgroundShells(json, sessionId: sessionId, lineDate: lineDate)
     }
 
     /// 대화 텍스트(사용자 프롬프트 + assistant 응답)를 세션 상태에 담는다. `injected`(Claude Code가 끼워 넣은 줄)는
@@ -1525,12 +1628,18 @@ final class ClaudeCodeManager: ObservableObject {
                 // 보인다) 턴은 버리지 않고 보류하며, `refreshSubagents`가 정리한다.
                 sessionState.subagents = sessionJSONLPaths[sessionId]
                     .map { subagents(inTranscriptAt: $0, waitingOn: sessionState.activeTools) } ?? []
-                if sessionState.subagents.isEmpty {
+                // 백그라운드 셸도 정해진 시간 안에서 같은 식으로 붙잡는다(`refreshBackgroundShells`).
+                let shellsHold = sessionState.waitOnShells(at: Date())
+                if sessionState.subagents.isEmpty, !shellsHold {
                     heldCompletions[sessionId] = nil
                     lastCompletedTurn = turn
                 } else {
                     heldCompletions[sessionId] = turn
                 }
+            } else if stopReason == "end_turn", hasAnswerText, isLoadingHistoryBySession[sessionId] == true {
+                // 재시작 뒤 다시 읽었다: 기다림이 돌아오고 시계는 그 줄부터 잰다(다시 읽은 턴의 Done은 발표하지 않는다.
+                // 다음 턴이 말한다).
+                _ = sessionState.waitOnShells(at: lineDate ?? Date())
             }
         }
 
@@ -1719,6 +1828,8 @@ final class ClaudeCodeManager: ObservableObject {
                 // 우리의 마지막 활동 이후에 들어간 idle 상태만 이를 끝낸다.
                 guard record.isIdle, let changedAt = record.statusChangedAt,
                       changedAt >= lastActivity.addingTimeInterval(-1) else { continue }
+                // 끝난 턴이 백그라운드 셸을 기다리는 동안의 `shell`: 그 기다림은 `refreshBackgroundShells`가 끝낸다.
+                if record.waitsOnShells, state.shellWaitSince != nil { continue }
                 // 메시지에 끝을 표시할 텍스트가 없었더라도 턴은 끝났다.
                 if state.stagedWrapUp != nil {
                     state.showStagedWrapUp()
@@ -1745,7 +1856,11 @@ final class ClaudeCodeManager: ObservableObject {
             // 다음 단계 상자는 idle보다 오래 살고, 종료만 이를 버린다.
             let exited = live[candidate.conversationId] == nil
             state.pendingInputRequests.removeAll { exited || !$0.isWrapUp }
-            if exited { state.stagedWrapUp = nil }
+            if exited {
+                state.stagedWrapUp = nil
+                state.backgroundShells.removeAll()
+                state.shellWaitSince = nil
+            }
             state.isThinking = false
             state.turnStartTime = nil
             state.needsPermission = false
@@ -1764,6 +1879,8 @@ final class ClaudeCodeManager: ObservableObject {
         state.turnStartTime = nil
         state.activeTools.removeAll()
         state.subagents.removeAll()
+        state.backgroundShells.removeAll()
+        state.shellWaitSince = nil
         state.pendingInputRequests.removeAll()
         state.stagedWrapUp = nil
         state.needsPermission = false
@@ -1797,6 +1914,8 @@ final class ClaudeCodeManager: ObservableObject {
         let hostSessionId: String?
         /// 백그라운드 세션(`claude --bg`)의 작업 id. 일반 세션에는 없다.
         let jobId: String?
+        /// 상태가 `shell`: 백그라운드 셸만 도는 동안도 이렇다. 끝난 턴이 셸을 기다리는 중이면 끝으로 읽지 않는다.
+        var waitsOnShells: Bool = false
     }
 
     /// 실행 중인 Claude Code 프로세스가 쥐고 있는 대화 id, Claude Code 자신의 레지스트리
@@ -1836,7 +1955,8 @@ final class ClaudeCodeManager: ObservableObject {
                 statusChangedAt: (record["statusUpdatedAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) },
                 entrypoint: entrypoint == .unknown ? nil : entrypoint,
                 hostSessionId: record["hostSessionId"] as? String,
-                jobId: record["jobId"] as? String
+                jobId: record["jobId"] as? String,
+                waitsOnShells: status == "shell"
             )
         }
         for (conversationId, job) in jobs {

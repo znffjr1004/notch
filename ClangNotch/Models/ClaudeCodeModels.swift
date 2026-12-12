@@ -156,6 +156,26 @@ struct ClaudeSubagent: Identifiable, Equatable {
     var startTime: Date? = nil
 }
 
+/// Claude가 백그라운드에서 돌리는 셸: `run_in_background` Bash(또는 타임아웃으로 넘어간 포그라운드 호출)나 Monitor.
+/// 호출 결과가 시작하고, 그 task id에 status를 담은 `<task-notification>`이 끝낸다(`ClaudeBackgroundShells`).
+struct ClaudeBackgroundShell: Identifiable, Equatable {
+    /// 알림이 가리키는 task id(`b…`).
+    let id: String
+    let isMonitor: Bool
+    let startTime: Date
+    /// Bash 셸의 출력 파일. 수정 시각이 그 셸의 마지막 출력이다.
+    let outputFile: String?
+    /// 마지막으로 출력한 때: Monitor 이벤트 줄의 시각, 또는 출력 파일의 수정 시각.
+    var lastOutput: Date?
+    /// 아직 세션의 끝난 턴을 발표하지 못하게 붙잡고 있는지. 기다림이 다하면 false(`ClaudeBackgroundShells.releasesWait`).
+    var holdsDone = true
+
+    /// 세션이 이 셸을 기다리는 동안 닫힌 날개의 라벨: 시작부터 잰 "Shell" 또는 "Monitor".
+    var asTool: ClaudeToolExecution {
+        ClaudeToolExecution(id: id, toolName: isMonitor ? "Monitor" : "Shell", argument: nil, startTime: startTime)
+    }
+}
+
 // MARK: - 할 일 항목
 
 /// TodoWrite 도구에서 온 Claude Code 할 일 항목
@@ -284,6 +304,11 @@ struct ClaudeCodeState: Equatable {
     /// 세션이 시작해 아직 실행 중인 서브에이전트, 오래된 순. 백그라운드 서브에이전트는
     /// 시작한 턴이 끝난 뒤에도 계속 일한다.
     var subagents: [ClaudeSubagent] = []
+    /// 세션이 시작해 아직 실행 중인 백그라운드 셸, 오래된 순.
+    var backgroundShells: [ClaudeBackgroundShell] = []
+    /// 끝난 턴이 백그라운드 셸을 기다리기 시작한 때. 기다리는 것이 없으면 nil. 그동안 세션은 서브에이전트를
+    /// 기다릴 때처럼 작업 중으로 친다.
+    var shellWaitSince: Date?
 
     /// 최근 대화 메시지 (사용자 프롬프트 + 어시스턴트 텍스트), 오래된 순
     var recentMessages: [ClaudeMessage] = []
@@ -326,9 +351,26 @@ struct ClaudeCodeState: Equatable {
     var hasActiveTools: Bool { !activeTools.isEmpty }
     var currentToolName: String? { activeTools.first?.toolName }
 
-    /// 세션이 적극적으로 처리 중(생각, 도구 실행, 또는 서브에이전트 대기)이면
-    /// true
-    var isActive: Bool { turnStartTime != nil || isThinking || hasActiveTools || !subagents.isEmpty }
+    /// 세션이 적극적으로 처리 중(생각, 도구 실행, 서브에이전트나 백그라운드 셸 대기)이면 true
+    var isActive: Bool {
+        turnStartTime != nil || isThinking || hasActiveTools || !subagents.isEmpty || shellWaitSince != nil
+    }
+
+    /// `now`에 끝나는 턴: 백그라운드 셸이 그 Done을 붙잡는지, `shellWaitSince`를 시작하거나 유지한다. 기다림은 이 셸들을
+    /// 기다린 첫 턴부터 잰다. 그래서 1분마다 Claude를 깨우는 Monitor가 기다림을 늘릴 수 없다. 이미 끝난 셸의 기다림이
+    /// 남아 있으면(그 알림이 시작한 턴이 새 셸을 띄운 경우) 새로 시작한다. 안 그러면 새 셸이 옛 시계를 물려받아 날개가
+    /// 몇 분 일찍 접힌다.
+    mutating func waitOnShells(at now: Date) -> Bool {
+        let holding = backgroundShells.filter(\.holdsDone)
+        if holding.isEmpty {
+            shellWaitSince = nil
+        } else if let since = shellWaitSince, holding.contains(where: { $0.startTime <= since }) {
+            // 같은 기다림이 이어진다.
+        } else {
+            shellWaitSince = now
+        }
+        return !holding.isEmpty
+    }
 }
 
 // MARK: - 저장소, 워크트리, 브랜치

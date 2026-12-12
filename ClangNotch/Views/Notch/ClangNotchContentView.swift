@@ -965,6 +965,10 @@ struct ClangNotchContentView: View {
             ?? visibleClaudeStates.compactMap { $0.activeTools.first }.first
             // 서브에이전트만 기다리는 세션은 그중 하나가 실행하는 것을 보여 준다.
             ?? visibleClaudeStates.compactMap { $0.subagents.compactMap(\.tool).first }.first
+            // 끝난 턴이 백그라운드 셸만 기다리는 세션은 "Shell"/"Monitor"와 그 셸이 돈 시간.
+            ?? (settings.showClaudeBackgroundShells
+                ? visibleClaudeStates.first { $0.shellWaitSince != nil && $0.turnStartTime == nil }?.backgroundShells.first?.asTool
+                : nil)
         // 최근 완료된 Claude 도구(지난 5초 이내).
         // 세션이 아직 활성일 때만 — 활동이 끝나면 notchActive가 false(투명 배경)가 되므로
         // 여기서 윙을 그리면 바탕화면 위에 잔상이 남는다.

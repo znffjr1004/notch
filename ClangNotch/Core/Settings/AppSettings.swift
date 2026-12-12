@@ -119,6 +119,11 @@ public final class AppSettings: ObservableObject {
     // "플랜 표시 (사용량 카드)" Claude Code와 Codex 항목 아래: 각 사용량 카드 제목 옆의
     // 플랜 배지.
     @AppStorage("showClaudePlan") public var showClaudePlan: Bool = true
+    /// Claude가 백그라운드에서 돌리는 셸·Monitor를 추적해 끝날 때까지 Done을 미룬다.
+    @AppStorage("showClaudeBackgroundShells") public var showClaudeBackgroundShells: Bool = true
+    /// 셸 기다리는 시간: `ShellWaitTime.Mode` raw value, 직접 지정의 분.
+    @AppStorage(ShellWaitTime.modeKey) public var shellWaitMode: String = ShellWaitTime.Mode.standard.rawValue
+    @AppStorage(ShellWaitTime.minutesKey) public var shellWaitMinutes: Int = ShellWaitTime.defaultMinutes
     @AppStorage("showCodexPlan") public var showCodexPlan: Bool = true
     // "사용량 한도 표시" Codex 항목 아래: Codex 사용량 카드 (노치와 메뉴 막대 팝오버). 한도는
     // 세션 로그로 들어오고, 이 옵션이 켜져 있는 동안은 5분마다 로컬

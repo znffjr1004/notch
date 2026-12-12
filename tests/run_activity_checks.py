@@ -56,6 +56,7 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String = "Check fail
 }
 func L(_ korean: String, _ english: String) -> String { korean }
 enum DemoMode { static var isActive = false }
+final class AppSettings { static let shared = AppSettings(); var showClaudeBackgroundShells = true }
 struct Selection { let id: String }
 let checksDefaults = UserDefaults(suiteName: "clangnotch-activity-checks")!
 final class ClaudeFixture {
@@ -73,8 +74,9 @@ final class ClaudeFixture {
     var seenLiveConversationIds: Set<String> = []
     let idleStatusGrace: TimeInterval = 10
     let endedSessionGrace: TimeInterval = 30
-    // 레지스트리를 읽을 수 없다: 종료 정리와 서브에이전트 검사는 따라잡기만 하고 아무것도 끝내지 않는다.
-    func liveSessionRecords() -> [String: LiveSessionRecord]? { nil }
+    // 기본은 레지스트리를 읽을 수 없다: 종료 정리와 서브에이전트 검사는 따라잡기만 하고 아무것도 끝내지 않는다.
+    var liveRecords: [String: LiveSessionRecord]? = nil
+    func liveSessionRecords() -> [String: LiveSessionRecord]? { liveRecords }
     var continuedTranscripts: [String: Date] = [:]
     var dismissedInputRequestIDs: Set<String> = []
     var hiddenSessions: [String: Date] = [:]
@@ -116,7 +118,7 @@ swift += claude[start:claude.index('\n    }', start) + len('\n    }')].replace('
 for name in ['sessionTitle', 'latestTitle', 'newestLineTimestamp', 'isInjected']:
     start = claude.index('    private static func ' + name + '(')
     swift += claude[start:claude.index('\n    }', start) + len('\n    }')].replace('private static', 'static', 1) + '\n'
-for name in ['unattachedJob','captureConversation','displayableUserPrompt','appendConversationMessage','latestPrompt','startWatchingSession','conversationId','markMissedTurnEnds','latestTurnEnd','parseMessageForSession','parseJSONLLineForSession','syncStateIfSelected','clearPermissionCheckForSession','handleLocalQuestionHook','handleNotificationHook','handleRemoteHook','loadRecentHistoryForSession','readNewSessionDataForSession','catchUp','catchUpAll','sessionId','clearEndedSessions','refreshSubagents','markAllSessionsIdle','dismissInputRequest','dismissPermission','applyTodoTool','endContinuedSession','hideUntilNextPrompt','followActiveSession']:
+for name in ['unattachedJob','captureConversation','displayableUserPrompt','appendConversationMessage','latestPrompt','startWatchingSession','conversationId','markMissedTurnEnds','latestTurnEnd','parseMessageForSession','parseJSONLLineForSession','syncStateIfSelected','clearPermissionCheckForSession','handleLocalQuestionHook','handleNotificationHook','handleRemoteHook','loadRecentHistoryForSession','readNewSessionDataForSession','catchUp','catchUpAll','sessionId','clearEndedSessions','refreshSubagents','trackBackgroundShells','refreshBackgroundShells','markAllSessionsIdle','dismissInputRequest','dismissPermission','applyTodoTool','endContinuedSession','hideUntilNextPrompt','followActiveSession']:
     swift += method(claude, name) + '\n'
 start = claude.index('    var hasAnySessionActivity: Bool {')
 swift += claude[start:claude.index('\n    }', start) + len('\n    }')] + '\n'
@@ -271,6 +273,228 @@ swift += '''}
         agents.parseMessageForSession(["id":"e2", "role":"assistant", "stop_reason":"end_turn", "content":[["type":"text", "text":"끝"]]], sessionId:"s")
         precondition(agents.lastCompletedTurn != nil && agents.heldCompletions["s"] == nil && !agents.state.isActive,
                      "The turn after the subagents finish says Done")
+        // 백그라운드 셸(업스트림 ac4f8cb·e8d17fa·f5b0a68): 셸이 끝나거나 기다림이 다할 때까지 Done 을 붙잡는다.
+        func shellRecord(changedAt: Date = Date()) -> [String: ClaudeFixture.LiveSessionRecord] {
+            ["test": .init(pid: 1, rawEntrypoint: "cli", terminalPid: 1, isIdle: true, statusChangedAt: changedAt, entrypoint: nil,
+                           hostSessionId: nil, jobId: nil, waitsOnShells: true)]
+        }
+        func startShell(_ f: ClaudeFixture, id: String, toolUse: String = "tb", tool: String = "Bash", result: String? = nil) {
+            f.parseJSONLLineForSession(#"{"type":"assistant","message":{"id":"a-\\#(toolUse)","role":"assistant","content":[{"type":"tool_use","id":"\\#(toolUse)","name":"\\#(tool)","input":{"command":"npm run build","run_in_background":true}}]}}"#, sessionId:"s")
+            let shellResult = result ?? #"{"backgroundTaskId":"\\#(id)","backgroundOutputPath":"/nonexistent-clangnotch/\\#(id).output"}"#
+            f.parseJSONLLineForSession(#"{"type":"user","toolUseResult":\\#(shellResult),"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"\\#(toolUse)","content":"Command running in background"}]}}"#, sessionId:"s")
+        }
+        func endTurn(_ f: ClaudeFixture, _ id: String) {
+            f.parseMessageForSession(["id":id, "role":"assistant", "stop_reason":"end_turn", "content":[["type":"text", "text":"돌려 놨어요"]]], sessionId:"s")
+        }
+        func notify(_ f: ClaudeFixture, _ body: String, shape: String = "queue") {
+            let block = "<task-notification>" + body + "</task-notification>"
+            switch shape {
+            case "attachment": f.parseJSONLLineForSession(#"{"type":"attachment","attachment":{"type":"queued_command","prompt":"\\#(block)"}}"#, sessionId:"s")
+            case "user": f.parseJSONLLineForSession(#"{"type":"user","message":{"role":"user","content":"\\#(block)"}}"#, sessionId:"s")
+            default: f.parseJSONLLineForSession(#"{"type":"queue-operation","operation":"enqueue","content":"\\#(block)"}"#, sessionId:"s")
+            }
+        }
+
+        let shHeld = ClaudeFixture()
+        startShell(shHeld, id: "bx1")
+        precondition(shHeld.state.backgroundShells.map(\\.id) == ["bx1"] && shHeld.state.backgroundShells[0].outputFile == "/nonexistent-clangnotch/bx1.output",
+                     "shells_backgroundedBash_startsShell")
+        endTurn(shHeld, "h1")
+        precondition(shHeld.lastCompletedTurn == nil && shHeld.heldCompletions["s"] != nil && shHeld.state.shellWaitSince != nil && shHeld.state.isActive,
+                     "shells_turnEndsWithShellRunning_holdsDone")
+        notify(shHeld, "<task-id>other</task-id><status>completed</status>")
+        precondition(shHeld.state.backgroundShells.count == 1, "shells_unknownTaskId_noChange")
+        notify(shHeld, "<task-id>bx1</task-id><status>completed</status>")
+        precondition(shHeld.state.backgroundShells.isEmpty, "shells_notificationEnds_shell")
+        notify(shHeld, "<task-id>bx1</task-id><status>completed</status>", shape: "attachment")
+        notify(shHeld, "<task-id>bx1</task-id><status>completed</status>", shape: "user")
+        precondition(shHeld.state.backgroundShells.isEmpty && shHeld.lastCompletedTurn == nil, "shells_sameNotificationThrice_firstOnly")
+        endTurn(shHeld, "h2")
+        precondition(shHeld.lastCompletedTurn != nil && shHeld.heldCompletions["s"] == nil && shHeld.state.shellWaitSince == nil && !shHeld.state.isActive,
+                     "shells_notificationEnds_nextTurnSaysDone")
+
+        let shWatch = ClaudeFixture()
+        startShell(shWatch, id: "m1", toolUse: "tm", tool: "Monitor", result: #"{"taskId":"m1","timeoutMs":1800000,"persistent":false}"#)
+        precondition(shWatch.state.backgroundShells.first?.isMonitor == true && shWatch.state.backgroundShells.first?.lastOutput == nil, "shells_monitor_starts")
+        notify(shWatch, "<task-id>m1</task-id><event>ok 42</event>")
+        precondition(shWatch.state.backgroundShells.count == 1 && shWatch.state.backgroundShells[0].lastOutput != nil, "shells_monitorEvent_isOutputNotEnd")
+        notify(shWatch, "<task-id>m1</task-id><event>[Monitor expired after 30m with 6 events delivered.]</event>")
+        precondition(shWatch.state.backgroundShells.isEmpty, "shells_monitorExpiry_ends")
+
+        let shStopped = ClaudeFixture()
+        startShell(shStopped, id: "bx2")
+        shStopped.parseJSONLLineForSession(#"{"type":"assistant","message":{"id":"a-ts","role":"assistant","content":[{"type":"tool_use","id":"ts","name":"TaskStop","input":{"task_id":"bx2"}}]}}"#, sessionId:"s")
+        shStopped.parseJSONLLineForSession(#"{"type":"user","toolUseResult":{"message":"Successfully stopped task: bx2 (sleep 300)","task_id":"bx2"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"ts","content":"stopped"}]}}"#, sessionId:"s")
+        precondition(shStopped.state.backgroundShells.isEmpty, "shells_taskStop_ends")
+        endTurn(shStopped, "t1")
+        precondition(shStopped.lastCompletedTurn != nil && !shStopped.state.isActive, "shells_taskStop_turnSaysDone")
+
+        let shLeftover = ClaudeFixture()
+        startShell(shLeftover, id: "b1")
+        shLeftover.parseJSONLLineForSession(#"{"type":"user","message":{"role":"user","content":"1 background shell command tasks didn't finish before the previous session ended. Task ids: b1."}}"#, sessionId:"s")
+        precondition(shLeftover.state.backgroundShells.isEmpty, "shells_abandonedByPreviousProcess_end")
+
+        // 조용히 10분: 셸은 남고 붙잡지 않으며 보류한 턴이 발표된다.
+        let shQuiet = ClaudeFixture()
+        startShell(shQuiet, id: "bq")
+        endTurn(shQuiet, "q1")
+        shQuiet.liveRecords = shellRecord()
+        shQuiet.sessionStates["s"]?.shellWaitSince = Date(timeIntervalSinceNow: -601)
+        shQuiet.refreshBackgroundShells()
+        shQuiet.refreshSubagents()
+        precondition(shQuiet.lastCompletedTurn != nil && shQuiet.state.backgroundShells.count == 1 && shQuiet.state.backgroundShells[0].holdsDone == false
+                     && shQuiet.state.shellWaitSince == nil && shQuiet.heldCompletions["s"] == nil, "shells_quietTenMinutes_releasesDone")
+        let shFresh = ClaudeFixture()
+        startShell(shFresh, id: "bf")
+        endTurn(shFresh, "f1")
+        shFresh.liveRecords = shellRecord()
+        shFresh.refreshBackgroundShells()
+        precondition(shFresh.state.shellWaitSince != nil && shFresh.state.backgroundShells[0].holdsDone, "shells_withinLimits_keepsWaiting")
+
+        // 등록 상태 shell 은 idle 로 읽히지만, 셸을 기다리는 동안은 끝이 아니다.
+        let shRegistry = ClaudeFixture()
+        startShell(shRegistry, id: "br")
+        endTurn(shRegistry, "r1")
+        shRegistry.liveRecords = shellRecord()
+        shRegistry.refreshSubagents()
+        precondition(shRegistry.lastCompletedTurn == nil && shRegistry.heldCompletions["s"] != nil, "refreshSubagents_shellStatusWhileWaiting_keepsHeld")
+        let shEnding = ClaudeFixture()
+        startShell(shEnding, id: "be")
+        endTurn(shEnding, "c1")
+        shEnding.sessionStates["s"]?.activeTools = [ClaudeToolExecution(id: "lost", toolName: "Bash", argument: nil, startTime: Date())]
+        shEnding.sessionStates["s"]?.lastUpdateTime = Date(timeIntervalSinceNow: -11)
+        shEnding.liveRecords = shellRecord(changedAt: Date())
+        shEnding.clearEndedSessions()
+        let endingState = shEnding.sessionStates["s"]!
+        precondition(endingState.isActive && endingState.shellWaitSince != nil && endingState.activeTools.count == 1,
+                     "clearEndedSessions_shellStatusWhileWaiting_staysActive")
+
+        // 프로세스가 끝났다(레지스트리는 읽히는데 레코드가 없고, 전에 본 대화): 셸과 기다림이 사라지고 Done.
+        let shExited = ClaudeFixture()
+        startShell(shExited, id: "bx")
+        endTurn(shExited, "x1")
+        shExited.liveRecords = [:]
+        shExited.seenLiveConversationIds.insert("test")
+        shExited.refreshBackgroundShells()
+        shExited.refreshSubagents()
+        precondition(shExited.lastCompletedTurn != nil && shExited.state.backgroundShells.isEmpty && !shExited.state.isActive, "shells_processExited_releases")
+
+        // 설정에서 끔: 추적하지 않고 바로 Done(지금 동작).
+        AppSettings.shared.showClaudeBackgroundShells = false
+        let shOff = ClaudeFixture()
+        startShell(shOff, id: "bo")
+        endTurn(shOff, "o1")
+        precondition(shOff.state.backgroundShells.isEmpty && shOff.lastCompletedTurn != nil && !shOff.state.isActive, "shells_settingOff_doneAtOnce")
+        AppSettings.shared.showClaudeBackgroundShells = true
+
+        // 마지막 셸이 끝났는데 다음 턴이 오지 않으면: 유예(10초) 안에는 붙잡고, 지나면 보류한 턴을 발표한다.
+        let shGrace = ClaudeFixture()
+        startShell(shGrace, id: "bg")
+        endTurn(shGrace, "g1")
+        shGrace.liveRecords = shellRecord()
+        notify(shGrace, "<task-id>bg</task-id><status>completed</status>")
+        shGrace.refreshBackgroundShells()
+        shGrace.refreshSubagents()
+        precondition(shGrace.lastCompletedTurn == nil && shGrace.state.shellWaitSince != nil && shGrace.state.isActive,
+                     "refreshBackgroundShells_lastShellEnded_withinGrace_keepsHeld")
+        shGrace.sessionStates["s"]?.lastUpdateTime = Date(timeIntervalSinceNow: -11)
+        shGrace.refreshBackgroundShells()
+        shGrace.refreshSubagents()
+        precondition(shGrace.lastCompletedTurn != nil && shGrace.state.shellWaitSince == nil && !shGrace.state.isActive,
+                     "refreshBackgroundShells_lastShellEnded_noNextTurn_releasesDone")
+
+        // 추적하는 중에 설정을 끄면 다음 스캔이 셸을 비운다.
+        let shToggle = ClaudeFixture()
+        startShell(shToggle, id: "bt")
+        endTurn(shToggle, "o2")
+        shToggle.liveRecords = shellRecord()
+        AppSettings.shared.showClaudeBackgroundShells = false
+        shToggle.refreshBackgroundShells()
+        AppSettings.shared.showClaudeBackgroundShells = true
+        precondition(shToggle.state.backgroundShells.isEmpty, "refreshBackgroundShells_settingTurnedOffWhileTracking_clearsShells")
+
+        // 출력 파일이 방금 바뀌었으면 조용하지 않다: 600초가 지났어도 계속 기다린다(떠드는 셸은 총 30분까지).
+        let shOutFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".output")
+        try! Data("building\\n".utf8).write(to: shOutFile)
+        defer { try? FileManager.default.removeItem(at: shOutFile) }
+        let shTouched = ClaudeFixture()
+        startShell(shTouched, id: "bm", result: #"{"backgroundTaskId":"bm","backgroundOutputPath":"\\#(shOutFile.path)"}"#)
+        endTurn(shTouched, "m2")
+        shTouched.liveRecords = shellRecord()
+        shTouched.sessionStates["s"]?.shellWaitSince = Date(timeIntervalSinceNow: -601)
+        shTouched.refreshBackgroundShells()
+        precondition(shTouched.state.backgroundShells.first?.lastOutput.map { abs($0.timeIntervalSinceNow) < 60 } == true
+                     && shTouched.state.shellWaitSince != nil, "refreshBackgroundShells_outputFileTouched_updatesLastOutputAndKeepsWaiting")
+
+        // 다른 곳에서 이어졌다(continued-in): 셸과 기다림도 함께 끝난다.
+        let shMoved = ClaudeFixture()
+        startShell(shMoved, id: "bc")
+        endTurn(shMoved, "c2")
+        shMoved.parseJSONLLineForSession(#"{"type":"continued-in","timestamp":"2026-11-10T05:04:17.251Z","sessionId":"s","continuedInSessionId":"n"}"#, sessionId:"s")
+        precondition(shMoved.state.backgroundShells.isEmpty && shMoved.state.shellWaitSince == nil, "endContinuedSession_withShell_clearsShellsAndWait")
+
+        // 같은 결과 줄이 다시 와도 셸은 하나.
+        let shTwice = ClaudeFixture()
+        startShell(shTwice, id: "bd")
+        shTwice.parseJSONLLineForSession(#"{"type":"user","toolUseResult":{"backgroundTaskId":"bd"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tb","content":"again"}]}}"#, sessionId:"s")
+        precondition(shTwice.state.backgroundShells.count == 1, "shells_sameResultLineTwice_addsOnce")
+
+        // 큐에 들어온 완료 알림(message 없는 queue-operation)도 유예를 시작한다: 다음 스캔에 바로 풀리면 Done 이 두 번 뜬다.
+        let shQueued = ClaudeFixture()
+        startShell(shQueued, id: "bq2")
+        endTurn(shQueued, "q2")
+        shQueued.liveRecords = shellRecord()
+        shQueued.sessionStates["s"]?.lastUpdateTime = Date(timeIntervalSinceNow: -60)
+        notify(shQueued, "<task-id>bq2</task-id><status>completed</status>")
+        shQueued.refreshBackgroundShells()
+        shQueued.refreshSubagents()
+        precondition(shQueued.lastCompletedTurn == nil && shQueued.state.shellWaitSince != nil, "refreshBackgroundShells_queuedNotification_startsGrace")
+
+        // 레지스트리를 못 읽은 순간: 전에 본 세션이라도 셸과 기다림을 그대로 둔다.
+        let shBlind = ClaudeFixture()
+        startShell(shBlind, id: "bb")
+        endTurn(shBlind, "b1")
+        shBlind.seenLiveConversationIds.insert("test")
+        shBlind.refreshBackgroundShells()
+        precondition(shBlind.state.backgroundShells.count == 1 && shBlind.state.shellWaitSince != nil, "refreshBackgroundShells_unreadableRegistry_leavesWait")
+
+        // 앞 기다림이 오래됐어도(조용히 10분 넘김) 다음 턴이 새로 띄운 셸은 그 턴이 도는 동안 놓지 않는다: 턴이 끝나면 Done을 붙잡는다.
+        let shTurn = ClaudeFixture()
+        startShell(shTurn, id: "bt1", toolUse: "tt1")
+        endTurn(shTurn, "t1")
+        shTurn.liveRecords = shellRecord()
+        shTurn.sessionStates["s"]?.shellWaitSince = Date(timeIntervalSinceNow: -700)
+        notify(shTurn, "<task-id>bt1</task-id><status>completed</status>", shape: "user")
+        startShell(shTurn, id: "bt2", toolUse: "tt2")
+        shTurn.refreshBackgroundShells()
+        precondition(shTurn.sessionStates["s"]!.backgroundShells.first { $0.id == "bt2" }?.holdsDone == true, "refreshBackgroundShells_turnRunning_newShellStillHolds")
+        endTurn(shTurn, "t2")
+        shTurn.refreshBackgroundShells()
+        shTurn.refreshSubagents()
+        precondition(shTurn.lastCompletedTurn == nil && shTurn.sessionStates["s"]!.shellWaitSince != nil, "shells_newShellAfterLongWait_holdsDone")
+
+        // 기록 읽기(재시작): 기다림이 돌아오되 프로세스가 있을 때만.
+        let shellStamp = ISO8601DateFormatter(); shellStamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let shellFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! FileManager.default.createDirectory(at: shellFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: shellFolder) }
+        let shellHistory = shellFolder.appendingPathComponent("conv.jsonl")
+        let shAt = shellStamp.string(from: Date(timeIntervalSinceNow: -30))
+        let shHistoryLines = [
+            #"{"type":"user","timestamp":"\\#(shAt)","message":{"role":"user","content":"빌드 돌려 줘"}}"#,
+            #"{"type":"assistant","timestamp":"\\#(shAt)","message":{"id":"a-hb","role":"assistant","content":[{"type":"tool_use","id":"hb","name":"Bash","input":{"command":"npm run build"}}]}}"#,
+            #"{"type":"user","timestamp":"\\#(shAt)","toolUseResult":{"backgroundTaskId":"bh"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"hb","content":"running"}]}}"#,
+            #"{"type":"assistant","timestamp":"\\#(shAt)","message":{"id":"hm","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"돌려 놨어요"}]}}"#,
+        ]
+        try! Data((shHistoryLines.joined(separator: "\\n") + "\\n").utf8).write(to: shellHistory)
+        let shRestored = ClaudeFixture()
+        shRestored.liveRecords = ["conv": shellRecord()["test"]!]
+        shRestored.loadRecentHistoryForSession(from: shellHistory, sessionId: "s")
+        precondition(shRestored.state.backgroundShells.map(\\.id) == ["bh"] && shRestored.state.shellWaitSince != nil && shRestored.lastCompletedTurn == nil,
+                     "shells_historyLoad_restoresWait")
+        let shGone = ClaudeFixture()
+        shGone.loadRecentHistoryForSession(from: shellHistory, sessionId: "s")
+        precondition(shGone.state.shellWaitSince == nil, "shells_historyLoadWithoutProcess_noWait")
         // Sent to the background: the transcript closes mid-turn with continued-in.
         let moved = ClaudeFixture()
         moved.parseMessageForSession(["role":"assistant", "content":[["type":"tool_use", "id":"t", "name":"Bash"]]], sessionId:"s")
@@ -979,6 +1203,8 @@ with tempfile.TemporaryDirectory(prefix='clangnotch-activity-checks-') as folder
                     str(root/'ClangNotch/Models/JSONLLineBuffer.swift'),
                     str(root/'ClangNotch/Models/CodexActivityScan.swift'),
                     str(root/'ClangNotch/Core/ClaudeCode/SessionLifecycle.swift'),
+                    str(root/'ClangNotch/Core/ClaudeCode/ClaudeBackgroundShells.swift'),
+                    str(root/'ClangNotch/Core/Settings/ShellWaitTime.swift'),
                     str(root/'ClangNotch/Models/UnseenTurns.swift'),
                     str(root/'ClangNotch/Core/Codex/CodexAppIPC.swift'),
                     str(temp/'Checks.swift'), '-o', str(temp/'checks')], check=True)
