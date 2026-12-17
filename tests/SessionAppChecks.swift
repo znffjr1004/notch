@@ -111,6 +111,75 @@ struct SessionAppChecks {
                      && !FileManager.default.fileExists(atPath: fake.appendingPathComponent("pwned").path),
                      "attachCommand_oddFolder_passedLiterally")
         precondition(attach("x; touch pwned", "/p/batch-server") == nil, "attachCommand_unsafeJob_nil")
+        // TUI herdr: 가짜 herdr 가 받은 인자를 적고 0.9.5 처럼 새 패널을 JSON 으로 답한다. "nows"로 끝나는 폴더는 워크스페이스가
+        // 없는 서버(tab create 실패), "fail"로 끝나는 폴더는 꺼진 서버(둘 다 실패)로 친다.
+        try! Data(##"""
+            #!/bin/sh
+            for a in "$@"; do printf '%s|' "$a"; done >> "$(dirname "$0")/calls"; echo >> "$(dirname "$0")/calls"
+            case "$1 $2 $4" in
+              *fail) exit 1;;
+              "tab create "*nows) echo '{"error":{"code":"workspace_not_found"}}' >&2; exit 1;;
+              "tab create "*) echo '{"id":"cli:tab:create","result":{"root_pane":{"pane_id":"w1:p3","tab_id":"w1:t2"},"tab":{"tab_id":"w1:t2"}}}';;
+              "workspace create "*) echo '{"result":{"root_pane":{"pane_id":"w1:p1"}}}';;
+            esac
+
+            """##.utf8).write(to: fake.appendingPathComponent("herdr"))
+        try! FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.appendingPathComponent("herdr").path)
+        func herdrAttach(_ job: String, _ folder: String) -> (calls: [String], status: Int32)? {
+            try? FileManager.default.removeItem(at: calls)
+            guard let command = SessionAppLauncher.herdrAttachCommand(job: job, folder: folder, path: fake.path + ":/usr/bin:/bin")
+            else { return nil }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: command[0])
+            process.arguments = Array(command.dropFirst())
+            process.standardError = FileHandle.nullDevice
+            try! process.run()
+            process.waitUntilExit()
+            let lines = ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+            return (lines, process.terminationStatus)
+        }
+        let herdrOpened = herdrAttach("6958c411", "/p/batch-server")
+        precondition(herdrOpened?.calls == ["tab|create|--cwd|/p/batch-server|--focus|", "pane|run|w1:p3|claude attach 6958c411|"]
+                     && herdrOpened?.status == 0, "herdrAttachCommand_folder_createsTabThenRuns")
+        precondition(herdrAttach("6958c411", "/p/nows")?.calls == ["tab|create|--cwd|/p/nows|--focus|",
+                                                                   "workspace|create|--cwd|/p/nows|--focus|",
+                                                                   "pane|run|w1:p1|claude attach 6958c411|"],
+                     "herdrAttachCommand_noWorkspace_createsWorkspace")
+        let herdrDown = herdrAttach("6958c411", "/p/fail")
+        precondition(herdrDown?.calls == ["tab|create|--cwd|/p/fail|--focus|", "workspace|create|--cwd|/p/fail|--focus|"]
+                     && herdrDown?.status != 0, "herdrAttachCommand_serverDown_noRun")
+        let herdrOdd = fake.path + "/a b $(touch pwned)"
+        precondition(herdrAttach("6958c411", herdrOdd)?.calls.first == "tab|create|--cwd|\(herdrOdd)|--focus|"
+                     && !FileManager.default.fileExists(atPath: fake.appendingPathComponent("pwned").path),
+                     "herdrAttachCommand_oddFolder_passedLiterally")
+        precondition(herdrAttach("x; touch pwned", "/p/batch-server") == nil, "herdrAttachCommand_unsafeJob_nil")
+        // Herdr.app: 폴더는 JSON 안에서만 이스케이프된다.
+        precondition(SessionAppLauncher.herdrAppAttachCommand(job: "6958c411", folder: #"/p/a "b""#, path: "/x")
+                     == ["/usr/bin/env", "PATH=/x", "herdr-app", "do", "tab.new",
+                         #"{"argv":["claude","attach","6958c411"],"folder":"/p/a \"b\""}"#],
+                     "herdrAppAttachCommand_jsonArgs")
+        precondition(SessionAppLauncher.herdrAppAttachCommand(job: "x; touch pwned", folder: "/p", path: "/x") == nil,
+                     "herdrAppAttachCommand_unsafeJob_nil")
+        // Herdr 안의 세션: TUI 패널은 탭 → 패널을 먼저 보인다(그 뒤는 화면의 herdr 클라이언트 터미널 몫이라 이 Mac 에 따라 다르다).
+        let herdrPane = SessionAppResolver.terminal(environment: [
+            "TERM_PROGRAM=herdr", "HERDR_PANE_ID=w1:p2", "HERDR_TAB_ID=w1:t1", "HERDR_SOCKET_PATH=/s.sock",
+            "HERDR_BIN_PATH=/opt/homebrew/bin/herdr", "__CFBundleIdentifier=com.mitchellh.ghostty"], tty: nil)
+        guard case .commands(let herdrShow)? = herdrPane?.tab else { preconditionFailure("terminal_herdrWithPane_focusesTabAndPane") }
+        let herdrCLI = ["/usr/bin/env", "HERDR_SOCKET_PATH=/s.sock", "/opt/homebrew/bin/herdr"]
+        precondition(Array(herdrShow.prefix(2)) == [herdrCLI + ["tab", "focus", "w1:t1"], herdrCLI + ["agent", "focus", "w1:p2"]]
+                     && herdrPane?.bundleIdentifier != nil, "terminal_herdrWithPane_focusesTabAndPane")
+        let herdrPaneOnly = SessionAppResolver.terminal(environment: ["TERM_PROGRAM=herdr", "HERDR_PANE_ID=w1:p2"], tty: nil)
+        guard case .commands(let paneOnlyShow)? = herdrPaneOnly?.tab else { preconditionFailure("terminal_herdrPaneOnly_agentFocusViaPath") }
+        precondition(paneOnlyShow.first == ["/usr/bin/env", "PATH=" + SessionAppResolver.herdrPath, "herdr", "agent", "focus", "w1:p2"],
+                     "terminal_herdrPaneOnly_agentFocusViaPath")
+        let herdrNoPane = SessionAppResolver.terminal(environment: ["TERM_PROGRAM=herdr", "__CFBundleIdentifier=com.mitchellh.ghostty"], tty: nil)
+        precondition(herdrNoPane?.tab == nil && herdrNoPane?.bundleIdentifier == "com.mitchellh.ghostty",
+                     "terminal_herdrWithoutPane_appOnly")
+        let herdrApp = SessionAppResolver.terminal(environment: ["HC_TERMINAL_ID=t7"], tty: nil)
+        precondition(herdrApp?.bundleIdentifier == "dev.herdr.app"
+                     && herdrApp?.tab == .commands([["/usr/bin/env", "PATH=" + SessionAppResolver.herdrPath, "herdr-app", "do",
+                                                    "pane.focus", "--terminal", "t7"]]),
+                     "terminal_herdrAppTerminal_paneFocus")
         print("PASS: input-host precedence, Desktop vs vscode transport, CLI, editors, unknown-host fallback")
     }
 }

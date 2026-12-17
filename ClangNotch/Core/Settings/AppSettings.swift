@@ -121,6 +121,8 @@ public final class AppSettings: ObservableObject {
     @AppStorage("showClaudePlan") public var showClaudePlan: Bool = true
     /// Claude가 백그라운드에서 돌리는 셸·Monitor를 추적해 끝날 때까지 Done을 미룬다.
     @AppStorage("showClaudeBackgroundShells") public var showClaudeBackgroundShells: Bool = true
+    /// 붙은 터미널이 없는 백그라운드 세션을 열 앱: `BackgroundSessionApp` raw value.
+    @AppStorage("backgroundSessionApp") public var backgroundSessionApp: String = BackgroundSessionApp.orca.rawValue
     /// 셸 기다리는 시간: `ShellWaitTime.Mode` raw value, 직접 지정의 분.
     @AppStorage(ShellWaitTime.modeKey) public var shellWaitMode: String = ShellWaitTime.Mode.standard.rawValue
     @AppStorage(ShellWaitTime.minutesKey) public var shellWaitMinutes: Int = ShellWaitTime.defaultMinutes

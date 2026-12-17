@@ -134,6 +134,19 @@ enum SessionAppDestination: Equatable, Sendable {
     }
 }
 
+/// 붙은 터미널이 없는 백그라운드 세션을 열 앱(설정 › 에이전트 › Claude Code). raw value 가 저장값이다.
+enum BackgroundSessionApp: String, CaseIterable {
+    case orca, herdr, herdrApp
+
+    var label: String {
+        switch self {
+        case .orca: return "Orca"
+        case .herdr: return L("Herdr (터미널)", "Herdr (terminal)")
+        case .herdrApp: return L("Herdr 앱", "Herdr app")
+        }
+    }
+}
+
 @MainActor
 enum SessionAppLauncher {
     /// Claude 데스크톱 앱은 이 주소에서 자기 세션(`local_…`) 하나를 보여 준다. Dock 메뉴의 "Continue" 뒤에 있는 그 세션이다.
@@ -166,12 +179,39 @@ enum SessionAppLauncher {
         debugLog("[SessionApp] No application to open for \(destination.label)")
     }
 
-    /// 백그라운드 세션을 Orca 새 터미널에서 연다(`claude attach`). Orca 가 없거나 작업 id 를 받을 수 없으면 false.
-    static func attach(job: String, folder: String) -> Bool {
-        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.stablyai.orca"),
-              let command = attachCommand(orca: app.appendingPathComponent("Contents/Resources/bin/orca").path,
-                                          job: job, folder: folder) else { return false }
-        run([command])
+    /// 백그라운드 세션을 `app` 의 새 터미널에서 연다(`claude attach`). 그 앱이 없거나(Herdr 는 돌고 있지 않거나) 작업 id 를
+    /// 받을 수 없으면 false.
+    static func attach(job: String, folder: String, in app: BackgroundSessionApp) -> Bool {
+        switch app {
+        case .orca:
+            guard let orca = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.stablyai.orca"),
+                  let command = attachCommand(orca: orca.appendingPathComponent("Contents/Resources/bin/orca").path,
+                                              job: job, folder: folder) else { return false }
+            run([command])
+        case .herdr:
+            // ponytail: 기본 세션만. 이름 붙인 세션(`herdr --session x`)에서 열려면 그 소켓을 고르는 설정이 필요하다
+            guard FileManager.default.fileExists(atPath: SessionAppResolver.herdrSocket),
+                  let command = herdrAttachCommand(job: job, folder: folder) else { return false }
+            Task.detached(priority: .userInitiated) {
+                // 소켓만 남고 서버가 없으면 실패한다: 그때는 여느 터미널 세션처럼 터미널 앱만 앞으로.
+                let client = succeeds(command) ? SessionAppResolver.herdrClientTerminal() : nil
+                await MainActor.run {
+                    if client == nil { debugLog("[SessionApp] Herdr did not open job \(job) or has no client on screen") }
+                    open(.terminal, in: client)
+                }
+            }
+        case .herdrApp:
+            // `herdr-app do` 는 열린 창에만 닿는다.
+            guard !NSRunningApplication.runningApplications(withBundleIdentifier: SessionAppResolver.herdrAppBundle).isEmpty,
+                  let command = herdrAppAttachCommand(job: job, folder: folder) else { return false }
+            Task.detached(priority: .userInitiated) {
+                let opened = succeeds(command)
+                await MainActor.run {
+                    if !opened { debugLog("[SessionApp] Herdr app did not open job \(job)") }
+                    _ = activate(SessionAppResolver.herdrAppBundle)
+                }
+            }
+        }
         return true
     }
 
@@ -183,6 +223,29 @@ enum SessionAppLauncher {
                 #""$0" terminal create --worktree "path:$1" --command "claude attach $2" --focus || "#
                     + #""$0" terminal create --worktree active --command "claude attach $2" --focus"#,
                 orca, folder, job]
+    }
+
+    /// TUI herdr 의 지금 워크스페이스에 세션 폴더에서 새 탭을 띄우고 거기서 `claude attach`. 막 뜬 서버에는 워크스페이스가
+    /// 없어 `tab create` 가 실패한다(`workspace_not_found`): 그때는 워크스페이스를 만든다. 둘 다 새 패널을
+    /// `.result.root_pane.pane_id` 로 준다(0.9.5). 폴더와 작업 id 는 셸에 인자로만 넘긴다.
+    nonisolated static func herdrAttachCommand(job: String, folder: String,
+                                               path: String = SessionAppResolver.herdrPath) -> [String]? {
+        guard SessionTermination.isJobId(job) else { return nil }
+        return ["/usr/bin/env", "PATH=" + path, "/bin/sh", "-c",
+                #"out=$(herdr tab create --cwd "$1" --focus || herdr workspace create --cwd "$1" --focus) && "#
+                    + #"pane=$(printf %s "$out" | /usr/bin/plutil -extract result.root_pane.pane_id raw -o - -) && "#
+                    + #"herdr pane run "$pane" "claude attach $2""#,
+                "herdr", folder, job]
+    }
+
+    /// Herdr.app 의 지금 스페이스에 새 탭: 앱이 바로 보여 주고, macOS 에서는 로그인 프로필을 읽은 셸로 argv 를 띄운다.
+    nonisolated static func herdrAppAttachCommand(job: String, folder: String,
+                                                  path: String = SessionAppResolver.herdrPath) -> [String]? {
+        guard SessionTermination.isJobId(job),
+              let data = try? JSONSerialization.data(withJSONObject: ["argv": ["claude", "attach", job], "folder": folder],
+                                                     options: [.sortedKeys, .withoutEscapingSlashes]),
+              let arguments = String(data: data, encoding: .utf8) else { return nil }
+        return ["/usr/bin/env", "PATH=" + path, "herdr-app", "do", "tab.new", arguments]
     }
 
     private static func activate(_ identifier: String, launching: Bool = true) -> Bool {
@@ -231,20 +294,25 @@ enum SessionAppLauncher {
     /// 나왔고, 탭만 못 찾은 것이다.
     static func run(_ commands: [[String]]) {
         Task.detached(priority: .userInitiated) {
-            for command in commands {
-                guard let executable = command.first else { continue }
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: executable)
-                process.arguments = Array(command.dropFirst())
-                process.standardOutput = FileHandle.nullDevice
-                process.standardError = FileHandle.nullDevice
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-                } catch {
-                    debugLog("[SessionApp] Could not run \(executable): \(error.localizedDescription)")
-                }
-            }
+            for command in commands { _ = succeeds(command) }
+        }
+    }
+
+    /// 명령 하나를 끝날 때까지 돌린다. 0 으로 끝났으면 true. 메인 스레드에서 부르지 않는다.
+    nonisolated private static func succeeds(_ command: [String]) -> Bool {
+        guard let executable = command.first else { return false }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = Array(command.dropFirst())
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        } catch {
+            debugLog("[SessionApp] Could not run \(executable): \(error.localizedDescription)")
+            return false
         }
     }
 }

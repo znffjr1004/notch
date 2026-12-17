@@ -93,7 +93,57 @@ enum SessionAppResolver {
     /// 프로세스의 환경과 tty 를 읽은 뒤의 `terminal(pid:)`.
     static func terminal(environment: [String], tty: String?) -> TerminalLocation? {
         let traces = Traces(environment: environment, tty: tty)
-        return tmuxLocation(traces) ?? location(traces)
+        return tmuxLocation(traces) ?? herdrLocation(traces) ?? location(traces)
+    }
+
+    /// Herdr 데스크톱 앱(Herdr.app)의 번들.
+    static let herdrAppBundle = "dev.herdr.app"
+    /// TUI herdr 의 기본 세션 소켓. 서버가 돌면 있다(꺼지면서 남을 수도 있다).
+    static let herdrSocket = FileManager.default.homeDirectoryForCurrentUser.path + "/.config/herdr/herdr.sock"
+    /// `herdr`·`herdr-app` 을 찾을 PATH. GUI 앱의 PATH 에는 install.sh(`~/.local/bin`)와 Homebrew 의 위치가 없다.
+    static let herdrPath = FileManager.default.homeDirectoryForCurrentUser.path
+        + "/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+
+    /// Herdr 안의 프로세스. TUI herdr 패널은 탭·패널 id, 서버 소켓, 자기 실행 파일을 남긴다(0.9.5 에서 확인, 2026-12-17).
+    /// `__CFBundleIdentifier` 는 서버를 띄운 터미널의 것이라, 지금 클라이언트가 도는 터미널을 쓴다(tmux 와 같다).
+    /// `tab focus` 는 워크스페이스도 바꾸고, `agent focus` 는 탭 안의 그 패널로 간다(claude 를 에이전트로 알아봤을 때).
+    /// Herdr.app 의 터미널은 herdr-core 가 돌리고 `HC_TERMINAL_ID` 만 남긴다: 앱이 그 터미널을 보여 주는 패널로 간다.
+    /// 앱 쪽은 `herdr-app commands`(0.1.21)만 보고 작성했고 실행해 보지 못했다(2026-12-17).
+    private static func herdrLocation(_ traces: Traces) -> TerminalLocation? {
+        if traces["TERM_PROGRAM"] == "herdr", let pane = traces["HERDR_PANE_ID"] {
+            var herdr = ["/usr/bin/env"] + (traces["HERDR_SOCKET_PATH"].map { ["HERDR_SOCKET_PATH=" + $0] } ?? [])
+            herdr += traces["HERDR_BIN_PATH"].map { [$0] } ?? ["PATH=" + herdrPath, "herdr"]
+            let show = (traces["HERDR_TAB_ID"].map { [herdr + ["tab", "focus", $0]] } ?? []) + [herdr + ["agent", "focus", pane]]
+            var location = herdrClientTerminal() ?? TerminalLocation(bundleIdentifier: traces["__CFBundleIdentifier"])
+            location.tab = showing(show, before: location.tab)
+            return location
+        }
+        if let terminal = traces["HC_TERMINAL_ID"] {
+            return TerminalLocation(bundleIdentifier: herdrAppBundle, tab: .commands([
+                ["/usr/bin/env", "PATH=" + herdrPath, "herdr-app", "do", "pane.focus", "--terminal", terminal]
+            ]))
+        }
+        return nil
+    }
+
+    /// TUI herdr 를 화면에 띄운 터미널. 데몬 서버는 tty 가 없다. 클라이언트의 환경은 `location(_:)` 으로만 읽어 다시
+    /// Herdr 나 tmux 로 돌아오지 않는다.
+    /// ponytail: 클라이언트가 여럿이면 가장 늦게 시작한 것, 세션도 가리지 않는다. 틀리면 서버별 클라이언트 목록 API 로
+    static func herdrClientTerminal() -> TerminalLocation? {
+        let clients = output("/usr/bin/pgrep", ["-x", "herdr"]).split(whereSeparator: \.isNewline)
+            .compactMap { pid_t($0) }.filter { tty(pid: $0) != nil }
+        guard let client = clients.max(by: { (startDate(pid: $0) ?? .distantPast) < (startDate(pid: $1) ?? .distantPast) }),
+              let environment = processArguments(pid: client)?.environment else { return nil }
+        return location(Traces(environment: environment, tty: tty(pid: client)))
+    }
+
+    /// 멀티플렉서(tmux, herdr)가 자기 탭·패널을 먼저 보이고, 그다음 그것을 띄운 터미널이 자기 탭을 보인다.
+    private static func showing(_ show: [[String]], before tab: TerminalLocation.Tab?) -> TerminalLocation.Tab {
+        switch tab {
+        case .commands(let commands): return .commands(show + commands)
+        case .url(let url): return .commands(show + [["/usr/bin/open", url.absoluteString]])
+        case nil: return .commands(show)
+        }
     }
 
     /// 셸에 설정하는 값으로 구분한, 탭이나 패널 하나를 보여 줄 수 있는 모든 터미널. 그 밖의 터미널은 앱으로만 앞으로
@@ -184,12 +234,7 @@ enum SessionAppResolver {
               let client = ask(["list-clients", "-t", session, "-F", "#{client_pid}"])
                 .split(whereSeparator: \.isNewline).first.flatMap({ pid_t($0) }),
               var location = terminal(pid: client) else { return TerminalLocation() }
-        let show = [server + ["select-window", "-t", pane], server + ["select-pane", "-t", pane]]
-        switch location.tab {
-        case .commands(let commands): location.tab = .commands(show + commands)
-        case .url(let url): location.tab = .commands(show + [["/usr/bin/open", url.absoluteString]])
-        case nil: location.tab = .commands(show)
-        }
+        location.tab = showing([server + ["select-window", "-t", pane], server + ["select-pane", "-t", pane]], before: location.tab)
         return location
     }
 

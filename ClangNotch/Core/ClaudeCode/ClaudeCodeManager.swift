@@ -643,9 +643,11 @@ final class ClaudeCodeManager: ObservableObject {
         let editor = live.flatMap { editorsByPid[$0.terminalPid] }
         if var destination = SessionAppDestination.claude(entrypoint: entrypoint, ideName: targetSession.ideName,
                                                           editor: editor) {
-            // 붙은 터미널이 없는 백그라운드 세션: 갈 탭이 없으니 Orca 새 터미널에서 붙는다. 정지한 세션도 attach 가 되살린다.
+            // 붙은 터미널이 없는 백그라운드 세션: 갈 탭이 없으니 설정에서 고른 앱(Orca, Herdr)의 새 터미널에서 붙는다.
+            // 정지한 세션도 attach 가 되살린다.
             if destination == .terminal, let job = conversation.flatMap({ unattachedJob($0, live: live) }),
-               SessionAppLauncher.attach(job: job, folder: targetSession.workspacePath ?? "") { return }
+               SessionAppLauncher.attach(job: job, folder: targetSession.workspacePath ?? "",
+                                         in: BackgroundSessionApp(rawValue: AppSettings.shared.backgroundSessionApp) ?? .orca) { return }
             let terminalPid = destination == .terminal ? live?.terminalPid : nil
             var link: URL?
             // 데스크톱 앱의 세션: 그 프로세스가 시작될 때의 id, 없으면 그 store. store는 어떤 프로세스도 더는

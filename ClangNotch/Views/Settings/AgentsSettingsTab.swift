@@ -64,6 +64,11 @@ struct AgentsSettingsTab: View {
                 Toggle(L("사용", "Enabled"), isOn: claudeEnabled)
                 Toggle(L("할 일 목록 표시 (Current Tasks 카드)", "Show todo list (Current Tasks card)"), isOn: $settings.showTodoList)
                     .disabled(!claudeEnabled.wrappedValue)
+                // 터미널이 붙지 않은 백그라운드 세션(`claude --bg`)을 클릭하면 이 앱의 새 탭에서 `claude attach`.
+                Picker(L("백그라운드 세션 열 곳", "Open background sessions in"), selection: $settings.backgroundSessionApp) {
+                    ForEach(BackgroundSessionApp.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                }
+                .disabled(!claudeEnabled.wrappedValue)
                 SettingToggle(L("백그라운드 셸 기다리기", "Wait on background shells"),
                               L("Claude가 백그라운드에서 돌리는 셸, Monitor가 끝날 때까지 완료를 미루고 날개에 Shell로 표시",
                                 "Done waits for the shells and Monitors Claude runs in the background; the wing shows Shell meanwhile"),
