@@ -941,7 +941,7 @@ final class ClaudeCodeManager: ObservableObject {
         }
     }
 
-    /// 숨김: "다음 명령까지 숨기기"로 뺀 세션, 그리고 헤드리스 실행(`claude -p`·Agent SDK, 줄의 entrypoint 가 `sdk-*`).
+    /// 숨김: "다음 명령까지 숨기기"로 뺀 세션, 그리고 헤드리스 실행(`claude -p`·Agent SDK, 줄의 entrypoint 가 `sdk-*`, Orca 봇 자동 실행 — `ClaudeEntrypoint(raw:cwd:)`).
     /// 헤드리스 실행은 돌아갈 터미널이 없고, 스크립트·도구가 수십 개씩 띄워 목록과 완료 알림을 덮었다(사용자, 2026-12-12).
     /// 질문·권한은 숨긴 세션도 여전히 날개를 켠다(`hasAnySessionActivity`).
     /// ponytail: SDK 로 직접 만든 에이전트를 노치에서 보고 싶어지면 설정 스위치로 승격한다.
@@ -1354,7 +1354,7 @@ final class ClaudeCodeManager: ObservableObject {
         }
 
         if let entrypoint = json["entrypoint"] as? String, var sessionState = sessionStates[sessionId] {
-            sessionState.entrypoint = ClaudeEntrypoint(raw: entrypoint)
+            sessionState.entrypoint = ClaudeEntrypoint(raw: entrypoint, cwd: json["cwd"] as? String)
             sessionStates[sessionId] = sessionState
             syncStateIfSelected(sessionId)
             // 줄을 읽기 전에 끝났거나 이전 실행이 남긴 헤드리스 실행의 확인 안 한 턴은 지운다(숨어서 확인할 수 없다).

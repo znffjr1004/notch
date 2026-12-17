@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""헤드리스 Claude 실행(`claude -p`·Agent SDK: 줄의 entrypoint 가 sdk-cli·sdk-ts)은 노치에서 숨는다.
+"""헤드리스 Claude 실행(`claude -p`·Agent SDK: 줄의 entrypoint 가 sdk-cli·sdk-ts, Orca 봇: entrypoint "orca" + 봇 폴더)은 노치에서 숨는다.
 
 `ClaudeCodeManager.isHidden` 과 `ClaudeEntrypoint` 를 원문에서 잘라 컴파일한다. 숨김은 목록(`ClaudeSessionListView`),
 날개의 작업 표시, 완료 알림(`handleCompletedTurn` 앞의 가드)이 모두 같은 `isHidden` 으로 거른다.
@@ -36,6 +36,8 @@ for name, text, needle in [
     ("a headless run's missed turn end isn't marked unseen", manager, "                  sessionStates[session.id]?.entrypoint != .sdk,\n"),
     ("a headless run's old unseen mark is cleared once its lines are read",
      manager, "if sessionState.entrypoint == .sdk, unseenTurns.contains(sessionId) { unseenTurns.seen(sessionId) }"),
+    ("an Orca bot run is told apart by the folder it runs in",
+     manager, "sessionState.entrypoint = ClaudeEntrypoint(raw: entrypoint, cwd: json[\"cwd\"] as? String)"),
 ]:
     if needle not in text:
         fail(name)
@@ -61,13 +63,17 @@ m.sessionStates = ["term": State(entrypoint: ClaudeEntrypoint(raw: "cli")),
                    "ts": State(entrypoint: ClaudeEntrypoint(raw: "sdk-ts")),
                    "desk": State(entrypoint: ClaudeEntrypoint(raw: "claude-desktop")),
                    "vs": State(entrypoint: ClaudeEntrypoint(raw: "claude-vscode")),
-                   "orca": State(entrypoint: ClaudeEntrypoint(raw: "orca")),
+                   "orca": State(entrypoint: ClaudeEntrypoint(raw: "orca", cwd: "/Users/me/orca/workspaces/notch/notch")),
+                   "bot": State(entrypoint: ClaudeEntrypoint(raw: "orca", cwd: "/Users/me/.orca/bots/planner")),
+                   "cliInBots": State(entrypoint: ClaudeEntrypoint(raw: "cli", cwd: "/Users/me/.orca/bots/planner")),
                    "new": State()]
 expect(!m.isHidden("term"), "a terminal session shows")
 expect(m.isHidden("print"), "a claude -p run hides")
 expect(m.isHidden("ts"), "an Agent SDK run hides")
 expect(!m.isHidden("desk") && !m.isHidden("vs"), "desktop and editor sessions show")
 expect(!m.isHidden("orca"), "an Orca terminal session shows")
+expect(m.isHidden("bot"), "an Orca bot's own run (Look around) hides")
+expect(!m.isHidden("cliInBots"), "a terminal session opened in a bot folder shows")
 expect(!m.isHidden("new") && !m.isHidden("unseen"), "a session whose lines aren't read yet shows")
 m.hiddenSessions["term"] = Date()
 expect(m.isHidden("term"), "hide-until-next-prompt still hides")
@@ -86,4 +92,4 @@ with tempfile.TemporaryDirectory() as folder:
     if result.returncode != 0 or result.stdout.strip() != "ok":
         print((result.stdout + result.stderr).strip())
         sys.exit(1)
-print("PASS: headless sessions hide (claude -p, Agent SDK)")
+print("PASS: headless sessions hide (claude -p, Agent SDK, Orca bots)")

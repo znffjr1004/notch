@@ -203,9 +203,15 @@ enum ClaudeEntrypoint: Equatable {
     case terminal   // "cli"
     case desktop    // "claude-desktop"
     case vscode     // "claude-vscode"
-    case sdk        // "sdk-ts", "sdk-cli"
+    case sdk        // "sdk-ts", "sdk-cli", Orca 봇 자동 실행
     case ssh        // 원격 서버 세션 (JSONL에서는 읽지 않음)
     case unknown
+
+    /// Orca 봇의 자동 실행("Look around" 등)은 entrypoint 가 사람이 쓰는 Orca 터미널과 같은 "orca"라
+    /// 봇 폴더(`~/.orca/bots/<봇>`)에서 도는지로 가려 헤드리스 실행으로 친다.
+    init(raw: String, cwd: String?) {
+        if raw == "orca", cwd?.contains("/.orca/bots/") == true { self = .sdk } else { self.init(raw: raw) }
+    }
 
     init(raw: String) {
         switch raw {
