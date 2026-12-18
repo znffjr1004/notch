@@ -111,6 +111,29 @@ struct SessionAppChecks {
                      && !FileManager.default.fileExists(atPath: fake.appendingPathComponent("pwned").path),
                      "attachCommand_oddFolder_passedLiterally")
         precondition(attach("x; touch pwned", "/p/batch-server") == nil, "attachCommand_unsafeJob_nil")
+        // 이미 붙은 터미널 찾기: 인자에 `attach <작업 id>` 가 이어져 있는 프로세스만(Orca 는 뒤에 인자를 더 붙인다). 그 명령을 띄운 셸이나 다른 작업은 아니다.
+        precondition(SessionAppResolver.isAttach(["claude", "attach", "6958c411"], job: "6958c411")
+                     && SessionAppResolver.isAttach(["node", "/x/cli.js", "attach", "6958c411"], job: "6958c411")
+                     && SessionAppResolver.isAttach(["claude", "attach", "6958c411", "--plugin-dir", "/o r/ca"], job: "6958c411"),
+                     "isAttach_attachCommand_true")
+        precondition(!SessionAppResolver.isAttach(["claude", "attach", "bd193944"], job: "6958c411")
+                     && !SessionAppResolver.isAttach(["/bin/sh", "-c", "claude attach 6958c411"], job: "6958c411")
+                     && !SessionAppResolver.isAttach(["claude", "logs", "6958c411"], job: "6958c411")
+                     && !SessionAppResolver.isAttach(["claude", "attach", "--help", "6958c411"], job: "6958c411")
+                     && !SessionAppResolver.isAttach([], job: "6958c411"), "isAttach_otherCommands_false")
+        // 실제 프로세스로: `script` 가 준 터미널에서 도는 셸의 인자에 `attach <id>` 가 있다.
+        let attachedJob = "check-\(UUID().uuidString)"
+        let held = Process()
+        held.executableURL = URL(fileURLWithPath: "/usr/bin/script")
+        held.arguments = ["-q", "/dev/null", "/bin/sh", "-c", "sleep 20; :", "attach", attachedJob]
+        held.standardInput = FileHandle.nullDevice
+        held.standardOutput = FileHandle.nullDevice
+        try! held.run()
+        let deadline = Date().addingTimeInterval(5)
+        while SessionAppResolver.attachedProcess(job: attachedJob) == nil, Date() < deadline { usleep(50_000) }
+        precondition(SessionAppResolver.attachedProcess(job: attachedJob) != nil, "attachedProcess_running_found")
+        precondition(SessionAppResolver.attachedProcess(job: attachedJob + "x") == nil, "attachedProcess_otherJob_nil")
+        held.terminate()
         // TUI herdr: 가짜 herdr 가 받은 인자를 적고 0.9.5 처럼 새 패널을 JSON 으로 답한다. "nows"로 끝나는 폴더는 워크스페이스가
         // 없는 서버(tab create 실패), "fail"로 끝나는 폴더는 꺼진 서버(둘 다 실패)로 친다.
         try! Data(##"""

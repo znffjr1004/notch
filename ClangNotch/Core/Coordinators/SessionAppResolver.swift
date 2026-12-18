@@ -238,6 +238,18 @@ enum SessionAppResolver {
         return location
     }
 
+    /// 백그라운드 작업에 `claude attach <작업 id>` 로 붙어 있는 터미널 프로세스. attach 는 세션 레지스트리에 아무것도 남기지
+    /// 않아(Claude Code 2.1.352, 2026-12-18) argv 로 찾는다.
+    static func attachedProcess(job: String) -> pid_t? {
+        processIDs().first { isInTerminal($0) && isAttach(processArguments(pid: $0)?.arguments ?? [], job: job) }
+    }
+
+    /// 실행 파일 이름은 설치 방식마다 다르고(`claude`, `claude.exe`, 버전 번호) Orca 는 뒤에 `--plugin-dir …` 를 붙이므로,
+    /// `attach` 바로 다음이 작업 id 인지만 본다.
+    static func isAttach(_ arguments: [String], job: String) -> Bool {
+        zip(arguments.dropFirst(), arguments.dropFirst(2)).contains { $0 == "attach" && $1 == job }
+    }
+
     /// Codex 세션의 터미널. 터미널이 열지 않았으면 nil. 롤아웃의 쓰기 주체가 터미널에서 실행되면 정확하다. 요즘 Codex CLI 는
     /// 모든 롤아웃을 쓰는 공유 `codex app-server` 에 붙으므로, 세션을 인자로 지목한 클라이언트(`resume <id>`), 없으면
     /// 세션의 서버 연결을 연 클라이언트(`codexConnectionDate`), 그것도 없으면 세션 폴더에 있는 유일한 클라이언트를 쓴다.
@@ -372,11 +384,14 @@ enum SessionAppResolver {
         return withUnsafeBytes(of: &info.pvi_cdir.vip_path) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
     }
 
-    private static func processIDs(named name: String) -> [pid_t] {
+    private static func processIDs() -> [pid_t] {
         var pids = [pid_t](repeating: 0, count: 4096)
         let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
-        guard count > 0 else { return [] }
-        return pids.prefix(min(count, pids.count)).filter { pid in
+        return count > 0 ? Array(pids.prefix(min(count, pids.count))) : []
+    }
+
+    private static func processIDs(named name: String) -> [pid_t] {
+        processIDs().filter { pid in
             var buffer = [CChar](repeating: 0, count: 64)
             return proc_name(pid, &buffer, UInt32(buffer.count)) > 0 && String(cString: buffer) == name
         }

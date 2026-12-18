@@ -169,6 +169,9 @@ final class ClaudeCodeManager: ObservableObject {
     @Published private(set) var unseenTurns = UnseenTurns(key: "claudeUnseenTurns")
     /// 마지막으로 읽은 레지스트리. 레코드가 다시 쓰이는 도중에 걸린 스캔을 위한 것이다.
     private var lastLiveRecords: [String: LiveSessionRecord]?
+    /// 새 탭을 막 띄운 백그라운드 작업. attach 프로세스가 뜨기 전에 다시 클릭해도 탭을 하나 더 열지 않는다.
+    private var openingJobs: Set<String> = []
+
     /// CLI 세션 프로세스(`terminalPid`)별 터미널. tmux 조회는 프로세스를 띄우므로 메인 스레드 밖에서 찾는다: 스캔은 새 프로세스마다
     /// 한 번, 클릭은 매번(그 결과로 갱신한다).
     private var terminalsByPid: [Int: TerminalLocation] = [:]
@@ -643,11 +646,7 @@ final class ClaudeCodeManager: ObservableObject {
         let editor = live.flatMap { editorsByPid[$0.terminalPid] }
         if var destination = SessionAppDestination.claude(entrypoint: entrypoint, ideName: targetSession.ideName,
                                                           editor: editor) {
-            // 붙은 터미널이 없는 백그라운드 세션: 갈 탭이 없으니 설정에서 고른 앱(Orca, Herdr)의 새 터미널에서 붙는다.
-            // 정지한 세션도 attach 가 되살린다.
-            if destination == .terminal, let job = conversation.flatMap({ unattachedJob($0, live: live) }),
-               SessionAppLauncher.attach(job: job, folder: targetSession.workspacePath ?? "",
-                                         in: BackgroundSessionApp(rawValue: AppSettings.shared.backgroundSessionApp) ?? .orca) { return }
+            let job = destination == .terminal ? conversation.flatMap { unattachedJob($0, live: live) } : nil
             let terminalPid = destination == .terminal ? live?.terminalPid : nil
             var link: URL?
             // 데스크톱 앱의 세션: 그 프로세스가 시작될 때의 id, 없으면 그 store. store는 어떤 프로세스도 더는
@@ -658,6 +657,7 @@ final class ClaudeCodeManager: ObservableObject {
                 if link != nil { destination = .claude }
             }
             Task { [destination, link] in
+                if let job, await openBackgroundJob(job, folder: targetSession.workspacePath ?? "") { return }
                 var terminal: TerminalLocation?
                 // 클릭할 때는 늘 새로 찾는다: tmux를 다른 터미널에서 다시 붙였을 수 있다. 메인 스레드는 막지 않는다.
                 if let terminalPid {
@@ -672,6 +672,30 @@ final class ClaudeCodeManager: ObservableObject {
         if let app = NSRunningApplication(processIdentifier: pid_t(targetSession.pid)) {
             app.activate(options: [.activateIgnoringOtherApps])
         }
+    }
+
+    /// 백그라운드 세션을 보인다: `claude attach` 로 이미 붙은 터미널이 있으면 그 탭, 없으면 설정에서 고른 앱(Orca, Herdr)의 새
+    /// 터미널에서 붙는다. 정지한 세션도 attach 가 되살린다. 열 앱이 없으면 false.
+    private func openBackgroundJob(_ job: String, folder: String) async -> Bool {
+        guard openingJobs.insert(job).inserted else { return true }
+        let attached = await Task.detached(priority: .userInitiated) {
+            SessionAppResolver.attachedProcess(job: job).map { SessionAppResolver.terminal(pid: $0) ?? TerminalLocation() }
+        }.value
+        if let attached {
+            openingJobs.remove(job)
+            SessionAppLauncher.open(.terminal, in: attached)
+            return true
+        }
+        let app = BackgroundSessionApp(rawValue: AppSettings.shared.backgroundSessionApp) ?? .orca
+        guard SessionAppLauncher.attach(job: job, folder: folder, in: app) else {
+            openingJobs.remove(job)
+            return false
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            openingJobs.remove(job)
+        }
+        return true
     }
 
     /// CLI 세션의 프로세스가 도는 터미널. 그 프로세스가 끝났거나 아직 찾는 중이면 nil.
