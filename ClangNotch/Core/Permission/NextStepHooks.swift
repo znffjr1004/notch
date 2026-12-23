@@ -12,7 +12,7 @@ enum NextStepHooks {
     /// 답할 것이 없거나 ClangNotch가 실행 중이 아니면 curl은 아무것도 출력하지 않고 훅은
     /// 조용히 끝난다.
     static func command(port: UInt16, maxTime: Int) -> String {
-        "out=$(curl -s --connect-timeout 0.2 --max-time \(maxTime) -X POST http://127.0.0.1:\(port)/next-step-hook -H 'Content-Type: application/json' --data-binary @- 2>/dev/null); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\" >&2; exit 2; fi \(marker)"
+        "out=$(curl -sf --connect-timeout 0.2 --max-time \(maxTime) -X POST http://127.0.0.1:\(port)/next-step-hook -H 'Content-Type: application/json' --data-binary @- 2>/dev/null); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\" >&2; exit 2; fi \(marker)"
     }
 
     /// 훅을 추가하거나, `enabled`가 false면 뺀다. 파일의 나머지는

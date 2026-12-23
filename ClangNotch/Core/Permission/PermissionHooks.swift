@@ -11,7 +11,7 @@ enum PermissionHooks {
     /// 대기보다 길다: 35초는 Codex의 30초 권한 대기에 맞고, Claude는 질문이
     /// 자체 선택기가 함께 뜬 채 몇 분씩 열려 있을 수 있어 600초를 받는다.
     static func command(port: UInt16, maxTime: Int) -> String {
-        "curl -s --connect-timeout 0.2 --max-time \(maxTime) -X POST http://127.0.0.1:\(port)/permission-hook -H 'Content-Type: application/json' --data-binary @- 2>/dev/null || true \(marker)"
+        "curl -sf --connect-timeout 0.2 --max-time \(maxTime) -X POST http://127.0.0.1:\(port)/permission-hook -H 'Content-Type: application/json' --data-binary @- 2>/dev/null || true \(marker)"
     }
 
     /// 훅의 "allow" 응답. `updatedPermissions`(요청 자체 `permission_suggestions`의 규칙)가
