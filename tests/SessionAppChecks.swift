@@ -176,6 +176,50 @@ struct SessionAppChecks {
                      && !FileManager.default.fileExists(atPath: fake.appendingPathComponent("pwned").path),
                      "herdrAttachCommand_oddFolder_passedLiterally")
         precondition(herdrAttach("x; touch pwned", "/p/batch-server") == nil, "herdrAttachCommand_unsafeJob_nil")
+        // 끝난 대화 이어 가기: 대화 id 는 UUID 여야만 명령이 된다. 파일 이름과 훅에서 오는 값이라 셸에 그대로 넣으면 안 된다.
+        let conversation = "0b7b8a52-6f0e-4b52-9a57-6d1c2f3e4a5b"
+        let resume = SessionCommand.resume(.claude, conversation: conversation)!
+        precondition(resume.line == "claude --resume \(conversation)"
+                     && SessionCommand.resume(.codex, conversation: conversation)?.line == "codex resume \(conversation)",
+                     "resume_uuid_command")
+        for unsafe in ["", "x; touch pwned", "\(conversation); touch pwned", "$(touch pwned)", "--help", conversation + "\n"] {
+            precondition(SessionCommand.resume(.claude, conversation: unsafe) == nil && SessionCommand.resume(.codex, conversation: unsafe) == nil,
+                         "resume_notUUID_nil")
+        }
+        func recorded(_ command: [String]) -> [String] {
+            try? FileManager.default.removeItem(at: calls)
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: command[0])
+            process.arguments = Array(command.dropFirst())
+            process.standardError = FileHandle.nullDevice
+            try! process.run()
+            process.waitUntilExit()
+            return ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+        // 다른 워크트리에서는 대화가 이어지지 않는다: Orca 가 모르는 폴더면 거기서 끝내고 기본 터미널에 맡긴다.
+        precondition(recorded(SessionAppLauncher.orcaCommand(resume, orca: orca.path, folder: "/p/notwt", orActive: false))
+                     == ["terminal|create|--worktree|path:/p/notwt|--command|\(resume.line)|--focus|"], "orcaCommand_notWorktree_notInActive")
+        precondition(recorded(SessionAppLauncher.herdrCommand(resume, folder: "/p/app", path: fake.path + ":/usr/bin:/bin"))
+                     == ["tab|create|--cwd|/p/app|--focus|", "pane|run|w1:p3|\(resume.line)|"], "herdrCommand_resume_runsInFolder")
+        precondition(SessionAppLauncher.herdrAppCommand(resume, folder: "/p/app", path: "/x")?.last
+                     == #"{"argv":["claude","--resume","\#(conversation)"],"folder":"/p/app"}"#, "herdrAppCommand_resume_argv")
+        // 기본 터미널: 폴더 이름의 따옴표와 `$( )` 는 글자 그대로이고, 스크립트는 자기를 지운다.
+        let oddHome = fake.appendingPathComponent("it's $(touch pwned) `x`")
+        try! FileManager.default.createDirectory(at: oddHome, withIntermediateDirectories: true)
+        let script = fake.appendingPathComponent("resume.command")
+        try! Data(SessionAppLauncher.terminalScript(resume, folder: oddHome.path)
+            .replacingOccurrences(of: "#!/bin/zsh -li", with: "#!/bin/zsh -f")
+            .replacingOccurrences(of: "exec \(resume.line)", with: "exec /bin/pwd").utf8).write(to: script)
+        let ran = Process(), told = Pipe()
+        ran.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        ran.arguments = ["-f", script.path]
+        ran.currentDirectoryURL = fake
+        ran.standardOutput = told
+        try! ran.run()
+        ran.waitUntilExit()
+        let place = String(decoding: told.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .newlines)
+        precondition(place.hasSuffix("it's $(touch pwned) `x`") && !FileManager.default.fileExists(atPath: script.path)
+                     && !FileManager.default.fileExists(atPath: fake.appendingPathComponent("pwned").path), "terminalScript_oddFolder_literal")
         // Herdr.app: 폴더는 JSON 안에서만 이스케이프된다.
         precondition(SessionAppLauncher.herdrAppAttachCommand(job: "6958c411", folder: #"/p/a "b""#, path: "/x")
                      == ["/usr/bin/env", "PATH=/x", "herdr-app", "do", "tab.new",

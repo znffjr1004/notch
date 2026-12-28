@@ -8,6 +8,22 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String = "Check fail
     }
 }
 
+/// 설정에서 숨긴 탭은 독의 ⋯ 안에서 기다린다.
+func checkHiddenTabs() {
+    let hidden = NotchMode.hidden(from: "speed,ai,volume,battery")
+    check(hidden == [.volume, .battery], "hidden_agentsAndUnknown_ignored")
+    check(NotchMode.hidden(from: "") == [], "hidden_default_none")
+    check(NotchMode.hidden(from: "battery,keyboardLock", keyboardLocked: true) == [.battery],
+          "hidden_keyboardBlocked_unlockControlStays")
+    let tabs: [NotchMode] = [.ai, .shelf, .volume, .battery, .keyboardLock]
+    check(NotchMode.bar(tabs, hidden: hidden, open: false, active: .ai) == [.ai, .shelf, .keyboardLock], "bar_folded_hiddenLeftOut")
+    check(NotchMode.bar(tabs, hidden: hidden, open: true, active: .ai) == [.ai, .shelf, .keyboardLock, .volume, .battery],
+          "bar_unfolded_hiddenAtEnd")
+    check(NotchMode.bar(tabs, hidden: hidden, open: false, active: .battery) == [.ai, .shelf, .keyboardLock, .battery],
+          "bar_hiddenTabOnScreen_shown")
+    check(NotchMode.bar(tabs, hidden: [], open: false, active: .ai) == tabs, "bar_nothingHidden_unchanged")
+}
+
 @main
 struct NotchLayoutChecks {
     @MainActor
@@ -21,6 +37,12 @@ struct NotchLayoutChecks {
         for (mode, width) in expected {
             check(mode.expandedSize == CGSize(width: width, height: 540))
         }
+        checkHiddenTabs()
+        // 가장 큰 화면(통계)과 그 아래 독, 그림자까지 창 안에 들어가고, 화면이 낮으면 통계가 줄어든다.
+        let statistics = statisticsNotchSize(screen: nil)
+        check(statistics.height <= statisticsNotchHeight && statistics.height >= openNotchSize.height, "statistics_height_inRange")
+        check(windowSize.width >= statistics.width + 2 * shadowPadding
+              && windowSize.height >= statistics.height + tabDockGap + tabDockHeight + shadowPadding, "statistics_withDock_fitsWindow")
         check(NotchMode.order(from: "battery,ai").prefix(2) == [.battery, .ai])
         check(Set(NotchMode.order(from: "battery,ai")) == Set(NotchMode.allCases))
         check(NotchMode.order(from: "folder,battery,ai").prefix(2) == [.battery, .ai])
@@ -136,7 +158,7 @@ struct NotchLayoutChecks {
         chrome.doneFlash = 1
         check(chrome.baseNotchActive, "A Done flash must draw the closed notch background after work ends")
         chrome.doneFlash = nil
-        // "다음 명령까지 숨기기": 숨긴 세션의 작업은 Claude 날개를 넓히지도 도구 이름을 내놓지도 않는다.
+        // "다음 명령까지 숨기기": 숨긴 세션의 작업은 Claude 날개를 넓히지 않는다.
         func claudeWing(_ sessions: [String: ClaudeCodeState], hidden: Set<String> = []) -> (CGFloat, CGFloat) {
             let fixture = ClosedWingFixture()
             fixture.settings.showSourceCodex = false
@@ -154,16 +176,18 @@ struct NotchLayoutChecks {
         let oneWorking = claudeWing(["a": busy])
         check(claudeWing(["a": busy, "b": busy]) != oneWorking, "Two working sessions widen the Claude wing")
         check(claudeWing(["a": busy, "b": busy], hidden: ["b"]) == oneWorking, "layout_hiddenWorkingSession_notCounted")
-        check(claudeWing(["b": fetching]) != oneWorking, "A running tool's name changes the Claude wing")
+        check(claudeWing(["b": fetching]) == oneWorking, "layout_runningTool_wingKeepsWidth")
         check(claudeWing(["a": busy, "b": fetching], hidden: ["b"]) == oneWorking, "layout_hiddenSessionTool_notShown")
 
         let wings = ClosedWingFixture()
         wings.codexManager.pendingInputRequests = [request("Codex 답변 대기")]
         check(wings.layout().leftVisible && wings.layout().leftWidth < 80 && wings.layout().rightWidth == 58, "A lone question keeps the compact Answer wing and a short Waiting on the left")
         wings.claudeCodeManager.state.isThinking = true
+        wings.claudeCodeManager.state.turnStartTime = Date()
         let waitingWithClaude = wings.layout()
         check(waitingWithClaude.leftVisible && waitingWithClaude.claudeOnRight, "A waiting Codex question must not hide Claude's normal right wing")
-        check(waitingWithClaude.leftWidth == 58 && waitingWithClaude.rightWidth > 58, "Answer and Claude must each reserve their own content width")
+        check(waitingWithClaude.leftWidth == 58 && waitingWithClaude.rightWidth > ClosedElapsedLabel.width + 6, "Answer and Claude must each reserve their own content width")
+        wings.claudeCodeManager.state.turnStartTime = nil
         wings.settings.showSourceCodex = false
         check(wings.layout().leftVisible && !wings.layout().claudeOnRight, "A hidden Codex source must leave Claude in its single-agent layout")
         wings.settings.showSourceCodex = true

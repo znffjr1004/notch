@@ -2,6 +2,7 @@
 Only UI, timers, conversation and quota side effects are stubbed. No real logs touched.
 """
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -9,13 +10,12 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 
 def method(source, name):
-    prefix = '    private func ' if '    private func ' + name + '(' in source else '    func '
-    start = source.index(prefix + name + '(')
-    end = source.index('\n    }', start) + len('\n    }')
-    return source[start:end].replace('private func', 'func', 1)
+    found = re.search(r'^    (?:nonisolated |private |static )*func ' + name + r'\(', source, re.M)
+    end = source.index('\n    }', found.start()) + len('\n    }')
+    return re.sub('nonisolated |private ', '', found.group()) + source[found.end():end]
 
 def formatter(source, name):
-    start = source.index('    private static let ' + name + ':')
+    start = source.rindex('\n', 0, source.index('private static let ' + name + ':')) + 1
     end = source.index('\n    }()', start) + len('\n    }()')
     return source[start:end].replace('private static let', 'static let', 1)
 
@@ -116,8 +116,8 @@ swift += claude[start:end].replace('private static let', 'static let', 1) + '\n'
 start = claude.index('    private struct LiveSessionRecord {')
 swift += claude[start:claude.index('\n    }', start) + len('\n    }')].replace('private struct', 'struct', 1) + '\n'
 for name in ['sessionTitle', 'latestTitle', 'newestLineTimestamp', 'isInjected']:
-    start = claude.index('    private static func ' + name + '(')
-    swift += claude[start:claude.index('\n    }', start) + len('\n    }')].replace('private static', 'static', 1) + '\n'
+    start = claude.rindex('\n', 0, claude.index('static func ' + name + '(')) + 1
+    swift += re.sub('nonisolated |private ', '', claude[start:claude.index('\n    }', start) + len('\n    }')], count=2) + '\n'
 for name in ['unattachedJob','captureConversation','displayableUserPrompt','appendConversationMessage','latestPrompt','startWatchingSession','conversationId','markMissedTurnEnds','latestTurnEnd','parseMessageForSession','parseJSONLLineForSession','syncStateIfSelected','clearPermissionCheckForSession','handleLocalQuestionHook','handleNotificationHook','handleRemoteHook','loadRecentHistoryForSession','readNewSessionDataForSession','catchUp','catchUpAll','sessionId','clearEndedSessions','refreshSubagents','trackBackgroundShells','refreshBackgroundShells','markAllSessionsIdle','dismissInputRequest','dismissPermission','applyTodoTool','endContinuedSession','hideUntilNextPrompt','followActiveSession']:
     swift += method(claude, name) + '\n'
 start = claude.index('    var hasAnySessionActivity: Bool {')
@@ -1082,9 +1082,9 @@ swift += '''}
         // session_meta's git.branch is the session's branch; one without git info has none.
         let branchedFile = folder.appendingPathComponent("rollout-branched.jsonl")
         try Data((#"{"type":"session_meta","payload":{"id":"b","cwd":"/example","git":{"branch":"feature/y"}}}"# + "\\n").utf8).write(to: branchedFile)
-        precondition(discovery.parseSessionFromFile(branchedFile)?.gitBranch == "feature/y", "session_meta's git.branch is the session's branch")
+        precondition(CodexFixture.parseSessionFromFile(branchedFile)?.gitBranch == "feature/y", "session_meta's git.branch is the session's branch")
         try Data((#"{"type":"session_meta","payload":{"id":"n","cwd":"/example"}}"# + "\\n").utf8).write(to: branchedFile)
-        precondition(discovery.parseSessionFromFile(branchedFile).map { $0.gitBranch == nil } == true, "No git info, no branch")
+        precondition(CodexFixture.parseSessionFromFile(branchedFile).map { $0.gitBranch == nil } == true, "No git info, no branch")
         try FileManager.default.removeItem(at: branchedFile)
         let retained = discovery.availableSessions.first { $0.id == "real" }!
         var running = CodexState()

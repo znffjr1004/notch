@@ -3,15 +3,14 @@ import AppKit
 @main
 struct ClosedWingPlanChecks {
     static func main() {
-        // 글자 폭은 글자 수, 고정폭은 그 두 배로 친다: 기대 폭을 손으로 셀 수 있다.
+        // 글자 폭은 글자 수로 친다: 기대 폭을 손으로 셀 수 있다.
         let metrics = ClosedWingPlan.Metrics(
-            labelCap: 96, detailCap: 72, doneCheckmark: 14,
+            elapsed: 40, doneCheckmark: 14,
             iconStack: { CGFloat(10 + 4 * ($0 - 1)) },
             mediaWing: 30, mediaMini: 12,
             batteryBadge: { $0 ? 30 : 20 }, batteryWingIcon: 20,
             tetheringLabel: "테더링",
-            text: { text, _, _ in CGFloat(text.count) },
-            mono: { text, _ in CGFloat(text.count * 2) })
+            text: { text, _, _ in CGFloat(text.count) })
         func plan(_ change: (inout ClosedWingPlan.Input) -> Void = { _ in }) -> ClosedWingPlan {
             var input = ClosedWingPlan.Input()
             input.notchWidth = 200
@@ -22,19 +21,29 @@ struct ClosedWingPlanChecks {
                          "plan_wings_sameWidthAroundNotch")
             return plan
         }
-        let bash = ClosedWingPlan.Tool(name: "Bash", isRunning: true, detail: "ls -la")
+        let start = Date(timeIntervalSince1970: 1_000), codexStart = Date(timeIntervalSince1970: 2_000)
 
         let idle = plan()
         precondition(!idle.hasAnyContent && idle.totalWidth == 200, "plan_idle_noWings")
 
-        let working = plan { $0.claudeActive = true; $0.claudeRealActivity = true; $0.claudeTool = bash; $0.claudeWorking = 1 }
-        precondition(working.showLeftWing && working.showsClaudeIcon && working.closedLabel == "Bash", "plan_claudeTool_leftWingShowsIt")
-        precondition(working.leftWingWidth == 10 + 6 + 16 && working.agentRightWingWidth == 12 + 6, "plan_claudeTool_widthsFromLabelAndDetail")
-
-        let thinking = plan { $0.claudeActive = true; $0.thinkingModel = "Opus" }
-        precondition(thinking.isThinking && thinking.closedLabel == "Thinking" && thinking.agentRightWingWidth == 12 + 4,
-                     "plan_noTool_thinkingWithModel")
-        precondition(plan { $0.claudeActive = true; $0.displayedLabel = "Read" }.closedLabel == "Read", "plan_labelInTransition_showsDisplayed")
+        // 일하는 에이전트는 왼쪽 아이콘과 오른쪽 시간뿐이다: 폭은 시간이 흘러도, 무슨 도구를 쓰든 같다.
+        let working = plan { $0.claudeActive = true; $0.claudeRealActivity = true; $0.claudeStart = start; $0.claudeWorking = 1 }
+        precondition(working.showLeftWing && working.showsClaudeIcon && working.leftWingWidth == 10 && working.leftTime == nil,
+                     "plan_claudeWorks_iconAlone")
+        precondition(working.rightTime == start && working.agentRightWingWidth == 40 && working.totalWidth == 200 + 2 * 48,
+                     "plan_claudeWorks_timeOnRight")
+        precondition(plan { $0.claudeActive = true; $0.claudeStart = start; $0.claudeWorking = 3 }.leftWingWidth == 18,
+                     "plan_threeSessions_stackedIcons")
+        // 끝난 직후의 유예에는 시간이 없다: 아이콘만 남는다.
+        let grace = plan { $0.claudeActive = true; $0.claudeWorking = 1 }
+        precondition(grace.showsClaudeIcon && grace.agentRightWingWidth == 0 && grace.rightSlot == 0, "plan_grace_iconWithoutTime")
+        let codexWorks = plan { $0.codexActive = true; $0.codexRealActivity = true; $0.codexStart = codexStart; $0.codexWorking = 1 }
+        precondition(codexWorks.showsCodexIcon && !codexWorks.showsClaudeIcon && codexWorks.leftTime == nil && codexWorks.rightTime == codexStart,
+                     "plan_codexWorks_sameLayout")
+        // 방금 끝난 Codex 의 유예가 일하는 Claude 의 자리를 잡고 있지 않는다.
+        let codexFading = plan { $0.codexActive = true; $0.claudeActive = true; $0.claudeRealActivity = true; $0.claudeStart = start }
+        precondition(codexFading.showsClaudeIcon && !codexFading.showsCodexIcon && codexFading.rightTime == start,
+                     "plan_codexGraceWhileClaudeWorks_claudeLeads")
 
         // Done은 두 날개를 차지하지만 사용자를 기다리는 것 위로 오지 않는다.
         let done = plan { $0.done = true }
@@ -42,19 +51,20 @@ struct ClosedWingPlanChecks {
         let locked = plan { $0.done = true; $0.keyboardLocked = true }
         precondition(!locked.showsDone && locked.agentRightWingWidth == 6 + 18, "plan_keyboardLocked_beatsDone")
         let asking = plan { $0.done = true; $0.claudeQuestionWait = true }
-        precondition(!asking.showsDone && asking.showsQuestionWaitOnLeft && asking.sourceLabel == "Waiting"
+        precondition(!asking.showsDone && asking.showsQuestionWaitOnLeft && asking.leftWingWidth == 12
                      && asking.showsQuestionOnRight && asking.agentRightWingWidth == 58, "plan_question_beatsDone")
         let permission = plan { $0.done = true; $0.permissionNeeded = true }
         precondition(!permission.showsDone && permission.agentRightWingWidth == 58, "plan_permission_beatsDone")
 
         // 둘 다 작업하면 Codex는 왼쪽, Claude는 오른쪽.
         let both = plan {
-            $0.claudeActive = true; $0.claudeRealActivity = true; $0.claudeTool = .init(name: "Edit", isRunning: true)
-            $0.codexActive = true; $0.codexRealActivity = true; $0.codexTool = .init(name: "exec", isRunning: true)
-            $0.codexToolRunningNow = true
+            $0.claudeActive = true; $0.claudeRealActivity = true; $0.claudeStart = start; $0.claudeWorking = 1
+            $0.codexActive = true; $0.codexRealActivity = true; $0.codexStart = codexStart; $0.codexWorking = 1
         }
-        precondition(both.isSimultaneousClaudeCodex && both.sourceLabel == "exec" && both.showsCodexIcon && !both.showsClaudeIcon
-                     && both.showsSimultaneousClaudeWing && both.simultaneousClaudeLabel == "Edit", "plan_bothAgents_codexLeftClaudeRight")
+        precondition(both.isSimultaneousClaudeCodex && both.showsCodexIcon && !both.showsClaudeIcon && both.showsSimultaneousClaudeWing,
+                     "plan_bothAgents_codexLeftClaudeRight")
+        precondition(both.leftTime == codexStart && both.rightTime == start && both.leftWingWidth == 10 + 6 + 40
+                     && both.agentRightWingWidth == 10 + 6 + 40, "plan_bothAgents_eachItsOwnTime")
         let codexAsks = plan {
             $0.claudeActive = true; $0.claudeRealActivity = true; $0.codexQuestionWait = true
         }
@@ -65,14 +75,14 @@ struct ClosedWingPlanChecks {
         let media = plan { $0.mediaShowing = true }
         precondition(media.showsMediaWings && media.leftContentWidth == media.mediaArtSize && media.mediaWingWidth == 30,
                      "plan_mediaWhileIdle_bothWings")
-        let mediaWhileWorking = plan { $0.mediaShowing = true; $0.claudeActive = true; $0.claudeTool = bash }
+        let mediaWhileWorking = plan { $0.mediaShowing = true; $0.claudeActive = true; $0.claudeStart = start }
         precondition(!mediaWhileWorking.showsMediaWings && !mediaWhileWorking.showsMediaMini, "plan_mediaWhileWorking_hidden")
-        precondition(plan { $0.mediaShowing = true; $0.mediaMiniWhileWorking = true; $0.claudeActive = true; $0.claudeTool = bash }.showsMediaMini,
+        precondition(plan { $0.mediaShowing = true; $0.mediaMiniWhileWorking = true; $0.claudeActive = true; $0.claudeStart = start }.showsMediaMini,
                      "plan_mediaMiniSetting_showsMiniWhileWorking")
         let tether = plan { $0.tetherPlace = "집"; $0.tetherConnected = "12분" }
         precondition(tether.showsTetherWings && tether.tetherRightLabel == "집 · 12분" && tether.leftContentWidth == 14 + 6 + 3,
                      "plan_tetherWhileIdle_bothWings")
-        let tetherWhileWorking = plan { $0.tetherPlace = "집"; $0.claudeActive = true; $0.claudeTool = bash }
+        let tetherWhileWorking = plan { $0.tetherPlace = "집"; $0.claudeActive = true; $0.claudeStart = start }
         precondition(!tetherWhileWorking.showsTetherWings && tetherWhileWorking.showsTetherIcon, "plan_tetherWhileWorking_icon")
         let battery = plan { $0.lowBattery = true }
         precondition(battery.showsBatteryWings && battery.leftContentWidth == 20 && battery.rightWingWidth == 20, "plan_lowBatteryWhileIdle_bothWings")
@@ -90,11 +100,10 @@ struct ClosedWingPlanChecks {
         precondition(tetherAndBattery.showsTetherWings && !tetherAndBattery.showsBatteryWings, "plan_tetherWithLowBattery_tetherWings")
         // Codex가 작업하는 동안 Claude가 물으면 Codex는 왼쪽에 남고 질문은 오른쪽에 간다.
         let claudeAsks = plan {
-            $0.codexActive = true; $0.codexRealActivity = true; $0.codexTool = .init(name: "exec", isRunning: true)
-            $0.codexToolRunningNow = true; $0.claudeQuestionWait = true
+            $0.codexActive = true; $0.codexRealActivity = true; $0.codexStart = codexStart; $0.codexWorking = 1; $0.claudeQuestionWait = true
         }
-        precondition(claudeAsks.sourceLabel == "exec" && !claudeAsks.showsQuestionWaitOnLeft && claudeAsks.showsQuestionOnRight,
-                     "plan_claudeAsksWhileCodexWorks_codexStaysLeft")
+        precondition(claudeAsks.showsCodexIcon && claudeAsks.leftTime == codexStart && !claudeAsks.showsQuestionWaitOnLeft
+                     && claudeAsks.showsQuestionOnRight && claudeAsks.agentRightWingWidth == 58, "plan_claudeAsksWhileCodexWorks_codexStaysLeft")
         print("ClosedWingPlanChecks: all passed")
     }
 }

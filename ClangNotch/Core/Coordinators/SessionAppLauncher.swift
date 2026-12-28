@@ -147,6 +147,25 @@ enum BackgroundSessionApp: String, CaseIterable {
     }
 }
 
+/// 새 터미널에서 돌릴 명령. id 는 대화 파일과 훅(SSH 호스트의 것까지)에서 오므로, 모양을 검증한 id 로만 만들 수 있다.
+/// 그래서 빈칸으로 이어 셸에 넘겨도 된다.
+struct SessionCommand: Equatable {
+    let words: [String]
+    var line: String { words.joined(separator: " ") }
+
+    private init(_ words: [String]) { self.words = words }
+
+    static func attach(job: String) -> Self? { SessionTermination.isJobId(job) ? Self(["claude", "attach", job]) : nil }
+
+    static func resume(_ agent: ActivityAgent, conversation: String) -> Self? {
+        guard UUID(uuidString: conversation) != nil else { return nil }
+        return switch agent {
+        case .claude: Self(["claude", "--resume", conversation])
+        case .codex: Self(["codex", "resume", conversation])
+        }
+    }
+}
+
 @MainActor
 enum SessionAppLauncher {
     /// Claude 데스크톱 앱은 이 주소에서 자기 세션(`local_…`) 하나를 보여 준다. Dock 메뉴의 "Continue" 뒤에 있는 그 세션이다.
@@ -215,34 +234,78 @@ enum SessionAppLauncher {
         return true
     }
 
+    /// 끝난 대화를 새 터미널에서 이어 간다: 설정에서 고른 앱, 그 앱이 못 열면 기본 터미널. 대화는 자기 폴더에서만 이어진다.
+    static func resume(_ command: SessionCommand, folder: String, in app: BackgroundSessionApp) async -> Bool {
+        let orca = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.stablyai.orca")?
+            .appendingPathComponent("Contents/Resources/bin/orca").path
+        let herdrAppRuns = !NSRunningApplication.runningApplications(withBundleIdentifier: SessionAppResolver.herdrAppBundle).isEmpty
+        let opened: Bool = await Task.detached(priority: .userInitiated) {
+            switch app {
+            case .orca: orca.map { succeeds(orcaCommand(command, orca: $0, folder: folder, orActive: false)) } ?? false
+            case .herdr: FileManager.default.fileExists(atPath: SessionAppResolver.herdrSocket) && succeeds(herdrCommand(command, folder: folder))
+            case .herdrApp: herdrAppRuns && herdrAppCommand(command, folder: folder).map(succeeds) == true
+            }
+        }.value
+        guard opened else { return openInTerminal(command, folder: folder) }
+        switch app {
+        case .orca: _ = activate("com.stablyai.orca")
+        case .herdr: open(.terminal, in: await Task.detached { SessionAppResolver.herdrClientTerminal() }.value)
+        case .herdrApp: _ = activate(SessionAppResolver.herdrAppBundle)
+        }
+        return true
+    }
+
+    /// `.command` 파일을 여는 앱(기본은 터미널)에서 연다. 다른 앱을 조종하는 권한이 필요 없다.
+    private static func openInTerminal(_ command: SessionCommand, folder: String) -> Bool {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("clangnotch-\(UUID().uuidString).command")
+        guard FileManager.default.createFile(atPath: file.path, contents: Data(terminalScript(command, folder: folder).utf8),
+                                             attributes: [.posixPermissions: 0o700]) else { return false }
+        return NSWorkspace.shared.open(file)
+    }
+
+    /// 로그인 셸로 돈다: `claude` 의 위치는 사용자의 셸 설정에 있다. 파일은 시작하자마자 자기를 지운다.
+    nonisolated static func terminalScript(_ command: SessionCommand, folder: String) -> String {
+        let quoted = "'" + folder.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+        return "#!/bin/zsh -li\nrm -f -- \"$0\"\ncd -- \(quoted) && exec \(command.line)\n"
+    }
+
     /// 세션 폴더가 Orca 의 워크트리면 거기, 아니면(솔루션 루트, 하위 폴더) Orca 에서 지금 열린 워크트리에 띄운다.
     /// 폴더와 작업 id 는 셸에 인자로만 넘긴다.
     nonisolated static func attachCommand(orca: String, job: String, folder: String) -> [String]? {
-        guard SessionTermination.isJobId(job) else { return nil }
-        return ["/bin/sh", "-c",
-                #""$0" terminal create --worktree "path:$1" --command "claude attach $2" --focus || "#
-                    + #""$0" terminal create --worktree active --command "claude attach $2" --focus"#,
-                orca, folder, job]
+        SessionCommand.attach(job: job).map { orcaCommand($0, orca: orca, folder: folder, orActive: true) }
     }
 
-    /// TUI herdr 의 지금 워크스페이스에 세션 폴더에서 새 탭을 띄우고 거기서 `claude attach`. 막 뜬 서버에는 워크스페이스가
+    nonisolated static func orcaCommand(_ command: SessionCommand, orca: String, folder: String, orActive: Bool) -> [String] {
+        ["/bin/sh", "-c",
+         #""$0" terminal create --worktree "path:$1" --command "$2" --focus"#
+             + (orActive ? #" || "$0" terminal create --worktree active --command "$2" --focus"# : ""),
+         orca, folder, command.line]
+    }
+
+    /// TUI herdr 의 지금 워크스페이스에 세션 폴더에서 새 탭을 띄우고 거기서 돌린다. 막 뜬 서버에는 워크스페이스가
     /// 없어 `tab create` 가 실패한다(`workspace_not_found`): 그때는 워크스페이스를 만든다. 둘 다 새 패널을
-    /// `.result.root_pane.pane_id` 로 준다(0.9.5). 폴더와 작업 id 는 셸에 인자로만 넘긴다.
+    /// `.result.root_pane.pane_id` 로 준다(0.9.5). 폴더와 명령은 셸에 인자로만 넘긴다.
     nonisolated static func herdrAttachCommand(job: String, folder: String,
                                                path: String = SessionAppResolver.herdrPath) -> [String]? {
-        guard SessionTermination.isJobId(job) else { return nil }
-        return ["/usr/bin/env", "PATH=" + path, "/bin/sh", "-c",
-                #"out=$(herdr tab create --cwd "$1" --focus || herdr workspace create --cwd "$1" --focus) && "#
-                    + #"pane=$(printf %s "$out" | /usr/bin/plutil -extract result.root_pane.pane_id raw -o - -) && "#
-                    + #"herdr pane run "$pane" "claude attach $2""#,
-                "herdr", folder, job]
+        SessionCommand.attach(job: job).map { herdrCommand($0, folder: folder, path: path) }
+    }
+
+    nonisolated static func herdrCommand(_ command: SessionCommand, folder: String, path: String = SessionAppResolver.herdrPath) -> [String] {
+        ["/usr/bin/env", "PATH=" + path, "/bin/sh", "-c",
+         #"out=$(herdr tab create --cwd "$1" --focus || herdr workspace create --cwd "$1" --focus) && "#
+             + #"pane=$(printf %s "$out" | /usr/bin/plutil -extract result.root_pane.pane_id raw -o - -) && "#
+             + #"herdr pane run "$pane" "$2""#,
+         "herdr", folder, command.line]
     }
 
     /// Herdr.app 의 지금 스페이스에 새 탭: 앱이 바로 보여 주고, macOS 에서는 로그인 프로필을 읽은 셸로 argv 를 띄운다.
     nonisolated static func herdrAppAttachCommand(job: String, folder: String,
                                                   path: String = SessionAppResolver.herdrPath) -> [String]? {
-        guard SessionTermination.isJobId(job),
-              let data = try? JSONSerialization.data(withJSONObject: ["argv": ["claude", "attach", job], "folder": folder],
+        SessionCommand.attach(job: job).flatMap { herdrAppCommand($0, folder: folder, path: path) }
+    }
+
+    nonisolated static func herdrAppCommand(_ command: SessionCommand, folder: String, path: String = SessionAppResolver.herdrPath) -> [String]? {
+        guard let data = try? JSONSerialization.data(withJSONObject: ["argv": command.words, "folder": folder],
                                                      options: [.sortedKeys, .withoutEscapingSlashes]),
               let arguments = String(data: data, encoding: .utf8) else { return nil }
         return ["/usr/bin/env", "PATH=" + path, "herdr-app", "do", "tab.new", arguments]

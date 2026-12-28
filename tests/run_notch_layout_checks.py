@@ -159,21 +159,14 @@ struct FixtureSession { let id: String }
     var tetherMonitor = Tether()
     var nowPlayingMonitor = NotchChromeFixture.NowPlaying()
     let notchVM = NotchViewModel()
-    var closedDisplayedLabel = ""
     struct DoneFlash { enum Source { case claude, codex }; let id = UUID(); let source: Source }
     var doneFlash: DoneFlash?
     var claudeHasChatQuestion = false
     var codexHasChatQuestion = false
     var claudeHasRealActivity: Bool { claudeCodeManager.state.isActive }
     var codexHasRealActivity: Bool { settings.showSourceCodex && codexManager.state.isActive }
-    func extractCodexModelName(_ value: String) -> String? { nil }
-    func extractModelName(_ value: String) -> String? { nil }
     func layout() -> (leftVisible: Bool, claudeOnRight: Bool, leftWidth: CGFloat, rightWidth: CGFloat, batteryWings: Bool) {
 '''
-# 뷰가 가진 것과 같은 날개 캡.
-questions = questions.replace("    func layout() -> (leftVisible", "".join(
-    line.replace("private static", "static") + "\n" for line in view.splitlines()
-    if "static let wingLabelCap" in line or "static let wingDetailCap" in line) + "    func layout() -> (leftVisible", 1)
 # 헤더가 보는 세션: 다음 프롬프트 전까지 숨겨진 것을 뺀, 뷰가 가진 것과 같은 목록.
 questions = questions.replace("    var codexHasRealActivity", block("private var visibleClaudeStates:") + "\n    var codexHasRealActivity", 1)
 # 뷰 렌더링 없이, 닫힌 헤더가 상태를 모아 `ClosedWingPlan`에 넘기는 부분을 정확히 그대로 실행한다.

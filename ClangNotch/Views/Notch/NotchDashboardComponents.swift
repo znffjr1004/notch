@@ -8,6 +8,10 @@ enum NotchPalette {
     static let ink = dynamic(dark: .white, light: .black)
     /// `ink`의 반대로, ink로 채운 모양 위의 글자에 쓴다.
     static let inkInverse = dynamic(dark: .black, light: .white)
+    /// 기록의 상태 색. 밝은 노치에서는 글자로 읽히도록 더 어둡다(업스트림과 같은 값).
+    static let waiting = dynamic(dark: NSColor(red: 1.0, green: 0.74, blue: 0.24, alpha: 1), light: NSColor(red: 0.6, green: 0.38, blue: 0, alpha: 1))
+    static let danger = dynamic(dark: NSColor(red: 1.0, green: 0.33, blue: 0.3, alpha: 1), light: NSColor(red: 0.8, green: 0.13, blue: 0.11, alpha: 1))
+    static let done = dynamic(dark: NSColor(red: 0.32, green: 0.84, blue: 0.5, alpha: 1), light: NSColor(red: 0.05, green: 0.47, blue: 0.22, alpha: 1))
 
     private static func dynamic(dark: NSColor, light: NSColor) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -30,6 +34,9 @@ extension View {
             notchBox(cornerRadius: cornerRadius, rail: rail)
         }
     }
+
+    /// 기록과 통계의 카드: 언제나 상자다.
+    func notchTile() -> some View { notchBox(cornerRadius: 16, rail: nil) }
 
     private func notchBox(cornerRadius: CGFloat, rail: Color?) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -171,6 +178,30 @@ struct NotchNavigationButton: View {
         .accessibilityLabel(mode.title)
         .accessibilityValue(selected ? L("선택됨", "Selected") : "")
         .help(mode.subtitle)
+    }
+}
+
+/// 탭 독 끝의 ⋯: 설정에서 숨긴 탭을 펼치고, 펼쳐져 있으면 다시 접는다.
+struct NotchMoreTabsButton: View {
+    let open: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    private var title: String { open ? L("접기", "Show less") : L("숨긴 탭 보기", "Show hidden tabs") }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: open ? "chevron.left" : "ellipsis")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(NotchPalette.ink.opacity(hovering ? 0.85 : 0.5))
+                .frame(width: 36, height: 40)
+                .background(NotchPalette.ink.opacity(hovering ? 0.08 : 0), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(title)
+        .help(title)
     }
 }
 

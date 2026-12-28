@@ -15,6 +15,19 @@ L = "func L(_ korean: String, _ english: String) -> String { korean }\n"
 DEMO = "enum DemoMode { static let isActive = false }\n"
 LOG = "func debugLog(_ message: @autoclosure () -> String) {}\n"
 
+
+
+def cut(path, head):
+    """한 타입만: 그 파일의 나머지는 앱 싱글턴을 쓴다."""
+    source = (root / path).read_text()
+    start = source.index(head)
+    return source[start:source.index("\n}\n", start) + 3]
+
+
+FEED = "ClangNotch/Core/AgentActivity/AgentActivityFeed.swift"
+SESSION_EVENT = "".join(cut(FEED, "struct " + name) for name in ["SessionEvent", "DayWork", "ActivityReport"])
+DAY_KEY = cut("ClangNotch/Core/Usage/StatisticsFeed.swift", "enum DayKey")
+
 checks = [
     ("TWorldChecks", ["ClangNotch/Core/Network/TWorldClient.swift"], L),
     # `debugLog`를 스스로 정의한다.
@@ -38,6 +51,14 @@ checks = [
     ("ModelNameChecks", ["ClangNotch/Models/ModelName.swift"], ""),
     ("CodexActivityScanChecks", ["ClangNotch/Models/CodexActivityScan.swift", "ClangNotch/Models/JSONLLineBuffer.swift"], ""),
     ("CodexScanEdgeChecks", ["ClangNotch/Models/CodexActivityScan.swift", "ClangNotch/Models/JSONLLineBuffer.swift"], ""),
+    ("ActivityEventsChecks", ["ClangNotch/Core/AgentActivity/ActivityEvents.swift",
+                              "ClangNotch/Core/AgentActivity/ConversationLine.swift",
+                              "ClangNotch/Models/ClaudeCodeModels.swift",
+                              "ClangNotch/Models/AgentInputModels.swift"], L + SESSION_EVENT),
+    ("ActivityMetricsChecks", ["ClangNotch/Core/Usage/ActivityMetrics.swift",
+                               "ClangNotch/Core/Usage/TokenLedger.swift",
+                               "ClangNotch/Models/AgentInputModels.swift"], L + DAY_KEY + SESSION_EVENT),
+    ("TokenLedgerChecks", ["ClangNotch/Core/Usage/TokenLedger.swift"], ""),
     ("WingFadeChecks", ["ClangNotch/Views/Notch/WingFade.swift"], ""),
     ("NotchPointerChecks", ["ClangNotch/Views/Notch/NotchPointer.swift"], ""),
     # Rust 코어의 바인딩을 스스로 대신한다(tests/ShelfStoreChecks.swift).

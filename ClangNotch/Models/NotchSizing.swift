@@ -16,6 +16,17 @@ let openNotchSize: CGSize = .init(width: 600, height: 540)
 let questionNotchWidth: CGFloat = 420
 /// 세션 화면은 단계 목록과 diff를 나란히 놓기 위해 열린 노치를 넓힌다.
 let sessionDetailNotchSize: CGSize = .init(width: 720, height: openNotchSize.height)
+/// 열린 노치 아래 매달린 탭 독까지의 틈과 독의 높이(탭 40, 위아래 여백 4).
+let tabDockGap: CGFloat = 8
+let tabDockHeight: CGFloat = 48
+/// 통계는 카드가 스크롤 없이 들어가는 높이까지, 화면이 독과 Dock 위로 내주는 만큼만.
+@MainActor
+func statisticsNotchSize(screen: NSScreen? = NotchDetector.notchScreen) -> CGSize {
+    let frame = screen?.frame ?? CGRect(x: 0, y: 0, width: 1512, height: 982)
+    let room = min(frame.maxY - (screen?.visibleFrame.minY ?? 0), windowSize.height) - tabDockGap - tabDockHeight - shadowPadding
+    return CGSize(width: min(950, frame.width), height: min(statisticsNotchHeight, max(room, openNotchSize.height)))
+}
+let statisticsNotchHeight: CGFloat = 720
 /// 권한·완료 드롭다운: 명령, 경로, 답변은 420pt 알림보다 공간이 더 필요하다.
 let permissionNotchWidth: CGFloat = 520
 let maximumPeekHeight: CGFloat = 340
@@ -66,8 +77,8 @@ let openHeaderHeight: CGFloat = 56
 /// 창 크기 (그림자 패딩 포함)
 // 투명한 호스팅 창은 닫힌 날개와 그림자도 담는다.
 // 그 크기가 보이는 표면이나 클릭 통과 영역을 정해서는 안 된다.
-// 가장 큰 표면 `expandedQuestionSize`를 담을 만큼 넓고 높다.
-let windowSize: CGSize = .init(width: 1140, height: 700 + shadowPadding)
+// 가장 넓은 표면 `expandedQuestionSize`와 가장 높은 통계를 그 아래 탭 독까지 담는다: 창을 벗어난 독은 잘리고 눌리지 않는다.
+let windowSize: CGSize = .init(width: 1140, height: statisticsNotchHeight + tabDockGap + tabDockHeight + shadowPadding)
 
 /// 열린/닫힌 상태의 모서리 반경
 let cornerRadiusInsets = (

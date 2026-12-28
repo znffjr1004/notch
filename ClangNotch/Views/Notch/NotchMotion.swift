@@ -371,3 +371,32 @@ struct Breathing: ViewModifier {
         }
     }
 }
+
+/// 닫힌 날개의 경과 시간: "42s", "1m 05s", "1h 05m".
+struct ClosedElapsedLabel: View {
+    let since: Date
+
+    /// 시간이 얼마든 "00m 00s" 만큼: 세는 동안 날개 폭이 바뀌지 않는다.
+    static let width: CGFloat = {
+        let font = NSFont.monospacedSystemFont(ofSize: 9, weight: .regular)
+        return ceil(("00m 00s" as NSString).size(withAttributes: [.font: font]).width)
+    }()
+
+    static func text(_ seconds: TimeInterval) -> String {
+        let whole = max(0, Int(seconds))
+        if whole < 60 { return "\(whole)s" }
+        if whole < 3600 { return "\(whole / 60)m \(String(format: "%02d", whole % 60))s" }
+        return "\(whole / 3600)h \(String(format: "%02d", whole % 3600 / 60))m"
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: since, by: 1)) { context in
+            Text(Self.text(context.date.timeIntervalSince(since)))
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundColor(NotchPalette.ink.opacity(0.6))
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .frame(width: Self.width, alignment: .trailing)
+    }
+}

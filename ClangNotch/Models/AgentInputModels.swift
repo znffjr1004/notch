@@ -1,5 +1,9 @@
 import Foundation
 
+enum ActivityAgent: String, Codable, CaseIterable {
+    case claude, codex
+}
+
 struct AgentInputOption: Equatable {
     let label: String
     let description: String

@@ -698,6 +698,23 @@ final class ClaudeCodeManager: ObservableObject {
         return true
     }
 
+    /// 목록에 없는 대화를 아직 누가 쥐고 있으면 그리로 간다: 도는 프로세스의 터미널이나 앱, 정지한 백그라운드 작업(attach 가 되살린다).
+    /// 아무도 없으면 false.
+    func openHeld(conversation: String, folder: String) async -> Bool {
+        let live = liveSessionRecords()?[conversation]
+        switch HeldPlace(job: unattachedJob(conversation, live: live),
+                         appLink: live?.hostSessionId.flatMap { SessionAppLauncher.claudeLink(session: $0) }, pid: live?.terminalPid) {
+        case nil: return false
+        case .job(let job): return await openBackgroundJob(job, folder: folder)
+        case .app(let link): SessionAppLauncher.open(.claude, at: link)
+        case .terminal(let pid):
+            let terminal = await Task.detached(priority: .userInitiated) { SessionAppResolver.terminal(pid: pid_t(pid)) }.value
+            SessionAppLauncher.open(SessionAppDestination.claude(entrypoint: live?.entrypoint ?? .terminal, ideName: "", editor: editorsByPid[pid]) ?? .terminal,
+                                    in: terminal)
+        }
+        return true
+    }
+
     /// CLI 세션의 프로세스가 도는 터미널. 그 프로세스가 끝났거나 아직 찾는 중이면 nil.
     func terminalLocation(for session: ClaudeSession) -> TerminalLocation? {
         guard let conversationId = conversationId(for: session),
@@ -949,6 +966,11 @@ final class ClaudeCodeManager: ObservableObject {
     }
 
     // MARK: - 다중 세션 감시
+
+    /// 세션의 대화 파일. SSH 호스트의 것은 이 Mac 에 복사본만 있으므로 nil.
+    func transcript(of session: ClaudeSession) -> URL? {
+        session.remoteHost == nil ? sessionJSONLPaths[session.id].map { URL(fileURLWithPath: $0) } : nil
+    }
 
     /// Claude Code 자신의 세션 UUID(tail하는 JSONL의 파일 이름), `claude --resume`이 쓰는 것.
     /// 훅의 `transcript_path`가 속한 감시 중인 세션.
@@ -1248,7 +1270,7 @@ final class ClaudeCodeManager: ObservableObject {
         if let nextCheck { resetIdleTimer(after: nextCheck) }
     }
 
-    private static func sessionTitle(in json: [String: Any]) -> String? {
+    nonisolated private static func sessionTitle(in json: [String: Any]) -> String? {
         switch json["type"] as? String {
         case "custom-title": json["customTitle"] as? String
         case "ai-title": json["aiTitle"] as? String
@@ -1257,12 +1279,12 @@ final class ClaudeCodeManager: ObservableObject {
     }
 
     /// 가장 새 title 줄, 끝에서부터 거꾸로 읽는다. Claude는 몇 턴마다 다시 덧붙이므로 대개 마지막 몇 줄
-    /// 안에 있다. 4 MB를 넘으면 포기한다.
-    private static func latestTitle(in file: URL) -> String? {
+    /// 안에 있다. `limit`를 넘으면 포기한다.
+    nonisolated static func latestTitle(in file: URL, limit: UInt64 = 4 * 1024 * 1024) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
         defer { try? handle.close() }
         let markers = [Data(#""type":"custom-title""#.utf8), Data(#""type":"ai-title""#.utf8)]
-        return handle.lastLine(limit: 4 * 1024 * 1024) { line in
+        return handle.lastLine(limit: limit) { line in
             guard markers.contains(where: { line.range(of: $0) != nil }),
                   let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
             return sessionTitle(in: json)
@@ -2345,7 +2367,7 @@ final class ClaudeCodeManager: ObservableObject {
     private func cachedCwd(of file: URL, modified: Date) -> String? {
         if let cwd = cwdByFile[file.path] { return cwd }
         guard cwdMissByFile[file.path] != modified else { return nil }
-        guard let cwd = extractCwd(from: file) else {
+        guard let cwd = Self.extractCwd(from: file) else {
             cwdMissByFile[file.path] = modified
             return nil
         }
@@ -2354,20 +2376,28 @@ final class ClaudeCodeManager: ObservableObject {
         return cwd
     }
 
-    /// 세션 JSONL의 최상위 `cwd` 필드에서 실제 작업 디렉터리를 읽는다. 제한된 앞부분만 읽는다 — `cwd`는
-    /// 첫 메시지 줄에 나온다. 못 찾으면 nil(예: 파일이 summary만 있는 줄로 시작하고 짧을 때).
-    private func extractCwd(from jsonlFile: URL) -> String? {
+    /// 세션 JSONL의 최상위 `cwd` 필드에서 실제 작업 디렉터리를 읽는다. `cwd`는 줄의 메시지 뒤에 오고 첫 메시지가 긴
+    /// 붙여넣기나 그림일 수 있어, 나올 때까지 16 MB 안에서 찾는다. 못 찾으면 nil.
+    nonisolated static func extractCwd(from jsonlFile: URL) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: jsonlFile) else { return nil }
         defer { try? handle.close() }
-        let data = handle.readData(ofLength: 32_768)
-        // 관대하게 디코딩한다: 32 KB 절단이 멀티바이트 문자를 쪼갤 수 있고, 엄격한 디코딩이면 실패해
-        // 경로를 잃는다.
-        let text = String(decoding: data, as: UTF8.self)
-        guard let start = text.range(of: "\"cwd\":\"") else { return nil }
-        let rest = text[start.upperBound...]
-        guard let end = rest.firstIndex(of: "\"") else { return nil }
-        let path = String(rest[..<end])
-        return path.isEmpty ? nil : path
+        let marker = Data(#""cwd":""#.utf8)
+        var head = Data()
+        var searched = 0
+        while head.count < 16 * 1024 * 1024, let chunk = try? handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
+            head.append(chunk)
+            guard let key = head.range(of: marker, in: searched..<head.count) else {
+                searched = max(0, head.count - marker.count)
+                continue
+            }
+            guard let end = head[key.upperBound...].firstIndex(of: UInt8(ascii: "\"")) else {
+                searched = key.lowerBound
+                continue
+            }
+            let path = String(decoding: head[key.upperBound..<end], as: UTF8.self)
+            return path.isEmpty ? nil : path
+        }
+        return nil
     }
 
     /// 순위를 매기기 위한 마지막 활동 시각: 세션 자신의 JSONL의 mtime(터미널 세션) 또는 프로젝트의 가장 최근

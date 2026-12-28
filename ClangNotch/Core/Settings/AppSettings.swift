@@ -107,7 +107,8 @@ public final class AppSettings: ObservableObject {
     // 설정에서 순서를 바꿀 수 있다; 알 수 없거나 새 모드는 NotchMode.order(from:)가 뒤에 붙인다.
     @AppStorage("notchModeOrder") public var notchModeOrder: String =
         "ai,volume,battery,keyboardLock"
-
+    /// 탭 독의 ⋯ 안에 넣은 탭, NotchMode rawValue를 쉼표로 이은 값. 기능은 그대로 켜져 있다.
+    @AppStorage("notchHiddenModes") public var notchHiddenModes: String = ""
 
     // 배터리 세이버: 배터리 사용 중에는 글로우를 30fps로 제한, 충전 중에는 제한 없음.
     @AppStorage("batterySaverEnabled") public var batterySaverEnabled: Bool = true

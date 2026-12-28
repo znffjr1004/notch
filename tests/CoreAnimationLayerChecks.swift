@@ -12,7 +12,7 @@ func near(_ a: CGFloat, _ b: CGFloat, _ eps: CGFloat = 0.01) -> Bool { abs(a - b
 struct CoreAnimationLayerChecks {
     static func main() {
         _ = NSApplication.shared
-        statusDot(); sweptText(); closedTrack(); tracingOutline()
+        statusDot(); sweptText(); tracingOutline()
         exit(failures == 0 ? 0 : 1)
     }
 
@@ -68,69 +68,7 @@ struct CoreAnimationLayerChecks {
               "SweptText_reduceMotion_bandHeldAtPhase0.5")
     }
 
-    // A: ClosedToolTrackView
-    static func closedTrack() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 32), styleMask: .borderless,
-                              backing: .buffered, defer: true)
-        let v = ClosedToolTrackView(frame: NSRect(x: 220, y: 4, width: 100, height: 24))
-        window.contentView!.addSubview(v)
-        let fade = WingFade(notchWidth: 180)
-        v.update(.init(color: .orange, rail: NSColor.white.withAlphaComponent(0.1), held: false, still: false, maxFrameRate: 0, fade: fade))
-        v.layout()
-        let rail = v.layer!.sublayers![0]; let runner = rail.sublayers![0]
-        let t = runner.animation(forKey: "travel") as? CABasicAnimation
-        check(near(rail.frame.height, 1.5) && rail.frame.minY == 0 && near(runner.bounds.width, 35),
-              "ClosedTrack_layout_1.5ptRailAtBottomSegment35pct")
-        check(t != nil && (t?.fromValue as? CGFloat).map { near($0, -35) } == true
-              && (t?.toValue as? CGFloat).map { near($0, 100) } == true && t?.duration == 1.4
-              && (t?.timeOffset ?? -1) >= 0 && (t?.timeOffset ?? 9) < 1.4 && t?.preferredFrameRateRange == .default,
-              "ClosedTrack_running_segmentTravels-35to100Over1.4s")
-        check(v.layer!.mask == nil, "ClosedTrack_noHover_noFadeMask")
-        v.update(.init(color: .orange, rail: NSColor.white.withAlphaComponent(0.1), held: false, still: false, maxFrameRate: 30, fade: fade))
-        check((runner.animation(forKey: "travel") as? CABasicAnimation)?.preferredFrameRateRange.maximum == 30,
-              "ClosedTrack_batterySaver_capped30fps")
-        v.update(.init(color: .orange, rail: NSColor.white.withAlphaComponent(0.1), held: true, still: false, maxFrameRate: 30, fade: fade))
-        let x = runner.position.x
-        check(keys(runner).isEmpty && x >= -35 + 0.26 * 135 - 0.01 && x <= -35 + 0.74 * 135 + 0.01,
-              "ClosedTrack_held_segmentStopsWholeWithin0.26to0.74 (x=\(x))")
-        // 멈추는 순간의 위상은 시계에서 나온다: 한 주기(1.4초) 동안 여러 번 멈춰 양 끝 근처에서 멈춘 경우도 본다.
-        // 멈춘 자리는 멈춘 순간의 시계 위상(양 끝은 잘라 온전하게)이다: 만들 때의 위상에 머물면 안 된다.
-        func heldX(_ phase: Double) -> CGFloat { -35 + CGFloat(min(max(phase, 0.26), 0.74)) * 135 }
-        func clockPhase() -> Double { Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4 }
-        var outside: [CGFloat] = []
-        var stale: [CGFloat] = []
-        for _ in 0..<16 {
-            v.update(.init(color: .orange, rail: NSColor.white.withAlphaComponent(0.1), held: false, still: false, maxFrameRate: 30, fade: fade))
-            Thread.sleep(forTimeInterval: 0.1)
-            let before = clockPhase()
-            v.update(.init(color: .orange, rail: NSColor.white.withAlphaComponent(0.1), held: true, still: false, maxFrameRate: 30, fade: fade))
-            let after = clockPhase()
-            let x = runner.position.x
-            if x < -35 + 0.26 * 135 - 0.01 || x > -35 + 0.74 * 135 + 0.01 { outside.append(x) }
-            if abs(x - heldX(before)) > 2 && abs(x - heldX(after)) > 2 { stale.append(x) }
-        }
-        check(outside.isEmpty, "ClosedTrack_heldAtAnyPhase_segmentStaysWhole (outside=\(outside))")
-        check(stale.isEmpty, "ClosedTrack_held_freezesAtPhaseOfHoldMoment (stale=\(stale))")
-        v.update(.init(color: .orange, rail: NSColor.white.withAlphaComponent(0.1), held: false, still: true, maxFrameRate: 30, fade: fade))
-        check(keys(runner).isEmpty, "ClosedTrack_reduceMotionOrHidden_noAnimation")
-        v.update(.init(color: .orange, rail: NSColor.white.withAlphaComponent(0.1), held: false, still: false, maxFrameRate: 0,
-                       fade: WingFade(notchWidth: 180, left: 0, right: 1)))
-        let m = v.layer!.mask as? CAGradientLayer
-        let alphas = (m?.colors as? [CGColor])?.map { $0.alpha } ?? []
-        check(m != nil && alphas.contains { $0 < 0.1 } && alphas.contains { $0 > 0.99 } && keys(runner) == ["travel"],
-              "ClosedTrack_rightWingHovered_fadeMaskStepsAside (alphas=\(alphas.map { (($0 * 100).rounded()) / 100 }))")
-        v.update(.init(color: .orange, rail: NSColor.white.withAlphaComponent(0.1), held: false, still: false, maxFrameRate: 0, fade: fade))
-        let back = ((m?.colors as? [CGColor]) ?? []).map { $0.alpha }
-        check(!back.isEmpty && back.allSatisfy { $0 > 0.99 } && keys(runner) == ["travel"],
-              "ClosedTrack_hoverEnds_fadeMaskGoesOpaqueAgain (alphas=\(back))")
-        v.setFrameSize(NSSize(width: 200, height: 24))
-        v.layout()
-        let wider = runner.animation(forKey: "travel") as? CABasicAnimation
-        check((wider?.fromValue as? CGFloat).map { near($0, -70) } == true && (wider?.toValue as? CGFloat).map { near($0, 200) } == true,
-              "ClosedTrack_widthChanges_travelSpansNewWidth")
-    }
-
-    // B: TracingGlowOutlineView
+    // TracingGlowOutlineView
     static func tracingOutline() {
         let v = TracingGlowOutlineView(frame: NSRect(x: 0, y: 0, width: 200, height: 40)); v.layout()
         let rim = v.layer!.sublayers![0], trace = v.layer!.sublayers![1], spinner = trace.sublayers![0] as! CAGradientLayer

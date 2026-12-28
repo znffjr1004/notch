@@ -224,7 +224,7 @@ final class CodexManager: ObservableObject {
 
     // MARK: - 날짜 포매터
 
-    private static let iso8601Formatter: ISO8601DateFormatter = {
+    nonisolated(unsafe) private static let iso8601Formatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
@@ -291,23 +291,20 @@ final class CodexManager: ObservableObject {
         let key = "\(modified)|\(ids)"
         guard key != stateThreadNamesKey else { return }
         stateThreadNamesKey = key
-        guard !ids.isEmpty else { stateThreadNames = [:]; return }
+        stateThreadNames = Self.stateNames(of: ids, in: db)
+    }
 
+    nonisolated static func stateNames(of ids: [String], in db: URL) -> [String: String] {
+        guard !ids.isEmpty else { return [:] }
         var handle: OpaquePointer?
         defer { sqlite3_close(handle) }
-        guard sqlite3_open_v2(db.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            stateThreadNames = [:]
-            return
-        }
+        guard sqlite3_open_v2(db.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return [:] }
         sqlite3_busy_timeout(handle, 100)
         let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
         let sql = "SELECT id, coalesce(nullif(name, ''), title) FROM threads WHERE id IN (\(placeholders))"
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
-        guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else {
-            stateThreadNames = [:]
-            return
-        }
+        guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else { return [:] }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         for (index, id) in ids.enumerated() {
             sqlite3_bind_text(statement, Int32(index + 1), id, -1, transient)
@@ -321,7 +318,7 @@ final class CodexManager: ObservableObject {
                 .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
             if !name.isEmpty { names[String(cString: idText)] = name }
         }
-        stateThreadNames = names
+        return names
     }
 
     // MARK: - 공개 메서드
@@ -377,7 +374,7 @@ final class CodexManager: ObservableObject {
                     || (modDate > recentThreshold
                         && (latestCodexActivityDate(in: fileURL, modifiedAt: modDate) ?? .distantPast) > recentThreshold) {
                     // 같은 스레드가 여기와 호스트에 모두 있다(동기화된 홈 폴더): 이 Mac의 것이 우선한다.
-                    if let session = parseSessionFromFile(fileURL), !sessions.contains(where: { $0.id == session.id }) {
+                    if let session = Self.parseSessionFromFile(fileURL), !sessions.contains(where: { $0.id == session.id }) {
                         debugLog("[Codex] Found session: \(session.displayName) (id: \(session.id.prefix(8))...)")
                         sessions.append(session)
                     }
@@ -815,7 +812,7 @@ final class CodexManager: ObservableObject {
         return activity
     }
 
-    private func parseSessionFromFile(_ file: URL) -> CodexSession? {
+    nonisolated static func parseSessionFromFile(_ file: URL) -> CodexSession? {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
         defer { try? handle.close() }
 
@@ -837,9 +834,9 @@ final class CodexManager: ObservableObject {
 
         var timestamp = Date()
         if let timestampStr = json["timestamp"] as? String {
-            timestamp = Self.iso8601Formatter.date(from: timestampStr) ?? Date()
+            timestamp = iso8601Formatter.date(from: timestampStr) ?? Date()
         } else if let payloadTimestamp = payload["timestamp"] as? String {
-            timestamp = Self.iso8601Formatter.date(from: payloadTimestamp) ?? Date()
+            timestamp = iso8601Formatter.date(from: payloadTimestamp) ?? Date()
         }
 
         return CodexSession(
@@ -854,7 +851,7 @@ final class CodexManager: ObservableObject {
         )
     }
 
-    private func readFirstJSONLRecord(from handle: FileHandle) -> Data? {
+    nonisolated private static func readFirstJSONLRecord(from handle: FileHandle) -> Data? {
         let chunkSize = 16 * 1024
         let maximumRecordSize = 1024 * 1024
         var data = Data()

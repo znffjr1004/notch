@@ -18,7 +18,7 @@ def cut(head, end='\n    }\n'):
 listing = cut('    /// 프로젝트 폴더와 그 transcript.\n    struct ProjectFolder') + cut('    nonisolated static func projectFolders(') \
     + cut('    /// 스캔에 필요한 두 날짜를 가진 transcript.\n    struct Transcript') + cut('    nonisolated private static func transcripts(')
 background = cut('    private func scanInBackground()')
-cwd_cache = cut('    private func cachedCwd(') + cut('    private func extractCwd(')
+cwd_cache = cut('    private func cachedCwd(') + cut('    nonisolated static func extractCwd(')
 # 스캔은 캐시가 준 cwd 를 세션에 단다(그래야 행 묶기·워크트리 이름이 디렉터리 이름 디코딩이 아니라 실제 경로를 쓴다).
 if 'if let cwd = cachedCwd(of: jsonlFile, modified: modified) { session.cwd = cwd }' not in source:
     print('FAIL: the scan puts the cached cwd on the session'); sys.exit(1)
@@ -121,7 +121,8 @@ cwd_swift = '''import Foundation
 final class Manager {
     var cwdByFile: [String: String] = [:]
     var cwdMissByFile: [String: Date] = [:]
-    var reads = 0
+    nonisolated(unsafe) static var reads = 0
+    var reads: Int { Self.reads }
 ''' + counted + '''}
 func check(_ ok: Bool, _ what: String) { if !ok { print("FAIL: " + what); exit(1) } }
 @main struct Main {
